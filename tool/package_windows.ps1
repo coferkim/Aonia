@@ -22,13 +22,13 @@ foreach ($item in Get-ChildItem -LiteralPath $bundle -Force) {
 if (-not $RedistPath -and $env:VCToolsRedistDir) {
   $RedistPath = Join-Path $env:VCToolsRedistDir "$Architecture\Microsoft.VC143.CRT"
 }
-if (-not $RedistPath -and $env:ProgramFiles) {
-  $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-  if (Test-Path -LiteralPath $locator) {
-    $component = if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
-    $found = & $locator -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -find "VC\Redist\MSVC\*\$Architecture\Microsoft.VC143.CRT\vcruntime140.dll" | Select-Object -Last 1
-    if ($found) { $RedistPath = Split-Path -Parent $found }
-  }
+$locator = if (${env:ProgramFiles(x86)}) {
+  Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+}
+if (-not $RedistPath -and $locator -and (Test-Path -LiteralPath $locator)) {
+  $component = if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
+  $found = & $locator -latest -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$component" -find "VC\Redist\MSVC\*\$Architecture\Microsoft.VC143.CRT\vcruntime140.dll" | Select-Object -Last 1
+  if ($found) { $RedistPath = Split-Path -Parent $found }
 }
 $runtime = @('msvcp140.dll', 'vcruntime140.dll')
 if ($Architecture -eq 'x64' -or ($RedistPath -and (Test-Path -LiteralPath (Join-Path $RedistPath 'vcruntime140_1.dll')))) {
@@ -45,6 +45,24 @@ foreach ($required in @('aonia.exe', 'aonia_updater.exe', 'flutter_windows.dll',
     throw "Windows build is missing $required in $bundle"
   }
 }
+
+function Test-MicrosoftArm64XRuntime([string]$Path) {
+  $signature = Get-AuthenticodeSignature -LiteralPath $Path
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
+    return $false
+  }
+  $dumpbin = Get-Command dumpbin.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+  if (!$dumpbin -and $locator -and (Test-Path -LiteralPath $locator)) {
+    $dumpbin = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -find 'VC\Tools\MSVC\*\bin\Hostarm64\arm64\dumpbin.exe' | Select-Object -Last 1
+    if (!$dumpbin) {
+      $dumpbin = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+    }
+  }
+  if (!$dumpbin) { throw 'DUMPBIN is required to confirm the ARM64X Microsoft runtime.' }
+  $header = & $dumpbin /nologo /headers $Path
+  return ($LASTEXITCODE -eq 0 -and $header -match '^\s*8664 machine \(x64\) \(ARM64X\)\s*$')
+}
+
 $machine = if ($Architecture -eq 'arm64') { 0xaa64 } else { 0x8664 }
 foreach ($binary in Get-ChildItem -LiteralPath $bundle -File | Where-Object Extension -in '.dll', '.exe') {
   $reader = [IO.BinaryReader]::new($binary.OpenRead())
@@ -52,7 +70,11 @@ foreach ($binary in Get-ChildItem -LiteralPath $bundle -File | Where-Object Exte
     if ($reader.ReadUInt16() -ne 0x5a4d) { throw "Invalid executable: $($binary.Name)" }
     $reader.BaseStream.Position = 0x3c
     $reader.BaseStream.Position = $reader.ReadUInt32()
-    if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+    if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid executable: $($binary.Name)" }
+    $actual = $reader.ReadUInt16()
+    # Microsoft's ARM64X exception runtime can have an x64 PE header.
+    if ($actual -ne $machine -and !($Architecture -eq 'arm64' -and $actual -eq 0x8664 -and
+        $binary.Name -eq 'vcruntime140_1.dll' -and (Test-MicrosoftArm64XRuntime $binary.FullName))) {
       throw "Incorrect executable architecture (expected $Architecture): $($binary.Name)"
     }
   } finally { $reader.Dispose() }

@@ -92,7 +92,17 @@ jobs:
         run: |
           flutter build windows --release
           if ($LASTEXITCODE) { throw 'Windows release build failed' }
-          ./tool/package_windows.ps1 -Architecture $env:ARCHITECTURE
+          $archive = ./tool/package_windows.ps1 -Architecture $env:ARCHITECTURE
+          $stage = Join-Path $env:RUNNER_TEMP 'aonia-release'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $stage
+          $app = Start-Process -FilePath (Join-Path $stage 'aonia.exe') -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+          try {
+            if (!$app.WaitForInputIdle(25000)) { throw 'Packaged Aonia did not reach its message loop' }
+            if ($app.WaitForExit(2000)) { throw "Packaged Aonia exited on startup ($($app.ExitCode))" }
+            Write-Output "Verified startup from $($archive.Name)"
+          } finally {
+            if (!$app.HasExited) { Stop-Process -InputObject $app }
+          }
 
       - name: Build Linux packages and check startup
         if: runner.os == 'Linux'
