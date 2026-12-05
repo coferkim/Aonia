@@ -13,6 +13,8 @@ if (-not $BundlePath) {
 $bundle = (Resolve-Path -LiteralPath $BundlePath).Path
 $compatibleRoots = @('aonia.exe', 'aonia_updater.exe', 'audioplayers_windows_plugin.dll', 'file_selector_windows_plugin.dll', 'flutter_windows.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'native_assets.json')
 $linkerExtensions = @('.exp', '.lib', '.pdb')
+# The x64 exception-handling runtime is not an ARM64 dependency.
+$excludedRoots = if ($Architecture -eq 'arm64') { @('vcruntime140_1.dll') } else { @() }
 foreach ($item in Get-ChildItem -LiteralPath $bundle -Force) {
   if (!$item.PSIsContainer -and $item.Extension -in $linkerExtensions) { continue }
   if (($item.PSIsContainer -and $item.Name -ne 'data') -or (!$item.PSIsContainer -and $item.Name -notin $compatibleRoots)) {
@@ -31,9 +33,7 @@ if (-not $RedistPath -and $locator -and (Test-Path -LiteralPath $locator)) {
   if ($found) { $RedistPath = Split-Path -Parent $found }
 }
 $runtime = @('msvcp140.dll', 'vcruntime140.dll')
-if ($Architecture -eq 'x64' -or ($RedistPath -and (Test-Path -LiteralPath (Join-Path $RedistPath 'vcruntime140_1.dll')))) {
-  $runtime += 'vcruntime140_1.dll'
-}
+if ($Architecture -eq 'x64') { $runtime += 'vcruntime140_1.dll' }
 foreach ($dll in $runtime) {
   if (-not (Test-Path -LiteralPath (Join-Path $bundle $dll))) {
     if (-not $RedistPath) { throw "Missing $dll. Specify -RedistPath with the Visual C++ $Architecture CRT redistributable directory." }
@@ -46,11 +46,7 @@ foreach ($required in @('aonia.exe', 'aonia_updater.exe', 'flutter_windows.dll',
   }
 }
 
-function Test-MicrosoftArm64XRuntime([string]$Path) {
-  $signature = Get-AuthenticodeSignature -LiteralPath $Path
-  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
-    return $false
-  }
+if ($Architecture -eq 'arm64') {
   $dumpbin = Get-Command dumpbin.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
   if (!$dumpbin -and $locator -and (Test-Path -LiteralPath $locator)) {
     $dumpbin = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -find 'VC\Tools\MSVC\*\bin\Hostarm64\arm64\dumpbin.exe' | Select-Object -Last 1
@@ -58,26 +54,30 @@ function Test-MicrosoftArm64XRuntime([string]$Path) {
       $dumpbin = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
     }
   }
-  if (!$dumpbin) { throw 'DUMPBIN is required to confirm the ARM64X Microsoft runtime.' }
-  $header = & $dumpbin /nologo /headers $Path
-  return ($LASTEXITCODE -eq 0 -and $header -match '^\s*8664 machine \(x64\) \(ARM64X\)\s*$')
+  if (!$dumpbin) { throw 'DUMPBIN is required to verify the ARM64 bundle runtime dependencies.' }
 }
 
 $machine = if ($Architecture -eq 'arm64') { 0xaa64 } else { 0x8664 }
 foreach ($binary in Get-ChildItem -LiteralPath $bundle -File | Where-Object Extension -in '.dll', '.exe') {
+  if ($binary.Name -in $excludedRoots) { continue }
   $reader = [IO.BinaryReader]::new($binary.OpenRead())
   try {
     if ($reader.ReadUInt16() -ne 0x5a4d) { throw "Invalid executable: $($binary.Name)" }
     $reader.BaseStream.Position = 0x3c
     $reader.BaseStream.Position = $reader.ReadUInt32()
-    if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid executable: $($binary.Name)" }
-    $actual = $reader.ReadUInt16()
-    # Microsoft's ARM64X exception runtime can have an x64 PE header.
-    if ($actual -ne $machine -and !($Architecture -eq 'arm64' -and $actual -eq 0x8664 -and
-        $binary.Name -eq 'vcruntime140_1.dll' -and (Test-MicrosoftArm64XRuntime $binary.FullName))) {
+    if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
       throw "Incorrect executable architecture (expected $Architecture): $($binary.Name)"
     }
   } finally { $reader.Dispose() }
+  if ($Architecture -eq 'arm64') {
+    $depends = & $dumpbin /nologo /dependents $binary.FullName
+    if ($LASTEXITCODE) { throw "Could not inspect dependencies of $($binary.Name)" }
+    foreach ($line in $depends) {
+      if ($line -match '^\s+((?:msvcp|vcruntime)\d[\w]*\.dll)\s*$' -and $Matches[1] -notin $runtime) {
+        throw "ARM64 bundle is missing runtime $($Matches[1]) imported by $($binary.Name)"
+      }
+    }
+  }
 }
 
 $versionLine = Select-String -LiteralPath (Join-Path $projectRoot 'pubspec.yaml') -Pattern '^version:\s*(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)(?:\+[A-Za-z0-9.-]+)?\s*$' | Select-Object -First 1
@@ -96,7 +96,7 @@ try {
     $bundlePrefix = $bundle.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $entryNames = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($file in Get-ChildItem -LiteralPath $bundle -Recurse -File) {
-      if ($file.DirectoryName -eq $bundle -and $file.Extension -in $linkerExtensions) { continue }
+      if ($file.DirectoryName -eq $bundle -and ($file.Extension -in $linkerExtensions -or $file.Name -in $excludedRoots)) { continue }
       $entryName = $file.FullName.Substring($bundlePrefix.Length).Replace('\', '/')
       [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName) | Out-Null
       $entryNames.Add($entryName) | Out-Null
