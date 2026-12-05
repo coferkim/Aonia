@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -13,15 +14,17 @@ import 'windows_install.dart';
 
 enum UpdatePlatform {
   android('Aonia-Android.apk', 'pending.apk'),
-  windows('Aonia-Windows-x64.zip', 'pending.zip');
+  windows('Aonia-Windows-x64.zip', 'pending.zip'),
+  windowsArm64('Aonia-Windows-arm64.zip', 'pending-arm64.zip');
 
   const UpdatePlatform(this.filename, this.cacheName);
   final String filename, cacheName;
-  static UpdatePlatform? get current => Platform.isAndroid
-      ? android
-      : Platform.isWindows
-      ? windows
-      : null;
+  static UpdatePlatform? get current => switch (Abi.current()) {
+    Abi.androidArm || Abi.androidArm64 || Abi.androidX64 => android,
+    Abi.windowsX64 => windows,
+    Abi.windowsArm64 => windowsArm64,
+    _ => null,
+  };
 }
 
 enum DownloadRoute {
@@ -85,11 +88,12 @@ typedef AssetLookup = Future<UpdateAsset> Function(String, UpdatePlatform);
 typedef ApplyUpdate = Future<void> Function(UpdateAsset, File);
 
 Future<void> _apply(UpdateAsset asset, File file) async {
-  if (asset.platform == UpdatePlatform.windows) {
-    await applyWindowsUpdate(file, asset.version);
-  } else {
-    await const MethodChannel('aonia/update')
-        .invokeMethod<void>('install', {'version': asset.version});
+  switch (asset.platform) {
+    case UpdatePlatform.windows || UpdatePlatform.windowsArm64:
+      await applyWindowsUpdate(file, asset.version);
+    case UpdatePlatform.android:
+      await const MethodChannel('aonia/update')
+          .invokeMethod<void>('install', {'version': asset.version});
   }
 }
 

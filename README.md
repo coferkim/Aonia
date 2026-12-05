@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/brand/aonia.png" width="88" height="88" alt="戴耳机的蓝眼睛黑猫"></p>
 <h1 align="center">Aonia</h1>
-<p align="center">Windows 和 Android 上的第三方网易云音乐客户端。</p>
+<p align="center">适用于 Android、Windows、Linux 和 macOS 的第三方网易云音乐客户端。</p>
 <p align="center"><a href="https://github.com/coferkim/Aonia/releases/latest"><strong>下载安装包</strong></a> &nbsp;·&nbsp; <a href="docs/guide.md">使用与构建指南</a></p>
 
 ## 液态玻璃导航

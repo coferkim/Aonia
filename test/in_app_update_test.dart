@@ -42,6 +42,24 @@ void main() {
     return model;
   }
 
+  test('Windows x64 and ARM64 use distinct release assets and caches', () {
+    expect(
+      UpdateAsset.official(version, UpdatePlatform.windows).pathSegments.last,
+      'Aonia-Windows-x64.zip',
+    );
+    expect(
+      UpdateAsset.official(
+        version,
+        UpdatePlatform.windowsArm64,
+      ).pathSegments.last,
+      'Aonia-Windows-arm64.zip',
+    );
+    expect(
+      UpdatePlatform.windowsArm64.cacheName,
+      isNot(UpdatePlatform.windows.cacheName),
+    );
+  });
+
   test('an anonymous mirror download uses the official digest and can retry system confirmation without fetching again', () async {
     var requests = 0, installs = 0;
     final model = transfer(
