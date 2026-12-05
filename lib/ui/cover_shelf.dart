@@ -326,13 +326,20 @@ class _CoverGridCellState extends State<_CoverGridCell>
         final u = (cursor.dx - center.dx) / radius;
         final v = (cursor.dy - center.dy) / radius;
         final d2 = u * u + v * v;
-        final falloff = math.exp(-.18 * d2);
-        final tx = u * falloff;
-        final ty = v * falloff;
-        _targetRy = -tx * .175;
-        _targetRx = ty * .175;
-        _targetSx = tx * 3.0;
-        _targetSy = ty * 3.0;
+        if (d2 > 22) {
+          _targetRx = 0;
+          _targetRy = 0;
+          _targetSx = 0;
+          _targetSy = 0;
+        } else {
+          final falloff = math.exp(-.18 * d2);
+          final tx = u * falloff;
+          final ty = v * falloff;
+          _targetRy = -tx * .175;
+          _targetRx = ty * .175;
+          _targetSx = tx * 3.0;
+          _targetSy = ty * 3.0;
+        }
       }
     }
     if (reduced) {
@@ -407,13 +414,15 @@ class _CoverGridCellState extends State<_CoverGridCell>
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<Matrix4>(
-    valueListenable: _matrix,
-    child: widget.child,
-    builder: (_, matrix, child) => Transform(
-      alignment: Alignment.center,
-      transform: matrix,
-      child: child,
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: ValueListenableBuilder<Matrix4>(
+      valueListenable: _matrix,
+      child: RepaintBoundary(child: widget.child),
+      builder: (_, matrix, child) => Transform(
+        alignment: Alignment.center,
+        transform: matrix,
+        child: child,
+      ),
     ),
   );
 }

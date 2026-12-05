@@ -7,12 +7,14 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 
+import '../studio/audio_fx.dart';
 import '../studio/backend.dart';
 import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import '../studio/lyrics.dart';
 import 'album_backdrop.dart';
+import 'audio_fx.dart';
 import 'lyric_view.dart';
 import 'search_history_view.dart';
 import 'design.dart';
@@ -893,6 +895,20 @@ class _PlayerSheetState extends State<PlayerSheet> {
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
             children: [
+              if (studio.supportsAudioFx)
+                Builder(
+                  builder: (button) => RoundTool(
+                    key: const ValueKey('sheet-audio-fx'),
+                    label: '音效：${audioFxLabel(studio.fxPreset)}',
+                    icon: CupertinoIcons.hifispeaker,
+                    size: 40,
+                    selected: studio.fxPreset != 0,
+                    color: studio.fxPreset != 0
+                        ? palette(context).accent
+                        : palette(context).muted,
+                    onTap: () => pickAudioFx(button, studio, anchorRect(button)),
+                  ),
+                ),
               reveal(
                 context,
                 RoundTool(
@@ -1132,10 +1148,11 @@ class PlayerProgress extends StatefulWidget {
     required this.studio,
     this.volume = false,
     this.compact = false,
+    this.slim = false,
     this.controlKey,
   });
   final StudioController studio;
-  final bool volume, compact;
+  final bool volume, compact, slim;
   final String? controlKey;
   @override
   State<PlayerProgress> createState() => _ProgressState();
@@ -1226,20 +1243,24 @@ class _ProgressState extends State<PlayerProgress>
       return Padding(
         padding: EdgeInsets.symmetric(
           horizontal: widget.volume || widget.compact ? 0 : 24,
-          vertical: 2,
+          vertical: widget.compact ? 0 : 2,
         ),
         child: Column(
           children: [
             SizedBox(
               height: widget.volume
                   ? 154
+                  : widget.slim
+                  ? 14
                   : widget.compact
-                  ? 30
+                  ? 22
                   : 44,
               width: double.infinity,
               child: LayoutBuilder(
                 builder: (context, bounds) {
                   final inset = widget.volume
+                      ? 10.0
+                      : widget.slim
                       ? 10.0
                       : widget.compact
                       ? 12.0

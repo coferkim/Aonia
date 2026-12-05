@@ -55,6 +55,8 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+# JNI is only used on Android. Do not pick up a host-dependent JVM DLL.
+set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)
 include(flutter/generated_plugins.cmake)
 
 
@@ -77,6 +79,8 @@ install(TARGETS ${BINARY_NAME} aonia_updater RUNTIME DESTINATION "${CMAKE_INSTAL
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
+install(FILES ${AONIA_WEBVIEW2_NOTICES}
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses/WebView2" COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)

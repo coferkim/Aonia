@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart' show Ticker;
 
 import 'design.dart';
 import 'refresh_rate.dart';
@@ -13,7 +14,7 @@ class AmbientMotion extends StatefulWidget {
     required this.enabled,
     required this.period,
     required this.builder,
-    this.interval = const Duration(milliseconds: 40),
+    this.interval = const Duration(milliseconds: 16),
   });
   final bool enabled;
   final Duration period;
@@ -24,12 +25,17 @@ class AmbientMotion extends StatefulWidget {
   State<AmbientMotion> createState() => _AmbientMotionState();
 }
 
-class _AmbientMotionState extends State<AmbientMotion> {
+class _AmbientMotionState extends State<AmbientMotion>
+    with SingleTickerProviderStateMixin {
   final phase = ValueNotifier(0.0);
-  Timer? timer;
+  Ticker? _ticker;
+  Timer? _timer;
+  double _anchor = 0.0;
   late final AppLifecycleListener lifecycle;
   AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
   bool visible = false, reduced = false;
+
+  bool get _useVsyncTicker => WidgetsBinding.instance is AoniaWidgetsBinding;
 
   @override
   void initState() {
@@ -42,31 +48,48 @@ class _AmbientMotionState extends State<AmbientMotion> {
     );
   }
 
+  void _onTick(Duration elapsed) {
+    final periodUs = widget.period.inMicroseconds;
+    if (periodUs <= 0) return;
+    phase.value = (_anchor + elapsed.inMicroseconds / periodUs) % 1.0;
+  }
+
   void sync() {
     final foreground =
         state == null ||
         state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     if (widget.enabled && visible && foreground && !reduced) {
-      if (timer != null) return;
-      final interval = widget.interval;
-      final start = phase.value;
-      timer = Timer.periodic(interval, (clock) {
-        phase.value =
-            (start +
-                clock.tick *
-                    interval.inMilliseconds /
-                    widget.period.inMilliseconds) %
-            1;
-      });
+      if (_useVsyncTicker) {
+        _ticker ??= createTicker(_onTick);
+        if (!_ticker!.isActive) {
+          _anchor = phase.value;
+          _ticker!.start();
+        }
+      } else {
+        if (_timer != null) return;
+        final step = widget.interval > Duration.zero
+            ? widget.interval
+            : const Duration(milliseconds: 16);
+        final periodUs = widget.period.inMicroseconds;
+        if (periodUs <= 0) return;
+        final start = phase.value;
+        _timer = Timer.periodic(step, (clock) {
+          phase.value = (start + clock.tick * step.inMicroseconds / periodUs) % 1.0;
+        });
+      }
     } else {
       stop();
     }
   }
 
   void stop() {
-    timer?.cancel();
-    timer = null;
+    if (_ticker?.isActive == true) {
+      _anchor = phase.value;
+      _ticker!.stop();
+    }
+    _timer?.cancel();
+    _timer = null;
   }
 
   @override
@@ -96,6 +119,7 @@ class _AmbientMotionState extends State<AmbientMotion> {
   @override
   void dispose() {
     stop();
+    _ticker?.dispose();
     lifecycle.dispose();
     phase.dispose();
     super.dispose();
@@ -111,12 +135,10 @@ class PlayerAmbience extends StatelessWidget {
     final colors = palette(context);
     if (colors.high) return const SizedBox.shrink();
     return IgnorePointer(
-      child: ListenableBuilder(
-        listenable: DisplayRefresh.instance,
-        builder: (context, _) => AmbientMotion(
+      child: RepaintBoundary(
+        child: AmbientMotion(
           enabled: playing,
           period: const Duration(seconds: 7),
-          interval: DisplayRefresh.instance.ambientInterval,
           builder: (context, phase) => Stack(
             fit: StackFit.expand,
             children: [

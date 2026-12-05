@@ -1,0 +1,146 @@
+name: Desktop release builds
+
+on:
+  push:
+    branches: ['codex/aonia-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+  FLUTTER_REVISION: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2025
+            arch: x64
+          - target: windows-arm64
+            runner: windows-11-arm
+            arch: arm64
+          - target: linux-amd64
+            runner: ubuntu-22.04
+            arch: x64
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+            arch: arm64
+          - target: macos-universal
+            runner: macos-15
+            arch: arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Flutter SDK
+        shell: pwsh
+        env:
+          FLUTTER_HOST_ARCH: ${{ matrix.arch }}
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP 'flutter'
+          git clone --quiet --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE -or (git -C $sdk rev-parse HEAD) -ne $env:FLUTTER_REVISION) {
+            throw 'Unexpected Flutter SDK revision'
+          }
+          $bin = Join-Path $sdk 'bin'
+          $tool = if ($IsWindows) { Join-Path $bin 'flutter.bat' } else { Join-Path $bin 'flutter' }
+          & $tool --version
+          if ($LASTEXITCODE) { throw 'Flutter initialization failed' }
+          $bin >> $env:GITHUB_PATH
+
+      - name: Install Linux build and runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # Jammy's GStreamer needs libunwind-dev, not the runner's versioned LLVM packages.
+          mapfile -t llvm_unwind < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'libunwind-*' 2>/dev/null |
+            awk '$1 == "ii" && $2 ~ /^libunwind-[0-9]+(-dev)?$/ { print $2 }')
+          if ((${#llvm_unwind[@]})); then
+            sudo apt-get remove -y "${llvm_unwind[@]}"
+          fi
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgl1-mesa-dri xvfb xauth xdotool
+
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze and test
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          flutter analyze --no-pub
+          if ($LASTEXITCODE) { throw 'Static analysis failed' }
+          flutter test --no-pub
+
+      - name: Build Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARCHITECTURE: ${{ matrix.arch }}
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE) { throw 'Windows release build failed' }
+          $archive = ./tool/package_windows.ps1 -Architecture $env:ARCHITECTURE
+          $stage = Join-Path $env:RUNNER_TEMP 'aonia-release'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $stage
+          $app = Start-Process -FilePath (Join-Path $stage 'aonia.exe') -WorkingDirectory $stage -WindowStyle Hidden -PassThru
+          try {
+            if (!$app.WaitForInputIdle(25000)) { throw 'Packaged Aonia did not reach its message loop' }
+            if ($app.WaitForExit(2000)) { throw "Packaged Aonia exited on startup ($($app.ExitCode))" }
+            Write-Output "Verified startup from $($archive.Name)"
+          } finally {
+            if (!$app.HasExited) { Stop-Process -InputObject $app }
+          }
+
+      - name: Build Linux packages and check startup
+        if: runner.os == 'Linux'
+        run: |
+          flutter build linux --release
+          bash tool/package_linux.sh
+          deb=(build/releases/*/Aonia-Linux-*.deb)
+          sudo apt-get install -y "./${deb[0]}"
+          timeout 35s xvfb-run -a bash -e -c '
+            LIBGL_ALWAYS_SOFTWARE=1 aonia &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            xdotool search --sync --onlyvisible --pid "$app" --name "^aonia$"
+          '
+
+      - name: Build universal macOS ZIP
+        if: runner.os == 'macOS'
+        run: |
+          flutter config --no-enable-macos-arm64-only
+          flutter build macos --release
+          app=build/macos/Build/Products/Release/aonia.app
+          for binary in MacOS/aonia Frameworks/App.framework/App Frameworks/FlutterMacOS.framework/FlutterMacOS; do
+            lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
+          done
+          codesign --verify --deep --strict "$app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+          mkdir -p "build/releases/$version" "$RUNNER_TEMP/aonia-release"
+          stage="$RUNNER_TEMP/aonia-release"
+          ditto "$app" "$stage/aonia.app"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          ditto -c -k --sequesterRsrc "$stage" "build/releases/$version/Aonia-macOS-universal.zip"
+
+      - name: Check that the dependency lockfile is unchanged
+        run: git diff --exit-code -- pubspec.lock
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: build/releases/*/Aonia-*
+          if-no-files-found: error
+          compression-level: 0

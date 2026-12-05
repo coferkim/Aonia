@@ -81,6 +81,10 @@ class _FullPlayerState extends State<_FullPlayer> {
   bool chrome = true;
   Timer? _idle;
 
+  bool get _mobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
   @override
   void initState() {
     super.initState();
@@ -89,8 +93,12 @@ class _FullPlayerState extends State<_FullPlayer> {
 
   void _arm() {
     _idle?.cancel();
+    if (_mobile) {
+      if (!chrome && mounted) setState(() => chrome = true);
+      return;
+    }
     _idle = Timer(_idleDelay, () {
-      if (mounted && chrome) setState(() => chrome = false);
+      if (mounted && !_mobile && chrome) setState(() => chrome = false);
     });
   }
 
@@ -105,12 +113,15 @@ class _FullPlayerState extends State<_FullPlayer> {
     super.dispose();
   }
 
-  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
-    opacity: chrome ? 1 : 0,
-    duration: motionTime(context, 220),
-    curve: cleanEase,
-    child: IgnorePointer(ignoring: !chrome, child: child),
-  );
+  Widget _fade(BuildContext context, Widget child) {
+    final visible = _mobile || chrome;
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: motionTime(context, 220),
+      curve: cleanEase,
+      child: IgnorePointer(ignoring: !visible, child: child),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +322,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                   studio,
                                                   track,
                                                   compact: phoneLandscape,
-                                                  showChrome: chrome,
+                                                  showChrome: mobile || chrome,
                                                 )
                                               : cover,
                                         ),

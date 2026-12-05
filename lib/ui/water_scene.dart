@@ -25,8 +25,13 @@ class WaterSceneLink extends ChangeNotifier {
     }
   }
 
+  static const _minSyncIntervalUs = 32000;
+
   final bool _asyncSnapshots;
   final _pending = <GlobalKey>{};
+  final _clock = Stopwatch()..start();
+  final _lastSampleUs = <GlobalKey, int>{};
+  final _cooldownTimers = <GlobalKey, Timer>{};
   AppLifecycleListener? _lifecycle;
   _SceneBoundary? _source;
   bool _sampling = false, _disposed = false;
@@ -46,10 +51,54 @@ class WaterSceneLink extends ChangeNotifier {
     required bool Function() isCurrent,
     required ValueNotifier<ui.Image?> pixels,
   }) {
+    if (!_canSample || _pending.contains(target)) return;
+    if (!_asyncSnapshots && pixels.value != null) {
+      final lastUs = _lastSampleUs[target];
+      if (lastUs != null) {
+        final elapsedUs = _clock.elapsedMicroseconds - lastUs;
+        if (elapsedUs < _minSyncIntervalUs) {
+          _cooldownTimers[target]?.cancel();
+          _cooldownTimers[target] = Timer(
+            Duration(microseconds: _minSyncIntervalUs - elapsedUs),
+            () {
+              _cooldownTimers.remove(target);
+              if (!_canSample || !isCurrent()) return;
+              _queueCapture(
+                target: target,
+                padding: padding,
+                ratio: ratio,
+                isCurrent: isCurrent,
+                pixels: pixels,
+              );
+              WidgetsBinding.instance.ensureVisualUpdate();
+            },
+          );
+          return;
+        }
+      }
+    }
+    _cooldownTimers.remove(target)?.cancel();
+    _queueCapture(
+      target: target,
+      padding: padding,
+      ratio: ratio,
+      isCurrent: isCurrent,
+      pixels: pixels,
+    );
+  }
+
+  void _queueCapture({
+    required GlobalKey target,
+    required double padding,
+    required double Function(Size) ratio,
+    required bool Function() isCurrent,
+    required ValueNotifier<ui.Image?> pixels,
+  }) {
     if (!_canSample || !_pending.add(target)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_canSample || !isCurrent()) {
         _pending.remove(target);
+        _lastSampleUs.remove(target);
         return;
       }
       final box = target.currentContext?.findRenderObject();
@@ -63,11 +112,12 @@ class WaterSceneLink extends ChangeNotifier {
         _pending.remove(target);
         if (!_canSample || !isCurrent()) {
           image?.dispose();
+          _lastSampleUs.remove(target);
           return;
         }
         if (epoch != _surfaceEpoch || source != _source) {
           image?.dispose();
-          captureSoon(
+          _queueCapture(
             target: target,
             padding: padding,
             ratio: ratio,
@@ -78,6 +128,7 @@ class WaterSceneLink extends ChangeNotifier {
           return;
         }
         if (image == null) return;
+        _lastSampleUs[target] = _clock.elapsedMicroseconds;
         final old = pixels.value;
         pixels.value = image;
         old?.dispose();
@@ -121,6 +172,11 @@ class WaterSceneLink extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _lifecycle?.dispose();
+    for (final timer in _cooldownTimers.values) {
+      timer.cancel();
+    }
+    _cooldownTimers.clear();
+    _lastSampleUs.clear();
     _pending.clear();
     super.dispose();
   }

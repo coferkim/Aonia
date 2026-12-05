@@ -22,22 +22,24 @@ import 'sheets.dart';
 import 'water_scene.dart';
 import 'window_chrome.dart';
 
-const _windowCorner = 36;
+const _windowCorner = 28;
 
-// Cached edge gradient colors handed to the native anti-aliasing overlay.
+// Cached edge gradient colors + brightness handed to the native glass & AA overlay.
 int _edgeTop = -1, _edgeBottom = -1;
+bool? _edgeDark;
 int _argb(Color c) =>
     (c.a * 255.0).round() << 24 |
     (c.r * 255.0).round() << 16 |
     (c.g * 255.0).round() << 8 |
     (c.b * 255.0).round();
 
-void _syncPlayerEdge(Color topLeft, Color bottomRight) {
+void _syncPlayerEdge(Color topLeft, Color bottomRight, bool dark) {
   final tl = _argb(topLeft), br = _argb(bottomRight);
-  if (tl == _edgeTop && br == _edgeBottom) return;
+  if (tl == _edgeTop && br == _edgeBottom && _edgeDark == dark) return;
   _edgeTop = tl;
   _edgeBottom = br;
-  windowChannel.invokeMethod('playerEdge', [tl, br]).ignore();
+  _edgeDark = dark;
+  windowChannel.invokeMethod('playerEdge', [tl, br, dark]).ignore();
 }
 
 class FloatingBridge {
@@ -399,7 +401,10 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
           child: child!,
         ),
       ),
-      theme: CupertinoThemeData(brightness: look.brightness),
+      theme: CupertinoThemeData(
+        brightness: look.brightness,
+        scaffoldBackgroundColor: const Color(0x00000000),
+      ),
       home: FloatingStage(
         data: data,
         control: control,
@@ -456,13 +461,9 @@ class FloatingStage extends StatelessWidget {
           : backgroundUrl != null
           ? NetworkImage(backgroundUrl, headers: cloudImageHeaders)
           : null;
-      final edgeTop = Color.lerp(
-        colors.surface,
-        colors.accent,
-        colors.dark ? .15 : .07,
-      )!;
-      final edgeBottom = Color.lerp(colors.surface, colors.accent, .045)!;
-      _syncPlayerEdge(edgeTop, edgeBottom);
+      final rimTop = white.withValues(alpha: colors.dark ? .34 : .66);
+      final rimBottom = colors.surface.withValues(alpha: colors.dark ? .20 : .34);
+      _syncPlayerEdge(rimTop, rimBottom, colors.dark);
       final previous = data.previous ? () => control('previous') : null;
       final next = data.next ? () => control('next') : null;
       return DefaultTextStyle(
@@ -470,16 +471,11 @@ class FloatingStage extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [edgeTop, colors.paper, edgeBottom],
-                ),
+            if (!colors.high)
+              Opacity(
+                opacity: colors.dark ? .22 : .16,
+                child: AlbumBackdrop(art: data.art, path: data.path, panel: true),
               ),
-              child: AlbumBackdrop(art: data.art, path: data.path, panel: true),
-            ),
             LiquidSurface(
               radius: _windowCorner.toDouble(),
               panel: true,
@@ -487,12 +483,15 @@ class FloatingStage extends StatelessWidget {
               windowArtwork: source == null
                   ? null
                   : ResizeImage.resizeIfNeeded(144, null, source),
-              density: colors.dark ? .22 : .16,
+              density: colors.dark ? .28 : .22,
               diffusion: 0,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  PlayerAmbience(playing: data.playing && !moving),
+                  Opacity(
+                    opacity: colors.dark ? .68 : .56,
+                    child: PlayerAmbience(playing: data.playing && !moving),
+                  ),
                   PlayerPresence(
                     enabled: true,
                     initiallyIdle: true,

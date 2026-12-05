@@ -1,6 +1,6 @@
 # Aonia 使用与构建指南
 
-Aonia 是一个 Windows 和 Android 上的第三方网易云音乐客户端。打开即显示在线推荐；没有本地曲库、导入入口或内置试听曲。窄屏用底部液态玻璃导航，宽屏时同一条导航向左上变形成侧栏，主内容随之右移。两种布局都支持拖动、悬浮、键盘和减少动态效果。
+Aonia 是一个适用于 Android、Windows、Linux 和 macOS 的第三方网易云音乐客户端。打开即显示在线推荐；没有本地曲库、导入入口或内置试听曲。窄屏用底部液态玻璃导航，宽屏时同一条导航向左上变形成侧栏，主内容随之右移。两种布局都支持拖动、悬浮、键盘和减少动态效果。
 
 ## 安装
 
@@ -8,8 +8,12 @@ Aonia 是一个 Windows 和 Android 上的第三方网易云音乐客户端。�
 
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
-| Windows x64 | `*-Windows-x64.zip` | 解压整个目录后运行 `aonia.exe`，请保留同目录的 DLL 和 `data/`。 |
-| Android 7.0 及以上 | `*-Android.apk` | 打开 APK 安装；若系统询问，只给用于打开这个文件的应用「安装未知应用」权限。 |
+| Android | `Aonia-Android.apk`（通用）、`Aonia-Android-arm64-v8a.apk`（ARM64 / 64 位 ARMv8）、`Aonia-Android-armeabi-v7a.apk`（32 位 ARMv7） | 不确定架构时选通用包。若系统询问，只给用于打开这个文件的应用「安装未知应用」权限。 |
+| Windows | `Aonia-Windows-x64.zip`（AMD64）、`Aonia-Windows-arm64.zip` | 解压整个目录后运行 `aonia.exe`，请保留同目录的 DLL 和 `data/`。 |
+| Linux | `Aonia-Linux-{amd64,arm64}.deb`、`Aonia-Linux-{amd64,arm64}.tar.gz` | Ubuntu 22.04 及兼容的 Debian 系发行版可用 `sudo apt install ./下载的文件.deb`。其他发行版解压后运行 `aonia/aonia`，需要兼容的 glibc、GTK 3 和 GStreamer 运行时及音频解码插件。 |
+| macOS | `Aonia-macOS-universal.zip` | 解压后将 `aonia.app` 移到「应用程序」。同时支持 Intel 和 Apple Silicon；未获 Apple 公证，首次打开可能被 Gatekeeper 拦截。 |
+
+Linux 和 macOS 的内置更新目前仅检查版本，下载安装需手动完成；听歌识曲、Windows 浮窗和系统加密会话等原生功能仍以各自支持的平台为准。下载后可用 Release 中的 `SHA256SUMS.txt` 核对文件。
 
 ## 使用
 
@@ -61,9 +65,12 @@ flutter build windows --release
 dart run tool/verify_floating_window.dart build/windows/x64/runner/Release/aonia.exe
 flutter build apk --release
 ./tool/verify_android_release.ps1 build/app/outputs/flutter-apk/app-release.apk
+flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64
 ```
 
 发布 APK 前设置 `AONIA_ANDROID_SIGNING`，指向仓库外的 Java properties 文件（也可用已忽略的 `android/key.properties`）。必需字段为 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；相对密钥库路径以 properties 所在目录为准。此机器的签名配置和密钥库保存在 `%LOCALAPPDATA%\AoniaBuildTools\signing\`。**请私下备份整个目录，后续覆盖升级须使用相同证书，不要上传密钥或密码。** 未提供密钥时不会回退到调试签名。
+
+桌面包可由 GitHub Actions 的 **Desktop release builds** 构建。它在 `codex/aonia-*` 发布准备分支推送时运行，也可手动触发；只产出构建附件，不发布 Release，也不使用 Android 签名密钥。在 Windows ARM64 上使用原生 ARM64 Flutter 工具链构建后，运行 `./tool/package_windows.ps1 -Architecture arm64`。Linux 用 `flutter build linux --release` 和 `bash tool/package_linux.sh`，macOS 用 `flutter build macos --release` 构建通用 `.app`。
 
 真实账号的只读验收可运行 `dart run tool/verify_live_login.dart <新的临时目录> --inspect-ui`。用网易云音乐扫描临时目录中的 `login.png` 并确认，进程会读取私人 FM、最近播放、云盘、账号歌单、歌词和授权播放地址，并检查侧栏头像、歌单封面和主页背景是否实际画出。官方图片节点不可用时会重试同一图片的官方备用节点。测试报告不包含账号名、歌单名、Cookie 或截图；请勿把二维码提交到仓库。创建、删除和添加等写操作只在受控测试中回归。
 
@@ -77,7 +84,7 @@ flutter build apk --release
 
 要在本机重现预览，将 `AONIA_PUBLIC_PREVIEWS` 指向一个输出目录，运行 `flutter test tool/render_floating_player.dart` 可生成三档浮窗与悬停动图；`flutter test tool/render_public_player.dart` 可渲染主播放器。两者都不读取私人账号，也不出声。
 
-README 的[导航动图](previews/navigation.gif)录自应用使用的玻璃导航组件。为了看清拖动时的折射，背景选用了 NASA 拍摄的巴哈马浅滩，而非叠有文字的歌单页。运行 `flutter test --dart-define=AONIA_PREVIEW_DIR=build/previews tool/capture_previews.dart` 可重新录制。
+新版界面预览：[深色全屏播放器](previews/readme-hero.webp) · [液态玻璃导航](previews/readme-navigation.gif)。截图使用示例数据；动图录自应用的玻璃导航组件，背景为 NASA 拍摄的巴哈马浅滩。运行 `flutter test --dart-define=AONIA_PREVIEW_DIR=build/previews tool/capture_previews.dart` 可生成原始素材。
 
 早期界面预览：[推荐](previews/desktop.png) · [个人主页](previews/profile.png) · [朋友圈](previews/friends.png) · [播放器](previews/player.png)。这些样例不含真实账号的私有数据。
 

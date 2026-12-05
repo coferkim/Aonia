@@ -9,8 +9,10 @@ FetchContent_Declare(aonia_webview_sdk
   URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg
   URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74)
 FetchContent_MakeAvailable(aonia_webview_sdk)
-install(FILES "${aonia_webview_sdk_SOURCE_DIR}/LICENSE.txt" "${aonia_webview_sdk_SOURCE_DIR}/NOTICE.txt"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}/data/licenses/WebView2" COMPONENT Runtime)
+set(AONIA_WEBVIEW2_NOTICES
+  "${aonia_webview_sdk_SOURCE_DIR}/LICENSE.txt"
+  "${aonia_webview_sdk_SOURCE_DIR}/NOTICE.txt"
+  PARENT_SCOPE)
 
 add_executable(aonia_updater WIN32 update_helper.cpp)
 target_compile_features(aonia_updater PRIVATE cxx_std_17)
@@ -60,8 +62,13 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${aonia_webview_sdk_SOURCE_DIR}/build/native/include")
-target_link_libraries(${BINARY_NAME} PRIVATE "${aonia_webview_sdk_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib" shlwapi.lib version.lib oleaut32.lib)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "crypt32.lib" "comctl32.lib" "shell32.lib" "gdiplus.lib" "ole32.lib" "uuid.lib")
+if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-arm64" OR CMAKE_VS_PLATFORM_NAME STREQUAL "ARM64")
+  set(WEBVIEW2_ARCH "arm64")
+else()
+  set(WEBVIEW2_ARCH "x64")
+endif()
+target_link_libraries(${BINARY_NAME} PRIVATE "${aonia_webview_sdk_SOURCE_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2LoaderStatic.lib" shlwapi.lib version.lib oleaut32.lib)
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "crypt32.lib" "comctl32.lib" "shell32.lib" "gdiplus.lib" "ole32.lib" "uuid.lib" "winmm.lib")
 # 实时音效播放引擎：MediaFoundation + WASAPI
 target_link_libraries(${BINARY_NAME} PRIVATE "mfplat.lib" "mf.lib" "mfreadwrite.lib" "mfuuid.lib")
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)

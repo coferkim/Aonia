@@ -17,6 +17,9 @@ class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
     private lateinit var routes: EventChannel
     private lateinit var account: MethodChannel
     private lateinit var network: MethodChannel
+    private lateinit var fxChannel: MethodChannel
+    private lateinit var fxEvents: EventChannel
+    private var fxPlayer: AndroidFxPlayer? = null
     private var receiver: BroadcastReceiver? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -24,6 +27,12 @@ class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
         account = registerAccountProtection(binding.binaryMessenger)
         routes = EventChannel(binding.binaryMessenger, "aonia/audio-route")
         routes.setStreamHandler(this)
+        val player = AndroidFxPlayer(context)
+        fxPlayer = player
+        fxChannel = MethodChannel(binding.binaryMessenger, "aonia/fx-player")
+        fxChannel.setMethodCallHandler(player)
+        fxEvents = EventChannel(binding.binaryMessenger, "aonia/fx-player-events")
+        fxEvents.setStreamHandler(player)
         network = MethodChannel(binding.binaryMessenger, "aonia/network")
         network.setMethodCallHandler { call, result ->
             if (call.method != "unmetered") {
@@ -60,5 +69,9 @@ class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
         routes.setStreamHandler(null)
         account.setMethodCallHandler(null)
         network.setMethodCallHandler(null)
+        fxChannel.setMethodCallHandler(null)
+        fxEvents.setStreamHandler(null)
+        fxPlayer?.release()
+        fxPlayer = null
     }
 }

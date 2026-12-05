@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Apk,
     [string]$AndroidSdk = $env:ANDROID_HOME,
-    [switch]$DesignPreview
+    [switch]$DesignPreview,
+    [ValidateSet('arm64-v8a', 'armeabi-v7a', 'x86_64')][string[]]$Abi
 )
 $ErrorActionPreference = 'Stop'
 if (!$AndroidSdk) { $AndroidSdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
@@ -12,8 +13,24 @@ if (!$tools) { throw 'Android SDK Build Tools required.' }
 $package = (Resolve-Path -LiteralPath $Apk).Path
 $pubspec = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../pubspec.yaml')
 $version = [regex]::Match($pubspec, '(?m)^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$')
-$identity = & (Join-Path $tools.FullName 'aapt.exe') dump badging $package | Select-String '^package:'
+$badging = & (Join-Path $tools.FullName 'aapt.exe') dump badging $package
+$identity = $badging | Select-String '^package:'
 if ($LASTEXITCODE -or !$version.Success -or !$identity -or !$identity.Line.Contains("name='$expectedApplicationId'") -or !$identity.Line.Contains("versionName='$($version.Groups[1].Value)'") -or !$identity.Line.Contains("versionCode='$($version.Groups[2].Value)'")) { throw 'Incorrect Android package or version.' }
+if ($Abi) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        foreach ($library in @('libapp.so', 'libflutter.so')) {
+            $actual = @($zip.Entries | Where-Object Name -eq $library | ForEach-Object {
+                if ($_.FullName -notmatch '^lib/([^/]+)/[^/]+$') { throw "Unexpected APK library path: $($_.FullName)" }
+                $Matches[1]
+            })
+            if ((($actual | Sort-Object) -join ',') -ne (($Abi | Sort-Object) -join ',')) {
+                throw "Unexpected APK ABIs for ${library}: $($actual -join ', ')"
+            }
+        }
+    } finally { $zip.Dispose() }
+}
 $report = & (Join-Path $tools.FullName 'apksigner.bat') verify --verbose --print-certs $package
 if ($LASTEXITCODE) { throw 'APK signature verification failed.' }
 foreach ($check in @(@('v1',23), @('v2',24), @('v3',28))) {
