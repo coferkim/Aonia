@@ -9,8 +9,10 @@ FetchContent_Declare(aonia_webview_sdk
   URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg
   URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74)
 FetchContent_MakeAvailable(aonia_webview_sdk)
-install(FILES "${aonia_webview_sdk_SOURCE_DIR}/LICENSE.txt" "${aonia_webview_sdk_SOURCE_DIR}/NOTICE.txt"
-  DESTINATION "${CMAKE_INSTALL_PREFIX}/data/licenses/WebView2" COMPONENT Runtime)
+set(AONIA_WEBVIEW2_NOTICES
+  "${aonia_webview_sdk_SOURCE_DIR}/LICENSE.txt"
+  "${aonia_webview_sdk_SOURCE_DIR}/NOTICE.txt"
+  PARENT_SCOPE)
 
 add_executable(aonia_updater WIN32 update_helper.cpp)
 target_compile_features(aonia_updater PRIVATE cxx_std_17)
