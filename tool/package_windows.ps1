@@ -12,7 +12,9 @@ if (-not $BundlePath) {
 }
 $bundle = (Resolve-Path -LiteralPath $BundlePath).Path
 $compatibleRoots = @('aonia.exe', 'aonia_updater.exe', 'audioplayers_windows_plugin.dll', 'file_selector_windows_plugin.dll', 'flutter_windows.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'native_assets.json')
+$linkerExtensions = @('.exp', '.lib', '.pdb')
 foreach ($item in Get-ChildItem -LiteralPath $bundle -Force) {
+  if (!$item.PSIsContainer -and $item.Extension -in $linkerExtensions) { continue }
   if (($item.PSIsContainer -and $item.Name -ne 'data') -or (!$item.PSIsContainer -and $item.Name -notin $compatibleRoots)) {
     throw "Incompatible with installed Aonia updaters: $($item.Name). Use a clean staging directory and place supporting files under data/."
   }
@@ -72,6 +74,7 @@ try {
     $bundlePrefix = $bundle.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $entryNames = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($file in Get-ChildItem -LiteralPath $bundle -Recurse -File) {
+      if ($file.DirectoryName -eq $bundle -and $file.Extension -in $linkerExtensions) { continue }
       $entryName = $file.FullName.Substring($bundlePrefix.Length).Replace('\', '/')
       [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName) | Out-Null
       $entryNames.Add($entryName) | Out-Null
