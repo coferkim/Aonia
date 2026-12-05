@@ -9,6 +9,7 @@ import 'feature_account.dart';
 import 'feature_center.dart' show FeatureCenter;
 import 'feature_layout.dart';
 import 'release_settings.dart';
+import 'spatial_playlists_page.dart';
 
 class AppearancePage extends StatelessWidget {
   const AppearancePage({super.key, this.studio});
@@ -69,6 +70,68 @@ class AppearancePage extends StatelessWidget {
             ),
             if (studio?.mediaCache case final cache?)
               _SettingsSection('自动缓存', child: CacheSettings(cache)),
+            _SettingsSection(
+              '全屏黑胶',
+              child: ModeSelector(
+                FullVinylStyle.values.map((style) => style.label).toList(),
+                model.fullVinyl.index,
+                (index) => model.setFullVinyl(FullVinylStyle.values[index]),
+              ),
+            ),
+            if (studio case final controller?)
+              _SettingsSection(
+                '音效',
+                child: ListenableBuilder(
+                  listenable: controller.spatial ?? controller,
+                  builder: (context, _) {
+                    final spatial = controller.spatial;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const _SettingLabel('实验项目'),
+                        StudioRow(
+                          title: '空间补算',
+                          detail: spatial?.statusText ?? '仅支持桌面端',
+                          leading: Icon(
+                            CupertinoIcons.waveform,
+                            color: palette(context).muted,
+                          ),
+                          trailing: CupertinoSwitch(
+                            value: controller.spatialEnabled,
+                            activeTrackColor: palette(context).accent,
+                            onChanged: spatial == null || !spatial.supported
+                                ? null
+                                : (value) {
+                                    model.setSpatial(value);
+                                    controller.setSpatial(value);
+                                  },
+                          ),
+                        ),
+                        const _SettingDivider(),
+                        StudioRow(
+                          title: '补算歌单',
+                          detail: model.spatialPlaylists.isEmpty
+                              ? '未选择 · 仅补算当前播放队列'
+                              : '已选择 ${model.spatialPlaylists.length} 个歌单',
+                          leading: Icon(
+                            CupertinoIcons.music_note_list,
+                            color: palette(context).muted,
+                          ),
+                          onTap: spatial == null || !spatial.supported
+                              ? null
+                              : () => Navigator.push(
+                                  context,
+                                  featureRoute(
+                                    context,
+                                    SpatialPlaylistsPage(studio: controller),
+                                  ),
+                                ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
             _CustomAppearance(model),
             if (studio case final controller?)
               _SettingsSection(

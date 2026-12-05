@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -6,12 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 
+import '../studio/audio_fx.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'album_backdrop.dart';
+import 'audio_fx.dart';
+import 'appearance.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
 import 'artist_page.dart';
+import 'glass_popover.dart';
 import 'lyric_view.dart';
 import 'player_ambience.dart';
 import 'record_widgets.dart';
@@ -63,18 +68,69 @@ Future<void> openFullPlayer(
   }
 }
 
-class _FullPlayer extends StatelessWidget {
+class _FullPlayer extends StatefulWidget {
   const _FullPlayer(this.studio);
   final StudioController studio;
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.escape): () =>
-          Navigator.maybePop(context),
-    },
-    child: Focus(
-      autofocus: true,
-      child: ListenableBuilder(
+  State<_FullPlayer> createState() => _FullPlayerState();
+}
+
+class _FullPlayerState extends State<_FullPlayer> {
+  static const _idleDelay = Duration(milliseconds: 1500);
+  bool chrome = true;
+  Timer? _idle;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  void _arm() {
+    _idle?.cancel();
+    _idle = Timer(_idleDelay, () {
+      if (mounted && chrome) setState(() => chrome = false);
+    });
+  }
+
+  void _wake() {
+    if (!chrome) setState(() => chrome = true);
+    _arm();
+  }
+
+  @override
+  void dispose() {
+    _idle?.cancel();
+    super.dispose();
+  }
+
+  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
+    opacity: chrome ? 1 : 0,
+    duration: motionTime(context, 220),
+    curve: cleanEase,
+    child: IgnorePointer(ignoring: !chrome, child: child),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final studio = widget.studio;
+    return Listener(
+      onPointerHover: (_) => _wake(),
+      onPointerMove: (_) => _wake(),
+      onPointerDown: (_) => _wake(),
+      onPointerSignal: (_) => _wake(),
+      child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.maybePop(context),
+      },
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent) _wake();
+          return KeyEventResult.ignored;
+        },
+        child: ListenableBuilder(
         listenable: studio,
         builder: (context, _) {
           final track = studio.current, colors = palette(context);
@@ -92,6 +148,21 @@ class _FullPlayer extends StatelessWidget {
               const SizedBox(width: 10),
               Text('正在播放', style: type(15, color: colors.muted)),
               const Spacer(),
+              if (studio.supportsAudioFx) ...[
+                ListenableBuilder(
+                  listenable: studio,
+                  builder: (button, _) => RoundTool(
+                    key: const ValueKey('audio-fx'),
+                    label: '音效：${audioFxLabel(studio.fxPreset)}',
+                    icon: CupertinoIcons.hifispeaker,
+                    iconSize: 22,
+                    size: 44,
+                    selected: studio.fxPreset != 0,
+                    onTap: () => pickAudioFx(button, studio, anchorRect(button)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
               RoundTool(
                 key: const ValueKey('exit-fullscreen'),
                 label: '退出全屏',
@@ -109,13 +180,19 @@ class _FullPlayer extends StatelessWidget {
               children: [
                 AlbumBackdrop(art: track.art),
                 PlayerAmbience(playing: studio.playing),
+                if (!mobile &&
+                    MediaQuery.orientationOf(context) ==
+                        Orientation.landscape &&
+                    MediaQuery.sizeOf(context).width >= 650 &&
+                    MediaQuery.sizeOf(context).height >= 410)
+                  _VinylLayer(studio: studio, track: track),
                 SafeArea(
                   child: Column(
                     children: [
                       if (!phoneLandscape)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                          child: heading,
+                          child: _fade(context, heading),
                         ),
                       Expanded(
                         child: LayoutBuilder(
@@ -189,6 +266,14 @@ class _FullPlayer extends StatelessWidget {
                               studio: studio,
                               track: track,
                             );
+                            if (wide && !mobile && !low) {
+                              return _DesktopVinylStage(
+                                studio: studio,
+                                track: track,
+                                lyrics: lyrics,
+                                chrome: chrome,
+                              );
+                            }
                             return Padding(
                               padding: EdgeInsets.fromLTRB(
                                 low
@@ -214,6 +299,7 @@ class _FullPlayer extends StatelessWidget {
                                                   studio,
                                                   track,
                                                   compact: phoneLandscape,
+                                                  showChrome: chrome,
                                                 )
                                               : cover,
                                         ),
@@ -228,7 +314,10 @@ class _FullPlayer extends StatelessWidget {
                                                           const EdgeInsets.only(
                                                             left: 14,
                                                           ),
-                                                      child: heading,
+                                                      child: _fade(
+                                                        context,
+                                                        heading,
+                                                      ),
                                                     ),
                                                     Expanded(child: lyrics),
                                                   ],
@@ -239,66 +328,78 @@ class _FullPlayer extends StatelessWidget {
                                     )
                                   : Column(
                                       children: [
-                                        Padding(
-                                          key: const ValueKey(
-                                            'portrait-song-header',
-                                          ),
-                                          padding: const EdgeInsets.fromLTRB(
-                                            12,
-                                            8,
-                                            8,
-                                            6,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              CoverSwipe.forStudio(
-                                                studio,
-                                                child: RecordArt(
-                                                  track,
-                                                  backend: studio.backend,
-                                                  online: true,
-                                                  size: box.maxHeight >= 560
-                                                      ? 82
-                                                      : 64,
-                                                  radius: 18,
+                                        _fade(
+                                          context,
+                                          Padding(
+                                            key: const ValueKey(
+                                              'portrait-song-header',
+                                            ),
+                                            padding: const EdgeInsets.fromLTRB(
+                                              12,
+                                              8,
+                                              8,
+                                              6,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                CoverSwipe.forStudio(
+                                                  studio,
+                                                  child: RecordArt(
+                                                    track,
+                                                    backend: studio.backend,
+                                                    online: true,
+                                                    size: box.maxHeight >= 560
+                                                        ? 82
+                                                        : 64,
+                                                    radius: 18,
+                                                  ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 16),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      track.title,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: type(
-                                                        23,
-                                                        weight: FontWeight.w700,
+                                                const SizedBox(width: 16),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                        track.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: type(
+                                                          23,
+                                                          weight:
+                                                              FontWeight.w700,
+                                                        ),
                                                       ),
-                                                    ),
-                                                    ArtistByline(
-                                                      track,
-                                                      studio,
-                                                      size: 16,
-                                                    ),
-                                                  ],
+                                                      ArtistByline(
+                                                        track,
+                                                        studio,
+                                                        size: 16,
+                                                      ),
+                                                    ],
+                                                  ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
                                         Expanded(child: lyrics),
-                                        PlayerProgress(
-                                          key: ValueKey(track.id),
-                                          studio: studio,
-                                          controlKey: 'full-progress',
-                                        ),
-                                        TransportControls(
-                                          studio: studio,
-                                          fullscreen: true,
+                                        _fade(
+                                          context,
+                                          Column(
+                                            children: [
+                                              PlayerProgress(
+                                                key: ValueKey(track.id),
+                                                studio: studio,
+                                                controlKey: 'full-progress',
+                                              ),
+                                              TransportControls(
+                                                studio: studio,
+                                                fullscreen: true,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -307,26 +408,29 @@ class _FullPlayer extends StatelessWidget {
                         ),
                       ),
                       if (phoneLandscape)
-                        Padding(
-                          key: const ValueKey('landscape-transport-rail'),
-                          padding: const EdgeInsets.fromLTRB(21, 0, 15, 5),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: PlayerProgress(
-                                  key: ValueKey(track.id),
-                                  studio: studio,
-                                  compact: true,
-                                  controlKey: 'full-progress',
+                        _fade(
+                          context,
+                          Padding(
+                            key: const ValueKey('landscape-transport-rail'),
+                            padding: const EdgeInsets.fromLTRB(21, 0, 15, 5),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: PlayerProgress(
+                                    key: ValueKey(track.id),
+                                    studio: studio,
+                                    compact: true,
+                                    controlKey: 'full-progress',
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              TransportControls(
-                                studio: studio,
-                                fullscreen: true,
-                                compact: true,
-                              ),
-                            ],
+                                const SizedBox(width: 8),
+                                TransportControls(
+                                  studio: studio,
+                                  fullscreen: true,
+                                  compact: true,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                     ],
@@ -338,14 +442,28 @@ class _FullPlayer extends StatelessWidget {
         },
       ),
     ),
-  );
+    ),
+    );
+  }
 }
 
 class _LandscapeDeck extends StatelessWidget {
-  const _LandscapeDeck(this.studio, this.track, {this.compact = false});
+  const _LandscapeDeck(
+    this.studio,
+    this.track, {
+    this.compact = false,
+    this.showChrome = true,
+  });
   final StudioController studio;
   final StudioTrack track;
-  final bool compact;
+  final bool compact, showChrome;
+
+  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
+    opacity: showChrome ? 1 : 0,
+    duration: motionTime(context, 220),
+    curve: cleanEase,
+    child: IgnorePointer(ignoring: !showChrome, child: child),
+  );
 
   @override
   Widget build(BuildContext context) => Column(
@@ -373,44 +491,191 @@ class _LandscapeDeck extends StatelessWidget {
           },
         ),
       ),
-      Padding(
-        key: const ValueKey('landscape-byline'),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              flex: 3,
-              child: Text(
-                track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: type(17, weight: FontWeight.w700),
-              ),
-            ),
-            if (track.credit.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
+      _fade(
+        context,
+        Padding(
+          key: const ValueKey('landscape-byline'),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                flex: 3,
                 child: Text(
-                  '·',
-                  style: type(13, color: palette(context).muted),
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(17, weight: FontWeight.w700),
                 ),
               ),
-              Flexible(flex: 2, child: ArtistByline(track, studio, size: 13)),
+              if (track.credit.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: Text(
+                    '·',
+                    style: type(13, color: palette(context).muted),
+                  ),
+                ),
+                Flexible(
+                  flex: 2,
+                  child: ArtistByline(track, studio, size: 13),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-      if (!compact) ...[
-        PlayerProgress(
-          studio: studio,
-          controlKey: 'full-progress',
-          key: ValueKey(track.id),
+      if (!compact)
+        _fade(
+          context,
+          Column(
+            children: [
+              PlayerProgress(
+                studio: studio,
+                controlKey: 'full-progress',
+                key: ValueKey(track.id),
+              ),
+              TransportControls(studio: studio, fullscreen: true),
+            ],
+          ),
         ),
-        TransportControls(studio: studio, fullscreen: true),
-      ],
     ],
   );
+}
+
+/// 黑胶唱片几何：以窗口真实边缘为基准（右上样式故意溢出，由窗口裁切）。
+class _VinylGeometry {
+  const _VinylGeometry(this.size, this.top, this.right);
+  final double size;
+  final double top;
+  final double right;
+}
+
+_VinylGeometry _vinylGeometry(BuildContext context) {
+  final screen = MediaQuery.sizeOf(context);
+  final topRight =
+      (AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.right) ==
+      FullVinylStyle.topRight;
+  if (topRight) {
+    final size =
+        math.min(screen.height * .93, screen.width * .47).clamp(240.0, 1100.0);
+    return _VinylGeometry(size, -size * .25, -size * .19);
+  }
+  final size =
+      math.min(screen.height * .685, screen.width * .35).clamp(200.0, 700.0);
+  return _VinylGeometry(size, (screen.height - size) / 2, screen.width * .05);
+}
+
+/// 全屏页最外层的黑胶唱片：位于内容之下，直接以窗口边缘裁切。
+class _VinylLayer extends StatelessWidget {
+  const _VinylLayer({required this.studio, required this.track});
+  final StudioController studio;
+  final StudioTrack track;
+
+  @override
+  Widget build(BuildContext context) {
+    final geometry = _vinylGeometry(context);
+    final topRight =
+        (AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.right) ==
+        FullVinylStyle.topRight;
+    final label = topRight ? .74 : .56;
+    return Positioned(
+      key: const ValueKey('full-vinyl-disc'),
+      right: geometry.right,
+      top: geometry.top,
+      child: CoverSwipe.forStudio(
+        studio,
+        child: VinylDisc(
+          key: ValueKey(track.id),
+          size: geometry.size,
+          playing: studio.playing,
+          timeline: studio.timeline,
+          label: label,
+          cover: RecordArt(
+            track,
+            backend: studio.backend,
+            online: true,
+            size: geometry.size * label,
+            radius: 0,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 桌面全屏：歌词居左，黑胶唱片由最外层 _VinylLayer 绘制。
+class _DesktopVinylStage extends StatelessWidget {
+  const _DesktopVinylStage({
+    required this.studio,
+    required this.track,
+    required this.lyrics,
+    required this.chrome,
+  });
+  final StudioController studio;
+  final StudioTrack track;
+  final Widget lyrics;
+  final bool chrome;
+
+  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
+    opacity: chrome ? 1 : 0,
+    duration: motionTime(context, 220),
+    curve: cleanEase,
+    child: IgnorePointer(ignoring: !chrome, child: child),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final geometry = _vinylGeometry(context);
+    final leftEdge =
+        MediaQuery.sizeOf(context).width - geometry.right - geometry.size;
+    final textWidth = math.max(240.0, leftEdge - 42 - 24 - 32);
+    return Column(
+      children: [
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(left: 42, right: 24, top: 4),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: textWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fade(
+                    context,
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(23, weight: FontWeight.w700),
+                    ),
+                  ),
+                  _fade(context, ArtistByline(track, studio)),
+                  const SizedBox(height: 10),
+                  Expanded(child: lyrics),
+                ],
+              ),
+            ),
+          ),
+        ),
+        _fade(
+          context,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(42, 0, 42, 8),
+            child: Column(
+              children: [
+                PlayerProgress(
+                  key: ValueKey(track.id),
+                  studio: studio,
+                  controlKey: 'full-progress',
+                ),
+                TransportControls(studio: studio, fullscreen: true),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class TiltCover extends StatelessWidget {

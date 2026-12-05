@@ -2,11 +2,13 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../features/service.dart';
+import '../studio/audio_fx.dart';
 import '../studio/backend.dart';
 import '../studio/controller.dart';
 import '../studio/song_download.dart';
 import '../studio/stream_options.dart';
 import '../studio/track.dart';
+import 'audio_fx.dart';
 import 'glass_popover.dart';
 import 'playlist_tools.dart';
 import 'social_widgets.dart';
@@ -53,6 +55,12 @@ Future<void> songTools(
               CupertinoIcons.speedometer,
               () => Navigator.pop(context, 'speed'),
             ),
+          if (studio.supportsAudioFx)
+            MenuLine(
+              '音效 · ${audioFxLabel(studio.fxPreset)}',
+              CupertinoIcons.hifispeaker,
+              () => Navigator.pop(context, 'fx'),
+            ),
         ],
         MenuLine(
           '添加到歌单',
@@ -98,6 +106,8 @@ Future<void> songTools(
         await removal?.run();
       case 'fullscreen':
         fullscreen?.call();
+      case 'fx':
+        await pickAudioFx(context, studio, anchor);
       case 'quality':
         final level = await glassPopover<String>(
           context,

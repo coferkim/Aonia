@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/netease.dart';
 import '../features/service.dart';
 import '../features/social.dart';
+import '../library/fx_audio.dart';
 import '../library/local_player.dart';
 import '../library/native_audio.dart';
 import 'album_art_cache.dart';
@@ -14,6 +15,7 @@ import 'lyrics.dart';
 import 'playback_memory.dart';
 import 'storage.dart';
 import 'media_cache.dart';
+import 'spatial.dart';
 import 'stream_options.dart';
 import 'track.dart';
 
@@ -64,6 +66,7 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
       scope: () => _cacheScope,
       unmetered: unmetered ?? _unmeteredNetwork,
     );
+    spatial = SpatialProcessor(directory);
   }
   @override
   final AudioOutput output;
@@ -73,6 +76,7 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
   final AlbumArtCache _art;
   @override
   late final MediaCache mediaCache;
+  late final SpatialProcessor spatial;
   final _verificationKey = Object();
   NeteaseMusic? _service;
   NeteaseMusic get _cloud => _service ??=
@@ -135,6 +139,19 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
     String level, {
     bool requireMatch = false,
   }) async {
+    final processed = requireMatch ? null : await _spatialTrack(track, level);
+    if (processed != null) {
+      try {
+        await output.playFile(processed);
+        streamLevel = level;
+        trial = false;
+        trialDuration = null;
+        _streamTrack = _streamScope = null;
+        return;
+      } on Exception {
+        // A processed file can be pruned between the check and the decoder.
+      }
+    }
     final cached = await mediaCache.cached(track, level);
     if (cached != null) {
       try {
@@ -149,6 +166,61 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
       }
     }
     final scope = _cacheScope;
+    final source = await _playbackSource(track, level);
+    if (requireMatch && (source.level != level || source.preview)) {
+      throw StudioError(
+        source.preview
+            ? '此曲当前仅获授权试听，未切换。'
+            : '此曲未获所选音源，网易云返回${qualityLabel(source.level)}。已保留原播放。',
+      );
+    }
+    final speaker = output;
+    if (speaker is! NetworkAudioOutput) throw const StudioError('当前设备不支持在线播放');
+    await (speaker as NetworkAudioOutput).playUrl(source.url);
+    streamLevel = source.level;
+    trial = source.preview;
+    _streamTrack = track.id;
+    _streamScope = scope;
+    trialDuration = source.trialDuration;
+  }
+
+  Future<File?> _spatialTrack(StudioTrack track, String level) {
+    final processor = spatial;
+    if (!processor.enabled) return Future.value();
+    return processor.ensure(
+      remoteId: track.remoteId,
+      level: level,
+      source: () async => (await mediaCache.cached(track, level))?.path,
+      url: () => _spatialUrl(track, level),
+    );
+  }
+
+  Future<String> _spatialUrl(StudioTrack track, String level) async {
+    final source = await _playbackSource(track, level);
+    if (source.preview) {
+      throw const StudioError('试听片段不支持空间补算');
+    }
+    return source.url.toString();
+  }
+
+  /// 后台补算整个播放队列；已缓存的曲目会被跳过。
+  void prefetchSpatial(List<StudioTrack> tracks, String level) {
+    final processor = spatial;
+    if (!processor.enabled) return;
+    for (final track in tracks) {
+      processor.prefetch(
+        remoteId: track.remoteId,
+        level: level,
+        source: () async => (await mediaCache.cached(track, level))?.path,
+        url: () => _spatialUrl(track, level),
+      );
+    }
+  }
+
+  Future<
+    ({Uri url, String? level, bool preview, Duration? trialDuration})
+  >
+  _playbackSource(StudioTrack track, String level) async {
     final entries = _body(
       await _cloud.playbackUrl(track.remoteId, level: level),
     )['data'];
@@ -168,30 +240,21 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
     final actual = entry['level'] as String?,
         info = entry['freeTrialInfo'],
         preview = info is Map;
-    if (requireMatch && (actual != level || preview)) {
-      throw StudioError(
-        preview
-            ? '此曲当前仅获授权试听，未切换。'
-            : '此曲未获所选音源，网易云返回${qualityLabel(actual)}。已保留原播放。',
-      );
-    }
-    final speaker = output;
-    if (speaker is! NetworkAudioOutput) throw const StudioError('当前设备不支持在线播放');
-    await (speaker as NetworkAudioOutput).playUrl(Uri.parse(url));
-    streamLevel = actual;
-    trial = preview;
-    _streamTrack = track.id;
-    _streamScope = scope;
     final start = preview ? num.tryParse('${info['start'] ?? 0}') : null;
     final end = preview ? num.tryParse('${info['end']}') : null;
-    trialDuration =
-        start != null &&
-            end != null &&
-            end.isFinite &&
-            start >= 0 &&
-            end > start
-        ? Duration(milliseconds: ((end - start) * 1000).round())
-        : null;
+    return (
+      url: Uri.parse(url),
+      level: actual,
+      preview: preview,
+      trialDuration:
+          start != null &&
+              end != null &&
+              end.isFinite &&
+              start >= 0 &&
+              end > start
+          ? Duration(milliseconds: ((end - start) * 1000).round())
+          : null,
+    );
   }
 
   Json _body(Json response) {
@@ -292,6 +355,7 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
   Future<void> close() async {
     _art.close();
     mediaCache.close();
+    spatial.close();
     _service?.close();
     await output.close();
   }
@@ -316,7 +380,8 @@ Future<NativeStudio> openStudio({Directory? storage}) async {
   final directory = storage ?? await getApplicationSupportDirectory();
   final studio = NativeStudio(
     directory,
-    NativeAudioOutput(),
+    // Windows 走内嵌实时音效播放引擎，失败时回退系统播放器
+    FfiAudioOutput.tryCreate() ?? NativeAudioOutput(),
     memory: PlaybackMemory(directory),
   );
   try {

@@ -166,6 +166,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
   int _notice = 0, _accountRevision = 0;
   Timer? _timer;
   String? _message;
+  Appearance? _look;
+  String _spatialSignature = '';
   @override
   void initState() {
     super.initState();
@@ -177,6 +179,31 @@ class _ListeningRoomState extends State<_ListeningRoom>
       await studio.flush();
     };
     _start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = AppearanceScope.of(context);
+    if (identical(next, _look)) return;
+    _look?.removeListener(_syncSpatial);
+    _look = next;
+    _look?.addListener(_syncSpatial);
+    _syncSpatial();
+  }
+
+  void _syncSpatial() {
+    final studio = _studio, look = _look;
+    if (studio == null || look == null) return;
+    studio.setSpatial(look.spatial);
+    final signature = look.spatial
+        ? look.spatialPlaylists.entries
+              .map((entry) => '${entry.key}:${entry.value}')
+              .join('|')
+        : '';
+    if (signature == _spatialSignature) return;
+    _spatialSignature = signature;
+    unawaited(studio.syncSpatialPlaylists(look.spatialPlaylists));
   }
 
   @override
@@ -214,6 +241,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
       }
       studio.addListener(_changed);
       await studio.initialize();
+      _syncSpatial();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -264,6 +292,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
       FloatingBridge.release(studio);
     }
     _timer?.cancel();
+    _look?.removeListener(_syncSpatial);
     _studio?.removeListener(_changed);
     _system?.dispose();
     _windows?.dispose();

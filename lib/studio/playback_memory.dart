@@ -30,6 +30,8 @@ class PlaybackMemory {
       bool fm,
       String quality,
       double speed,
+      int fx,
+      double fxIntensity,
     })?
   >
   read() async {
@@ -74,6 +76,9 @@ class PlaybackMemory {
         speed: playbackSpeeds.contains(record['speed'])
             ? (record['speed'] as num).toDouble()
             : 1.0,
+        fx: (int.tryParse('${record['fx']}') ?? 0).clamp(0, 7),
+        fxIntensity: (double.tryParse('${record['fxIntensity']}') ?? 1)
+            .clamp(0.0, 1.0),
       );
     } on FormatException {
       return null;
@@ -90,6 +95,8 @@ class PlaybackMemory {
     bool fm, {
     String quality = 'standard',
     double speed = 1,
+    int fx = 0,
+    double fxIntensity = 1,
   }) {
     final index = queue.indexWhere((track) => track.id == current?.id);
     final start = (index - limit ~/ 2).clamp(
@@ -106,6 +113,8 @@ class PlaybackMemory {
           'fm': fm,
           'quality': quality,
           'speed': speed,
+          'fx': fx,
+          'fxIntensity': fxIntensity,
           'tracks': queue
               .skip(start)
               .take(limit)

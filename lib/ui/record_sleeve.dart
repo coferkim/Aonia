@@ -78,6 +78,81 @@ class RecordSleeve extends StatelessWidget {
   );
 }
 
+/// 完整圆形黑胶唱片：封面作为中央圆形标签，随唱片一同旋转。
+class VinylDisc extends StatelessWidget {
+  const VinylDisc({
+    super.key,
+    required this.size,
+    required this.playing,
+    required this.timeline,
+    required this.cover,
+    this.position = Duration.zero,
+    this.label = .62,
+  });
+
+  final double size;
+  final bool playing;
+  final ValueListenable<Timeline>? timeline;
+  final Duration position;
+  final Widget cover;
+  final double label;
+
+  @override
+  Widget build(BuildContext context) {
+    if (size < 3) return const SizedBox.shrink();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0x5012151c),
+            blurRadius: (size * .12).clamp(8.0, 60.0),
+            offset: Offset(0, size * .04),
+          ),
+        ],
+      ),
+      child: SizedBox.square(
+        dimension: size,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: _RecordRotation(
+                timeline: timeline,
+                position: position,
+                playing: playing,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const CustomPaint(painter: _Vinyl()),
+                    Align(
+                      child: SizedBox.square(
+                        dimension: size * label,
+                        child: ClipOval(child: cover),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Align(
+              child: SizedBox.square(
+                dimension: (size * .024).clamp(3.0, 16.0),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xff0b0c0f),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RecordRotation extends StatefulWidget {
   const _RecordRotation({
     required this.playing,

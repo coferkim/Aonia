@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../library/fx_audio.dart';
 import '../library/local_player.dart';
 import '../features/social.dart';
 import 'backend.dart';
@@ -11,6 +12,7 @@ import 'playback_memory.dart';
 import 'recent_history.dart';
 import 'search_history.dart';
 import 'profile_covers.dart';
+import 'spatial.dart';
 import 'thread_reads.dart';
 import 'together.dart';
 import 'stream_options.dart';
@@ -89,6 +91,8 @@ class StudioController extends ChangeNotifier {
         privateFm,
         quality: quality,
         speed: speed,
+        fx: fxPreset,
+        fxIntensity: fxIntensity,
       );
     } on Exception {
       if (!_closed && notice != '播放记录未能保存') _say('播放记录未能保存');
@@ -191,12 +195,25 @@ class StudioController extends ChangeNotifier {
       }
     }
     output.quality = level;
+    _prefetchSpatial();
     _changed();
     unawaited(flush());
   });
   double speed = 1;
   double get effectiveSpeed => together.room == null ? speed : 1;
   bool get supportsPlaybackRate => backend.output is PlaybackRateOutput;
+
+  int fxPreset = 0;
+  double fxIntensity = 1;
+  bool get supportsAudioFx => backend.output is AudioFxOutput;
+  void setAudioFx(int preset, double intensity) {
+    if (!supportsAudioFx) return;
+    fxPreset = preset;
+    fxIntensity = intensity;
+    (backend.output as AudioFxOutput).setAudioFx(preset, intensity);
+    _changed();
+    unawaited(flush());
+  }
 
   Future<void> _applyRate() async {
     final output = backend.output;
@@ -239,6 +256,66 @@ class StudioController extends ChangeNotifier {
   MediaCache? get mediaCache => _caching?.mediaCache;
   MediaCaching? get _caching =>
       backend is MediaCaching ? backend as MediaCaching : null;
+  SpatialProcessor? get spatial =>
+      backend is NativeStudio ? (backend as NativeStudio).spatial : null;
+  bool get spatialEnabled => spatial?.enabled ?? false;
+
+  void setSpatial(bool value) {
+    final processor = spatial;
+    if (processor == null || processor.enabled == value) return;
+    processor.setEnabled(value);
+    final track = current, position = timeline.value.position;
+    if (track != null && !_restored) {
+      final resume = playing;
+      unawaited(
+        _command(() async {
+          await _select(track, queue, resumeAt: position);
+          if (!resume) await backend.output.pause();
+        }),
+      );
+    } else {
+      _prefetchSpatial();
+    }
+    _changed();
+  }
+
+  void _prefetchSpatial() {
+    final native = backend;
+    final processor = spatial;
+    if (native is! NativeStudio ||
+        processor == null ||
+        !processor.enabled ||
+        queue.isEmpty) {
+      return;
+    }
+    native.prefetchSpatial(queue, quality);
+  }
+
+  int _spatialPlaylistRevision = 0;
+
+  /// 读取选中的在线歌单，把曲目加入后台补算队列。
+  Future<void> syncSpatialPlaylists(Map<String, String> lists) async {
+    final native = backend;
+    if (native is! NativeStudio || !native.spatial.enabled) return;
+    final revision = ++_spatialPlaylistRevision;
+    if (lists.isEmpty) return;
+    final api = SocialApi(backend.runFeature);
+    for (final entry in lists.entries) {
+      try {
+        final contents = await api.openPlaylist(
+          SocialPlaylist(entry.key, entry.value, null, 0),
+        );
+        if (_closed ||
+            revision != _spatialPlaylistRevision ||
+            !native.spatial.enabled) {
+          return;
+        }
+        native.prefetchSpatial(contents.tracks, quality);
+      } catch (_) {
+        // 未登录或歌单不可读时跳过，其余歌单继续补算。
+      }
+    }
+  }
   Duration? _cachePosition;
   Duration _heard = Duration.zero;
   bool _cacheSeeking = false;
@@ -457,6 +534,11 @@ class StudioController extends ChangeNotifier {
       speed = state.speed;
       mode = state.mode;
       privateFm = state.fm;
+      fxPreset = state.fx;
+      fxIntensity = state.fxIntensity;
+      if (fxPreset != 0 && backend.output is AudioFxOutput) {
+        (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
+      }
       queue = List.unmodifiable(state.queue);
       current = state.current;
       if (current != null) {
@@ -471,6 +553,7 @@ class StudioController extends ChangeNotifier {
       unawaited(together.start());
     }
     unawaited(_syncLikes());
+    _prefetchSpatial();
     _changed();
   }
 
@@ -565,6 +648,7 @@ class StudioController extends ChangeNotifier {
       queue = List.unmodifiable(
         latest.any((item) => item.id == track.id) ? latest : [track],
       );
+      _prefetchSpatial();
       phase = PlaybackPhase.playing;
       if (resumeAt != null &&
           resumeAt > Duration.zero &&
@@ -617,6 +701,7 @@ class StudioController extends ChangeNotifier {
     _history.clear();
     _reserve.clear();
     queue = List.unmodifiable(tracks);
+    _prefetchSpatial();
   }
 
   bool _roomPlayback = false;

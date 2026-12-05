@@ -33,6 +33,14 @@ enum GlassFinish {
   final double densityOffset;
 }
 
+enum FullVinylStyle {
+  right('唱片居右'),
+  topRight('唱片右上');
+
+  const FullVinylStyle(this.label);
+  final String label;
+}
+
 class Appearance extends ChangeNotifier {
   Appearance({this.directory});
   final Directory? directory;
@@ -43,6 +51,9 @@ class Appearance extends ChangeNotifier {
   GlassFinish finish = GlassFinish.balanced;
   int? rgb;
   double fontScale = 1;
+  FullVinylStyle fullVinyl = FullVinylStyle.right;
+  bool spatial = false;
+  final spatialPlaylists = <String, String>{};
   String? fontId, fontName;
   static String? activeFont;
   static final _loaded = <String>{};
@@ -120,6 +131,25 @@ class Appearance extends ChangeNotifier {
     save();
   }
 
+  void setFullVinyl(FullVinylStyle value) {
+    fullVinyl = value;
+    save();
+  }
+
+  void setSpatial(bool value) {
+    spatial = value;
+    save();
+  }
+
+  void setSpatialPlaylist(String id, String name, bool selected) {
+    if (selected) {
+      spatialPlaylists[id] = name;
+    } else {
+      spatialPlaylists.remove(id);
+    }
+    save();
+  }
+
   int _revision = 0;
   bool _closed = false;
   Future<void> _writes = Future.value();
@@ -149,6 +179,21 @@ class Appearance extends ChangeNotifier {
       fontScale = data['fontScale'] is num
           ? (data['fontScale'] as num).toDouble().clamp(.8, 1.5)
           : 1;
+      fullVinyl =
+          FullVinylStyle.values
+              .where((value) => value.name == data['fullVinyl'])
+              .firstOrNull ??
+          FullVinylStyle.right;
+      spatial = data['spatial'] == true;
+      if (data['spatialPlaylists'] case final Map lists) {
+        spatialPlaylists
+          ..clear()
+          ..addAll({
+            for (final entry in lists.entries)
+              if (entry.key is String && entry.value is String)
+                '${entry.key}': '${entry.value}',
+          });
+      }
       if (data['fontId'] is String && data['fontName'] is String) {
         try {
           final family = await loadFont(data['fontId'], directory: directory);
@@ -187,6 +232,9 @@ class Appearance extends ChangeNotifier {
       'finish': finish.name,
       'rgb': rgb,
       'fontScale': fontScale,
+      'fullVinyl': fullVinyl.name,
+      'spatial': spatial,
+      'spatialPlaylists': spatialPlaylists,
       'fontId': fontId,
       'fontName': fontName,
     });
