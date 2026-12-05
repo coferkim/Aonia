@@ -224,7 +224,7 @@ void main() {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       }
       await show(const Size(1180, 720));
-      await tap('exit-fullscreen');
+      await back();
       await mouse.moveTo(tester.getCenter(find.byType(PlayerSheet)));
       await settle();
       await tap('close-sheet');

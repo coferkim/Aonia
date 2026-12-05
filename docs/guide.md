@@ -84,7 +84,7 @@ flutter build apk --release --split-per-abi --target-platform=android-arm,androi
 
 要在本机重现预览，将 `AONIA_PUBLIC_PREVIEWS` 指向一个输出目录，运行 `flutter test tool/render_floating_player.dart` 可生成三档浮窗与悬停动图；`flutter test tool/render_public_player.dart` 可渲染主播放器。两者都不读取私人账号，也不出声。
 
-README 的[导航动图](previews/navigation.gif)录自应用使用的玻璃导航组件。为了看清拖动时的折射，背景选用了 NASA 拍摄的巴哈马浅滩，而非叠有文字的歌单页。运行 `flutter test --dart-define=AONIA_PREVIEW_DIR=build/previews tool/capture_previews.dart` 可重新录制。
+新版界面预览：[深色全屏播放器](previews/readme-hero.webp) · [液态玻璃导航](previews/readme-navigation.gif)。截图使用示例数据；动图录自应用的玻璃导航组件，背景为 NASA 拍摄的巴哈马浅滩。运行 `flutter test --dart-define=AONIA_PREVIEW_DIR=build/previews tool/capture_previews.dart` 可生成原始素材。
 
 早期界面预览：[推荐](previews/desktop.png) · [个人主页](previews/profile.png) · [朋友圈](previews/friends.png) · [播放器](previews/player.png)。这些样例不含真实账号的私有数据。
 
