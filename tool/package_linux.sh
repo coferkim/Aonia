@@ -31,7 +31,7 @@ install -m 644 LICENSE THIRD_PARTY_NOTICES.md "$app/"
 tar -czf "$out/Aonia-Linux-$arch.tar.gz" -C "$root/opt" aonia
 
 ln -s /opt/aonia/aonia "$root/usr/bin/aonia"
-install -Dm644 assets/brand/aonia.png "$root/usr/share/icons/hicolor/512x512/apps/com.aonia.aonia.png"
+install -Dm644 assets/brand/aonia.png "$root/usr/share/icons/hicolor/256x256/apps/com.aonia.aonia.png"
 printf '%s\n' \
   '[Desktop Entry]' 'Type=Application' 'Name=Aonia' 'Exec=aonia' \
   'Icon=com.aonia.aonia' 'Categories=AudioVideo;Audio;Player;' 'Terminal=false' \

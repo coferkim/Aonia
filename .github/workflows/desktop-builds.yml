@@ -63,6 +63,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # Jammy's GStreamer needs libunwind-dev, not the runner's versioned LLVM packages.
+          mapfile -t llvm_unwind < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'libunwind-*' 2>/dev/null |
+            awk '$1 == "ii" && $2 ~ /^libunwind-[0-9]+(-dev)?$/ { print $2 }')
+          if ((${#llvm_unwind[@]})); then
+            sudo apt-get remove -y "${llvm_unwind[@]}"
+          fi
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libgl1-mesa-dri xvfb xauth xdotool
@@ -109,7 +115,7 @@ jobs:
           flutter build macos --release
           app=build/macos/Build/Products/Release/aonia.app
           for binary in MacOS/aonia Frameworks/App.framework/App Frameworks/FlutterMacOS.framework/FlutterMacOS; do
-            lipo -verify_arch arm64 x86_64 "$app/Contents/$binary"
+            lipo "$app/Contents/$binary" -verify_arch arm64 x86_64
           done
           codesign --verify --deep --strict "$app"
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
