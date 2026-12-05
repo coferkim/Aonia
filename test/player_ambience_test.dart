@@ -46,6 +46,7 @@ void main() {
       );
       final drift = find.byKey(const ValueKey('lyrics-ambient-drift'));
       final wave = find.byKey(const ValueKey(('player-wave', 0)));
+      final topWave = find.byKey(const ValueKey(('player-wave-top', 0)));
       Offset offset(Finder finder) {
         final matrix = tester.widget<Transform>(finder).transform;
         return Offset(matrix.entry(0, 3), matrix.entry(1, 3));
@@ -56,9 +57,14 @@ void main() {
       final moving = offset(drift);
       expect(moving.distance, inExclusiveRange(.2, 1.1));
       final water = offset(wave);
-      expect(water.dx, inExclusiveRange(5.0, 15.0));
+      expect(water.dx, inExclusiveRange(8.0, 14.0));
+      expect(topWave, findsOneWidget);
       for (final index in [1, 2]) {
         expect(find.byKey(ValueKey(('player-wave', index))), findsOneWidget);
+        expect(
+          find.byKey(ValueKey(('player-wave-top', index))),
+          findsOneWidget,
+        );
       }
       expect(tester.widget<Transform>(drift).transformHitTests, isFalse);
 

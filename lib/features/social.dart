@@ -439,12 +439,15 @@ class SocialApi {
     );
   }
 
-  Future<List<StudioTrack>> recommendedSongs({required bool daily}) async {
+  Future<List<StudioTrack>> recommendedSongs({
+    required bool daily,
+    bool afresh = false,
+  }) async {
     final body = await _body(
       daily
           ? NeteaseEndpoint.recommendSongs
           : NeteaseEndpoint.personalizedNewsong,
-      daily ? {} : {'limit': 12},
+      daily ? (afresh ? {'afresh': true} : {}) : {'limit': 12},
     );
     final rows = daily
         ? _list(_map(body['data'])['dailySongs'])

@@ -20,14 +20,20 @@ Future<void> back(WidgetTester tester) async {
 
 void main() {
   testWidgets(
-    'guest can open QR deliberately, then search people by ID without starting a session',
+    'guest sees inline QR and SMS login without nested routes, then searches people by ID without starting a session',
     (tester) async {
+      final local = NeteaseMusic();
+      addTearDown(local.close);
       final calls = <Endpoint>[];
       final studio = TestStudio()
         ..featureCall = (ep, args) async {
           calls.add(ep);
           return switch (ep) {
             Endpoint.loginStatus => login(),
+            Endpoint.loginQrKey => ok({
+              'data': {'unikey': 'guest-key'},
+            }),
+            Endpoint.loginQrCreate => local.operations.loginQrCreate(args),
             Endpoint.userDetail => ok({'profile': peer}),
             _ => throw StateError(ep.name),
           };
@@ -35,11 +41,14 @@ void main() {
       await launch(tester, studio);
       expect(calls, isEmpty);
       await tapKey(tester, 'nav-3');
-      await tester.tap(find.text('扫码登录'));
-      await tester.pumpAndSettle();
-      expect(keyed('qr-start'), findsOneWidget);
-      expect(calls, [Endpoint.loginStatus]);
-      await back(tester);
+      expect(keyed('profile-guest'), findsOneWidget);
+      expect(keyed('account-qr'), findsOneWidget);
+      expect(find.text('短信登录'), findsOneWidget);
+      expect(calls, [
+        Endpoint.loginStatus,
+        Endpoint.loginQrKey,
+        Endpoint.loginQrCreate,
+      ]);
       await tapKey(tester, 'search');
       expect(keyed('segment-用户'), findsNothing);
       await tester.enterText(keyed('search-input'), '21');

@@ -99,6 +99,8 @@ class SocialFeed<T> extends StatefulWidget {
     this.start = 0,
     this.bottom = 28,
     this.order,
+    this.loading,
+    this.loadingMore,
   });
   final Future<SocialPage<T>> Function(int page, String cursor) load;
   final String Function(T item) identity;
@@ -106,7 +108,7 @@ class SocialFeed<T> extends StatefulWidget {
   final int start;
   final double bottom;
   final String empty;
-  final Widget? header;
+  final Widget? header, loading, loadingMore;
   final List<T> Function(List<T>)? order;
   final bool sliver;
   @override
@@ -191,9 +193,16 @@ class _SocialFeedState<T> extends State<SocialFeed<T>> {
           if (_busy) {
             return softSwap(
               context,
-              child: const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: GlassActivity()),
+              child: KeyedSubtree(
+                key: ValueKey(_items.isEmpty ? 'feed-loading' : 'feed-more'),
+                child: _items.isEmpty
+                    ? (widget.loading ??
+                          const TrackListSkeleton(count: 6, showActions: false))
+                    : (widget.loadingMore ??
+                          const TrackListSkeleton(
+                            count: 2,
+                            showActions: false,
+                          )),
               ),
             );
           }

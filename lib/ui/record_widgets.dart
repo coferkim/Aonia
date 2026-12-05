@@ -284,7 +284,7 @@ class TrackRow extends StatelessWidget {
                   SongCommentsPage(studio: studio, song: track),
                 ),
               ),
-              const SizedBox(width: 2),
+              SizedBox(width: compactActions ? 4 : 8),
               ListenableBuilder(
                 listenable: studio,
                 builder: (context, _) {
@@ -438,157 +438,173 @@ class MiniPlayer extends StatelessWidget {
     final current = studio.current!, colors = palette(context);
     return LiquidSurface(
       key: const ValueKey('mini-glass'),
-      radius: 29,
+      radius: 999,
       scene: scene,
       density: colors.dark ? .62 : .52,
       diffusion: 16,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final wide = box.maxWidth >= 480;
-            final tiny = box.maxWidth < 302;
-            final buttonSize = wide || tiny ? 36.0 : 40.0;
-            Widget tool(
-              String id,
-              String label,
-              IconData icon,
-              void Function(BuildContext, Rect) tap,
-            ) => Builder(
-              builder: (button) => RoundTool(
-                key: ValueKey('mini-$id'),
-                size: buttonSize,
-                iconSize: 18,
-                label: label,
-                icon: icon,
-                onTap: () => tap(context, anchorRect(button)),
-              ),
-            );
-            final record = SpringTap(
-              key: const ValueKey('open-player'),
-              label: '展开播放器，${current.title}',
-              onTap: onOpen,
-              hint: false,
-              child: Row(
-                mainAxisSize: MainAxisSize.max,
-                children: [
-                  CoverSwipe.forStudio(
-                    studio,
-                    child: _SpinningDisc(
-                      key: ValueKey(current.id),
-                      studio: studio,
-                      track: current,
-                    ),
-                  ),
-                  if (box.maxWidth >= 220) ...[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: softSwap(
-                        context,
-                        alignment: Alignment.centerLeft,
-                        child: Column(
-                          key: ValueKey(current.id),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              studio.trial
-                                  ? '试听 · ${current.title}'
-                                  : current.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type(15, weight: FontWeight.w700),
-                            ),
-                            ArtistByline(
-                              current,
-                              studio,
-                              size: 12,
-                              flush: true,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            );
-            final progress = PlayerProgress(
-              key: ValueKey(current.id),
-              studio: studio,
-              compact: true,
-              controlKey: 'mini-progress',
-            );
-            final queue = tool(
-              'queue',
-              '播放队列',
-              CupertinoIcons.music_note_list,
-              (context, anchor) => openQueuePopover(context, anchor, studio),
-            );
-            final more = tool(
-              'more',
-              '更多',
-              CupertinoIcons.ellipsis,
-              (context, anchor) => songTools(
-                context,
-                studio,
-                current,
-                anchor,
-                playbackOptions: true,
-                fullscreen: () => openFullPlayer(context, studio),
-              ),
-            );
-            if (!wide) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: record),
-                      TransportControls(
-                        studio: studio,
-                        compact: true,
-                        dock: true,
-                        previous: !tiny,
-                      ),
-                      queue,
-                      more,
-                    ],
-                  ),
-                  progress,
-                ],
-              );
-            }
-            return Row(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final wide = box.maxWidth >= 504;
+          final tiny = box.maxWidth < 326;
+          final buttonSize = wide || tiny ? 36.0 : 40.0;
+          Widget tool(
+            String id,
+            String label,
+            IconData icon,
+            void Function(BuildContext, Rect) tap,
+          ) => Builder(
+            builder: (button) => RoundTool(
+              key: ValueKey('mini-$id'),
+              size: buttonSize,
+              iconSize: 18,
+              label: label,
+              icon: icon,
+              onTap: () => tap(context, anchorRect(button)),
+            ),
+          );
+          final record = SpringTap(
+            key: const ValueKey('open-player'),
+            label: '展开播放器，${current.title}',
+            onTap: onOpen,
+            hint: false,
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
               children: [
-                Expanded(child: record),
-                Expanded(
-                  flex: 2,
-                  child: Column(
+                CoverSwipe.forStudio(
+                  studio,
+                  child: _SpinningDisc(
+                    key: ValueKey(current.id),
+                    studio: studio,
+                    track: current,
+                  ),
+                ),
+                if (box.maxWidth >= 244) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: softSwap(
+                      context,
+                      alignment: Alignment.centerLeft,
+                      child: Column(
+                        key: ValueKey(current.id),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            studio.trial
+                                ? '试听 · ${current.title}'
+                                : current.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(15, weight: FontWeight.w700),
+                          ),
+                          ArtistByline(
+                            current,
+                            studio,
+                            size: 12,
+                            flush: true,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+          final progress = PlayerProgress(
+            key: ValueKey(current.id),
+            studio: studio,
+            compact: true,
+            controlKey: 'mini-progress',
+          );
+          final queue = tool(
+            'queue',
+            '播放队列',
+            CupertinoIcons.music_note_list,
+            (context, anchor) => openQueuePopover(context, anchor, studio),
+          );
+          final more = tool(
+            'more',
+            '更多',
+            CupertinoIcons.ellipsis,
+            (context, anchor) => songTools(
+              context,
+              studio,
+              current,
+              anchor,
+              playbackOptions: true,
+              fullscreen: () => openFullPlayer(context, studio),
+            ),
+          );
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              wide ? 18 : 14,
+              6,
+              wide ? 16 : 14,
+              4,
+            ),
+            child: !wide
+                ? Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      TransportControls(
-                        studio: studio,
-                        compact: true,
-                        dock: true,
+                      Row(
+                        spacing: tiny ? 2 : 6,
+                        children: [
+                          Expanded(child: record),
+                          TransportControls(
+                            studio: studio,
+                            compact: true,
+                            dock: true,
+                            previous: !tiny,
+                          ),
+                          queue,
+                          more,
+                        ],
                       ),
                       progress,
                     ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: record),
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TransportControls(
+                              studio: studio,
+                              compact: true,
+                              dock: true,
+                            ),
+                            progress,
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          tool(
+                            'fullscreen',
+                            '全屏播放',
+                            CupertinoIcons.fullscreen,
+                            (context, _) => openFullPlayer(context, studio),
+                          ),
+                          queue,
+                          VolumeButton(
+                            studio: studio,
+                            id: 'mini',
+                            size: buttonSize,
+                          ),
+                          more,
+                        ],
+                      ),
+                    ],
                   ),
-                ),
-                tool(
-                  'fullscreen',
-                  '全屏播放',
-                  CupertinoIcons.fullscreen,
-                  (context, _) => openFullPlayer(context, studio),
-                ),
-                queue,
-                VolumeButton(studio: studio, id: 'mini', size: buttonSize),
-                more,
-              ],
-            );
-          },
-        ),
+          );
+        },
       ),
     );
   }
@@ -624,6 +640,11 @@ class TransportControls extends StatelessWidget {
       fit: BoxFit.scaleDown,
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        spacing: fullscreen && !compact
+            ? 12
+            : compact
+            ? 6
+            : 8,
         children: [
           if (previous)
             RoundTool(
@@ -633,7 +654,6 @@ class TransportControls extends StatelessWidget {
               icon: CupertinoIcons.backward_end_fill,
               onTap: studio.canSkip(-1) ? () => studio.skip(-1) : null,
             ),
-          if (fullscreen && !compact) const SizedBox(width: 8),
           RoundTool(
             label: studio.playing ? '暂停播放' : '继续播放',
             size: size,
@@ -653,7 +673,6 @@ class TransportControls extends StatelessWidget {
                 : CupertinoIcons.play_fill,
             onTap: studio.togglePlayback,
           ),
-          if (fullscreen && !compact) const SizedBox(width: 8),
           RoundTool(
             label: '下一首',
             size: size,

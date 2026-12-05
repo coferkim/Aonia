@@ -78,6 +78,16 @@ class _RecipientsState extends State<_Recipients> {
               );
             },
             empty: following ? '暂无关注' : '暂无私信会话',
+            loading: const TrackListSkeleton(
+              count: 6,
+              avatarCircle: true,
+              showActions: false,
+            ),
+            loadingMore: const TrackListSkeleton(
+              count: 2,
+              avatarCircle: true,
+              showActions: false,
+            ),
             row: (user, _) => StudioRow(
               title: user.name,
               leading: SocialImage(user.avatar),

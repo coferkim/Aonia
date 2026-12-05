@@ -155,6 +155,8 @@ class _CommentDiscussionState extends State<CommentDiscussion> {
                     ),
               identity: (item) => item.id,
               empty: song == null ? '还没有回复' : '还没有评论',
+              loading: const CommentListSkeleton(count: 5),
+              loadingMore: const CommentListSkeleton(count: 2),
               header: song == null
                   ? widget.header!(context)
                   : Column(
@@ -268,6 +270,7 @@ class _CommentDiscussionState extends State<CommentDiscussion> {
                           maxLines: 3,
                         ),
                       ),
+                      const SizedBox(width: 6),
                       RoundTool(
                         key: const ValueKey('comment-send'),
                         label: post == null ? '发送评论' : '发送回复',
@@ -593,10 +596,7 @@ class _FloorRepliesState extends State<_FloorReplies> {
                           onReply: () => widget.onReply(item),
                         ),
                       if (busy)
-                        const Padding(
-                          padding: EdgeInsets.all(8),
-                          child: GlassActivity(),
-                        )
+                        const CommentListSkeleton(count: 2, compact: true)
                       else if (error != null)
                         SocialNotice(error!, onAction: read)
                       else if (next != null)

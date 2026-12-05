@@ -92,7 +92,7 @@ class SidebarAccount extends StatelessWidget {
                         style: type(14, weight: FontWeight.w700),
                       ),
                       Text(
-                        user == null ? '扫码登录' : '个人主页',
+                        user == null ? '点击登录' : '个人主页',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type(

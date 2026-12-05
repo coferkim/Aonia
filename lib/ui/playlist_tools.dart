@@ -247,6 +247,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                           ),
                   ),
                   if (uid != null) ...[
+                    const SizedBox(width: 4),
                     Builder(
                       builder: (button) => RoundTool(
                         label: '歌单列表选项',
@@ -259,6 +260,8 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                             context,
                             anchor,
                             title: '歌单列表',
+                            width: 224,
+                            compact: true,
                             builder: (context) => Column(
                               children: [
                                 for (final value in PlaylistOrder.values)
@@ -267,11 +270,13 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                                     CupertinoIcons.sort_down,
                                     () => Navigator.pop(context, value.index),
                                     selected: order == value,
+                                    compact: true,
                                   ),
                                 MenuLine(
                                   '管理自建歌单',
                                   CupertinoIcons.checkmark_alt_circle,
                                   () => Navigator.pop(context, -1),
+                                  compact: true,
                                 ),
                               ],
                             ),
@@ -285,6 +290,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                         },
                       ),
                     ),
+                    const SizedBox(width: 4),
                     Builder(
                       builder: (button) => RoundTool(
                         label: '新建歌单',
@@ -309,7 +315,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                         onAction: studio.refreshLibrary,
                       )
                     : library == null
-                    ? const Center(child: GlassActivity())
+                    ? const SidebarPlaylistsSkeleton()
                     : uid == null
                     ? Padding(
                         padding: const EdgeInsets.fromLTRB(13, 12, 8, 0),

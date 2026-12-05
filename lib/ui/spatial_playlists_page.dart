@@ -40,7 +40,19 @@ class _SpatialPlaylistsPageState extends State<SpatialPlaylistsPage> {
             );
           }
           final library = snapshot.data;
-          if (library == null) return const Center(child: GlassActivity());
+          if (library == null) {
+            return TrackListSkeleton(
+              count: 6,
+              showActions: false,
+              scrollable: true,
+              padding: EdgeInsets.fromLTRB(
+                18,
+                8,
+                18,
+                detailClearance(widget.studio.current != null),
+              ),
+            );
+          }
           if (library.viewer == null) {
             return const Center(
               child: EmptyShelf(
@@ -60,34 +72,42 @@ class _SpatialPlaylistsPageState extends State<SpatialPlaylistsPage> {
               ),
             );
           }
-          return ListView(
-            key: const ValueKey('spatial-playlists'),
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
-                child: Text(
-                  '选中的歌单会在后台逐首补算；取消选择不会删除已经补算好的文件。',
-                  style: type(13, color: colors.muted),
-                ),
+          return ListenableBuilder(
+            listenable: widget.studio,
+            builder: (_, _) => ListView(
+              key: const ValueKey('spatial-playlists'),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                8,
+                18,
+                detailClearance(widget.studio.current != null),
               ),
-              for (final list in lists)
-                StudioRow(
-                  key: ValueKey('spatial-list-${list.id}'),
-                  title: list.name,
-                  detail: '${list.count} 首',
-                  leading: Icon(
-                    CupertinoIcons.music_note_list,
-                    color: colors.muted,
-                  ),
-                  trailing: CupertinoSwitch(
-                    value: model.spatialPlaylists.containsKey(list.id),
-                    activeTrackColor: colors.accent,
-                    onChanged: (value) =>
-                        model.setSpatialPlaylist(list.id, list.name, value),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+                  child: Text(
+                    '选中的歌单会在后台逐首补算；取消选择不会删除已经补算好的文件。',
+                    style: type(13, color: colors.muted),
                   ),
                 ),
-            ],
+                for (final list in lists)
+                  StudioRow(
+                    key: ValueKey('spatial-list-${list.id}'),
+                    title: list.name,
+                    detail: '${list.count} 首',
+                    leading: Icon(
+                      CupertinoIcons.music_note_list,
+                      color: colors.muted,
+                    ),
+                    trailing: CupertinoSwitch(
+                      value: model.spatialPlaylists.containsKey(list.id),
+                      activeTrackColor: colors.accent,
+                      onChanged: (value) =>
+                          model.setSpatialPlaylist(list.id, list.name, value),
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),

@@ -94,7 +94,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project, player_parent);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(player_parent ? 560 : 1280, player_parent ? 212 : 720);
+  Win32Window::Size size(player_parent ? 560 : 1140, player_parent ? 212 : 720);
   if (!window.Create(player_parent ? L"Aonia Player" : kAppTitle, origin, size)) {
     return EXIT_FAILURE;
   }

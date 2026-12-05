@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 
+import '../features/social.dart';
 import '../studio/controller.dart';
+import 'account_manager_page.dart';
+import 'ad_rewards.dart';
 import 'appearance.dart';
 import 'cache_settings.dart';
 import 'design.dart';
-import 'feature_account.dart';
 import 'feature_center.dart' show FeatureCenter;
 import 'feature_layout.dart';
+import 'refresh_rate.dart';
 import 'release_settings.dart';
 import 'spatial_playlists_page.dart';
 
@@ -65,13 +70,15 @@ class AppearancePage extends StatelessWidget {
                       material: GlassFinish.values[index],
                     ),
                   ),
+                  const SizedBox(height: 17),
+                  _RefreshRateSetting(model),
                 ],
               ),
             ),
             if (studio?.mediaCache case final cache?)
               _SettingsSection('自动缓存', child: CacheSettings(cache)),
             _SettingsSection(
-              '全屏黑胶',
+              '全屏样式',
               child: ModeSelector(
                 FullVinylStyle.values.map((style) => style.label).toList(),
                 model.fullVinyl.index,
@@ -136,32 +143,7 @@ class AppearancePage extends StatelessWidget {
             if (studio case final controller?)
               _SettingsSection(
                 '账号',
-                child: StudioRow(
-                  title: '账号管理',
-                  leading: Icon(
-                    CupertinoIcons.person_crop_circle,
-                    color: palette(context).muted,
-                  ),
-                  onTap: () async {
-                    try {
-                      final user = await controller.viewer;
-                      if (!context.mounted) return;
-                      await Navigator.push(
-                        context,
-                        featureRoute(
-                          context,
-                          QrAccountPage(
-                            call: controller.backend.runFeature,
-                            signedIn: user != null,
-                            onAccountChanged: controller.refreshAccount,
-                          ),
-                        ),
-                      );
-                    } catch (_) {
-                      controller.notifyUser('无法获取账号状态');
-                    }
-                  },
-                ),
+                child: _AccountSection(controller),
               ),
             if (ReleaseScope.of(context) case final releases?)
               _SettingsSection(
@@ -218,6 +200,115 @@ class AppearancePage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AccountSection extends StatefulWidget {
+  const _AccountSection(this.studio);
+  final StudioController studio;
+
+  @override
+  State<_AccountSection> createState() => _AccountSectionState();
+}
+
+class _AccountSectionState extends State<_AccountSection> {
+  late Future<({SocialUser? user, Membership? membership})> _info = _load();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.studio.accounts.load());
+  }
+
+  Future<({SocialUser? user, Membership? membership})> _load() async {
+    try {
+      final user = await widget.studio.viewer;
+      if (user == null) return (user: null, membership: null);
+      final api = SocialApi(widget.studio.backend.runFeature);
+      Membership? member;
+      try {
+        member = await api.membership(user.id);
+      } catch (_) {}
+      return (user: user, membership: member ?? user.membership);
+    } catch (_) {
+      return (user: null, membership: null);
+    }
+  }
+
+  void _reload() {
+    if (!mounted) return;
+    setState(() {
+      _info = _load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.studio;
+    final colors = palette(context);
+    return ListenableBuilder(
+      listenable: controller.accounts,
+      builder: (context, _) =>
+          FutureBuilder<({SocialUser? user, Membership? membership})>(
+            future: _info,
+            builder: (context, snapshot) {
+              final user = snapshot.data?.user;
+              final member = snapshot.data?.membership;
+              final standard =
+                  user != null && member?.tier == MemberTier.standard;
+              final savedCount = controller.accounts.saved.length;
+              final detail = user != null
+                  ? savedCount > 1
+                        ? '${user.name} · 已保存 $savedCount 个账号'
+                        : '${user.name} · 切换或管理账号'
+                  : savedCount > 0
+                  ? '未登录 · 已保存 $savedCount 个账号'
+                  : '扫码或短信登录';
+              return Column(
+                children: [
+                  StudioRow(
+                    key: const ValueKey('settings-account-manager'),
+                    title: '账号管理',
+                    detail: detail,
+                    leading: Icon(
+                      CupertinoIcons.person_2,
+                      color: colors.muted,
+                    ),
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        featureRoute(
+                          context,
+                          AccountManagementPage(studio: controller),
+                        ),
+                      );
+                      if (mounted) _reload();
+                    },
+                  ),
+                  if (standard) ...[
+                    const _SettingDivider(),
+                    StudioRow(
+                      key: const ValueKey('settings-ad-reward'),
+                      title: '看广告领听歌时长',
+                      detail: '普通用户观看广告领取免费听歌时长',
+                      leading: Icon(
+                        CupertinoIcons.play_rectangle,
+                        color: colors.accent,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        featureRoute(
+                          context,
+                          AdRewardPage(studio: controller, uid: user.id),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
     );
   }
 }
@@ -286,6 +377,52 @@ class _SettingLabel extends StatelessWidget {
   );
 }
 
+class _RefreshRateSetting extends StatefulWidget {
+  const _RefreshRateSetting(this.model);
+  final Appearance model;
+
+  @override
+  State<_RefreshRateSetting> createState() => _RefreshRateSettingState();
+}
+
+class _RefreshRateSettingState extends State<_RefreshRateSetting> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: DisplayRefresh.instance,
+    builder: (context, _) {
+      final display = DisplayRefresh.instance;
+      final options = display.options;
+      final active = DisplayRefresh.activeOption(
+        widget.model.refreshRate,
+        options,
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SettingLabel(
+            display.maxHz > 60
+                ? '高刷新率 · 屏幕最高 ${display.maxHz}Hz'
+                : '高刷新率 · 当前屏幕最高 60Hz',
+          ),
+          ModeSelector(
+            [for (final hz in options) '${hz}Hz'],
+            options.indexOf(active),
+            (index) => widget.model.setRefreshRate(options[index]),
+            key: const ValueKey('refresh-rate-selector'),
+            enabled: options.length > 1,
+          ),
+        ],
+      );
+    },
+  );
+}
+
 class _TintSwatch extends StatelessWidget {
   const _TintSwatch(this.model, this.tint);
   final Appearance model;
@@ -295,6 +432,7 @@ class _TintSwatch extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = palette(context);
     final selected = model.rgb == null && model.tint == tint;
+    final swatch = colors.dark ? tint.dark : tint.light;
     return SpringTap(
       key: ValueKey('tint-${tint.name}'),
       label: tint.label,
@@ -320,8 +458,12 @@ class _TintSwatch extends StatelessWidget {
               ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colors.dark ? tint.dark : tint.light,
+                  color: swatch,
                   shape: BoxShape.circle,
+                  border: Border.all(
+                    color: colors.line.withValues(alpha: .72),
+                    width: 1,
+                  ),
                 ),
                 child: SizedBox.square(
                   dimension: 32,
@@ -331,7 +473,9 @@ class _TintSwatch extends StatelessWidget {
                     child: Icon(
                       CupertinoIcons.checkmark,
                       size: 15,
-                      color: colors.paper,
+                      color: swatch.computeLuminance() > .45
+                          ? const Color(0xff191b20)
+                          : white,
                     ),
                   ),
                 ),
@@ -462,6 +606,7 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
+              spacing: 8,
               children: [
                 RoundTool(
                   label: '缩小字号',

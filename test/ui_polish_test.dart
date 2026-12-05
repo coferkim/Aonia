@@ -1,0 +1,1400 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:aonia/api/netease.dart';
+import 'package:aonia/features/ad_rewards.dart';
+import 'package:aonia/library/native_audio.dart';
+import 'package:aonia/main.dart';
+import 'package:aonia/studio/controller.dart';
+import 'package:aonia/studio/track.dart';
+import 'package:aonia/ui/appearance.dart';
+import 'package:aonia/ui/appearance_page.dart';
+import 'package:aonia/ui/artist_page.dart';
+import 'package:aonia/ui/cloud_pages.dart';
+import 'package:aonia/ui/design.dart';
+import 'package:aonia/ui/feature_account.dart';
+import 'package:aonia/ui/full_player.dart';
+import 'package:aonia/ui/liquid_surface.dart';
+import 'package:aonia/ui/record_widgets.dart';
+import 'package:aonia/ui/refresh_rate.dart';
+import 'package:aonia/ui/sheets.dart';
+import 'package:aonia/ui/social_profile.dart';
+import 'package:aonia/ui/water_scene.dart';
+import 'package:aonia/ui/window_chrome.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/studio_fixture.dart';
+import 'widget_test.dart' show keyed, launch, tapKey;
+
+void main() {
+  test('Android playback context does not claim audio focus so games do not interrupt music', () {
+    expect(androidPlaybackContext.android.stayAwake, isTrue);
+    expect(androidPlaybackContext.android.audioFocus, AndroidAudioFocus.none);
+  });
+
+  testWidgets(
+    'mini player has semicircular pill ends and desktop title bar dims in sync with overlays',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowChannel,
+        (call) async => call.method == 'state' ? 0 : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowChannel,
+          null,
+        ),
+      );
+
+      final backend = TestStudio();
+      await launch(tester, backend, size: const Size(1140, 720));
+      await tapKey(tester, 'track-cloud:101');
+
+      final glass = tester.widget<LiquidSurface>(keyed('mini-glass'));
+      final miniSize = tester.getSize(keyed('mini-glass'));
+      expect(glass.radius, greaterThanOrEqualTo(miniSize.height / 2));
+
+      // Verify round buttons in toolbar and mini player have breathing room.
+      expect(
+        tester.getRect(keyed('app-settings')).left -
+            tester.getRect(keyed('desktop-inbox')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
+        tester.getRect(keyed('search')).left -
+            tester.getRect(keyed('app-settings')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
+        tester.getRect(keyed('mini-queue')).left -
+            tester.getRect(keyed('mini-fullscreen')).right,
+        greaterThanOrEqualTo(6),
+      );
+      expect(
+        tester.getRect(keyed('mini-more')).left -
+            tester.getRect(keyed('mini-volume')).right,
+        greaterThanOrEqualTo(6),
+      );
+
+      final scrim = tester.widget<WindowChrome>(find.byType(WindowChrome)).scrim!;
+      expect(scrim.color.a, 0);
+      if (Platform.isWindows) {
+        expect(keyed('window-caption-scrim'), findsOneWidget);
+        expect(tester.getSize(keyed('window-caption-scrim')).height, 36);
+      }
+
+      // Open player sheet (p2) and check mid-transition and settled dimming.
+      await tester.tap(keyed('open-player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(scrim.color.a, inExclusiveRange(0, const Color(0x230f1420).a));
+      await tester.pumpAndSettle();
+      expect(scrim.color, const Color(0x230f1420));
+
+      // Verify player sheet header & metadata round buttons have clear gaps.
+      expect(
+        tester.getRect(keyed('detach-player')).left -
+            tester.getRect(keyed('sheet-queue')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
+        tester.getRect(keyed('close-sheet')).left -
+            tester.getRect(keyed('sheet-fullscreen')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
+        tester.getRect(keyed('sheet-volume')).left -
+            tester.getRect(keyed('player-comments')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
+        tester.getRect(keyed('sheet-like')).left -
+            tester.getRect(keyed('sheet-volume')).right,
+        greaterThanOrEqualTo(8),
+      );
+
+      // Stacked popover blends on top of the player sheet barrier.
+      await tapKey(tester, 'sheet-queue');
+      expect(
+        scrim.color,
+        Color.alphaBlend(const Color(0x2408101a), const Color(0x230f1420)),
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(scrim.color, const Color(0x230f1420));
+
+      // Opaque page pushed on top of the player sheet clears title bar dimming,
+      // and popping back restores it.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(
+        CupertinoPageRoute<void>(
+          builder: (_) => const ColoredBox(color: Color(0xffffffff)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(scrim.color.a, 0);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(scrim.color, const Color(0x230f1420));
+
+      // Closing player sheet restores clear title bar.
+      await tapKey(tester, 'close-sheet');
+      expect(find.byType(PlayerSheet), findsNothing);
+      expect(scrim.color.a, 0);
+    },
+  );
+
+  testWidgets(
+    'detail page floating mini player samples background without self-sampling or rectangular shadow clip',
+    (tester) async {
+      final frame = GlobalKey();
+      final original = debugDisableShadows;
+      debugDisableShadows = false;
+      addTearDown(() => debugDisableShadows = original);
+
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => {
+          'status': 200,
+          'body': {
+            'code': 200,
+            ...switch (endpoint) {
+              NeteaseEndpoint.artistDetail => {
+                'data': {
+                  'artist': {'id': 33, 'name': 'CREAM', 'briefDesc': '组合'},
+                },
+              },
+              NeteaseEndpoint.artistTopSong => {'songs': fixtureRecords},
+              _ => <String, dynamic>{},
+            },
+          },
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      await studio.play(fixtureTracks.first, fixtureTracks);
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: RepaintBoundary(
+            key: frame,
+            child: RouteScene(
+              child: ArtistPage(
+                studio: studio,
+                credit: const ArtistCredit('CREAM', artistId: '33'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No SizeTransition/ClipRect around the detail mini player.
+      expect(
+        find.ancestor(
+          of: keyed('detail-miniplayer'),
+          matching: find.byType(SizeTransition),
+        ),
+        findsNothing,
+      );
+
+      // MiniPlayer must not sit inside the WaterScene it samples.
+      final mini = tester.widget<MiniPlayer>(find.byType(MiniPlayer));
+      expect(mini.scene, isNotNull);
+      final sampledScenes = tester
+          .widgetList<WaterScene>(
+            find.ancestor(
+              of: find.byType(MiniPlayer),
+              matching: find.byType(WaterScene),
+            ),
+          )
+          .map((scene) => scene.link);
+      expect(sampledScenes, isNot(contains(mini.scene)));
+
+      final listScenes = tester
+          .widgetList<WaterScene>(
+            find.ancestor(
+              of: find.byType(ListView),
+              matching: find.byType(WaterScene),
+            ),
+          )
+          .map((scene) => scene.link);
+      expect(listScenes, contains(mini.scene));
+
+      // Verify rendered pixels around the right edge of the mini player have no
+      // sharp vertical rectangular shadow cutoff.
+      final miniRect = tester.getRect(keyed('mini-glass'));
+      final frameSize = tester.getSize(find.byKey(frame));
+      final pixels = (await tester.runAsync(() async {
+        final boundary =
+            frame.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          return bytes.buffer.asUint8List(
+            bytes.offsetInBytes,
+            bytes.lengthInBytes,
+          );
+        } finally {
+          image.dispose();
+        }
+      }))!;
+
+      int luma(int x, int y) {
+        final i = (y * frameSize.width.toInt() + x) * 4;
+        return (pixels[i] + pixels[i + 1] + pixels[i + 2]) ~/ 3;
+      }
+
+      // Check across the 12px padding boundary on the right of the mini player
+      // where SizeTransition used to clip the shadow into a sharp line.
+      final y = miniRect.center.dy.round();
+      for (int dx = 4; dx <= 20; dx++) {
+        final x = (miniRect.right + dx).round();
+        if (x + 1 < frameSize.width.toInt()) {
+          expect(
+            (luma(x, y) - luma(x + 1, y)).abs(),
+            lessThan(6),
+            reason: 'smooth shadow transition at x=$x without rectangular clip',
+          );
+        }
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Personal FM card sleeves sit closer at rest and fan open on mouse hover',
+    (tester) async {
+      final backend = TestStudio();
+      await launch(tester, backend, size: const Size(1140, 720));
+
+      final card = keyed('recommend-fm-card');
+      final sleeve0 = keyed('mix-sleeve-0');
+      final sleeve1 = keyed('mix-sleeve-1');
+      final sleeve2 = keyed('mix-sleeve-2');
+      expect(card, findsOneWidget);
+      expect(sleeve0, findsOneWidget);
+      expect(sleeve1, findsOneWidget);
+      expect(sleeve2, findsOneWidget);
+
+      final rest0 = tester.getRect(sleeve0);
+      final rest1 = tester.getRect(sleeve1);
+      final rest2 = tester.getRect(sleeve2);
+      final restGap = rest1.left - rest0.left;
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 110));
+      final midGap = tester.getRect(sleeve1).left - tester.getRect(sleeve0).left;
+      expect(midGap, greaterThan(restGap));
+
+      await tester.pumpAndSettle();
+      final open0 = tester.getRect(sleeve0);
+      final open1 = tester.getRect(sleeve1);
+      final open2 = tester.getRect(sleeve2);
+      final openGap = open1.left - open0.left;
+
+      expect(openGap, greaterThan(restGap + 40));
+      expect(open0.left, lessThan(rest0.left));
+      expect(open2.right, greaterThan(rest2.right));
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(sleeve1).left - tester.getRect(sleeve0).left,
+        closeTo(restGap, 1),
+      );
+      await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'pure black and pure white swatches are selectable in appearance settings',
+    (tester) async {
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+      expect(appearance.fullVinyl, FullVinylStyle.classic);
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: const CupertinoApp(home: AppearancePage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('纯黑'), findsOneWidget);
+      expect(find.text('纯白'), findsOneWidget);
+
+      await tester.tap(keyed('tint-pureBlack'));
+      await tester.pumpAndSettle();
+      expect(appearance.tint, StudioTint.pureBlack);
+      expect(appearance.accent(false), const Color(0xff000000));
+
+      await tester.tap(keyed('tint-pureWhite'));
+      await tester.pumpAndSettle();
+      expect(appearance.tint, StudioTint.pureWhite);
+      expect(appearance.accent(true), const Color(0xffffffff));
+    },
+  );
+
+  testWidgets(
+    'desktop fullscreen vinyl styles keep lyrics left-aligned without overlapping the disc',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowChannel,
+        (_) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowChannel,
+          null,
+        ),
+      );
+
+      for (final style in [FullVinylStyle.right, FullVinylStyle.topRight]) {
+        final backend = TestStudio();
+        final studio = StudioController(backend);
+        final appearance = Appearance()..fullVinyl = style;
+        addTearDown(() {
+          studio.dispose();
+          appearance.dispose();
+        });
+        await studio.initialize();
+        await studio.play(fixtureTracks.first, fixtureTracks);
+
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          AppearanceScope(
+            appearance: appearance,
+            child: CupertinoApp(
+              home: Builder(
+                builder: (context) => Center(
+                  child: ActionPill(
+                    'open',
+                    onTap: () => openFullPlayer(context, studio),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final disc = tester.getRect(keyed('full-vinyl-disc'));
+        final lyrics = tester.getRect(keyed('lyrics-lines'));
+        expect(
+          lyrics.right,
+          lessThan(disc.left - 24),
+          reason: '${style.name} lyrics must not overlap the vinyl disc',
+        );
+        expect(
+          lyrics.left,
+          inExclusiveRange(48.0, 220.0),
+          reason: '${style.name} lyrics stay balanced on the left side',
+        );
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets(
+    'hover tooltips smoothly glide with cursor, hand off between buttons and hide on exit',
+    (tester) async {
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RoundTool(
+                  key: const ValueKey('hover-target-a'),
+                  label: '搜索',
+                  icon: CupertinoIcons.search,
+                  size: 80,
+                  onTap: () {},
+                ),
+                const SizedBox(width: 12),
+                RoundTool(
+                  key: const ValueKey('hover-target-b'),
+                  label: '私信与朋友圈',
+                  icon: CupertinoIcons.bubble_left_bubble_right,
+                  size: 80,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rectA = tester.getRect(keyed('hover-target-a'));
+      final rectB = tester.getRect(keyed('hover-target-b'));
+      final first = rectA.centerLeft + const Offset(10, 0);
+      final second = rectA.centerRight - const Offset(10, 0);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(first);
+      await tester.pump(const Duration(milliseconds: 340));
+      await tester.pumpAndSettle();
+
+      final tip = keyed('hover-tooltip');
+      expect(tip, findsOneWidget);
+      final pos1 = tester.getTopLeft(tip);
+      final width1 = tester.getSize(tip).width;
+
+      // Moving inside button glides smoothly instead of teleporting in 1 frame.
+      await mouse.moveTo(second);
+      await tester.pump(const Duration(milliseconds: 24));
+      final midPos = tester.getTopLeft(tip);
+      expect(midPos.dx, greaterThan(pos1.dx));
+      expect(midPos.dx, lessThan(pos1.dx + (second.dx - first.dx) - 2));
+
+      await tester.pumpAndSettle();
+      final pos2 = tester.getTopLeft(tip);
+      expect(pos2.dx - pos1.dx, closeTo(second.dx - first.dx, 1));
+
+      // Gliding directly to adjacent button hands off smoothly without delay
+      // and morphs pill width to the new label.
+      await mouse.moveTo(rectB.center);
+      await tester.pump(const Duration(milliseconds: 32));
+      expect(tip, findsOneWidget);
+      expect(find.text('私信与朋友圈'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(tip).width, greaterThan(width1));
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(tip, findsNothing);
+      await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'skeleton screens render non-zero bones without overflow and respect reduced motion',
+    (tester) async {
+      final variants = <Widget>[
+        const WorkspaceSkeleton(),
+        const TrackListSkeleton(count: 6, numbered: true, scrollable: true),
+        const TrackListSkeleton(count: 6, compact: true, split: true, scrollable: true),
+        const CoverGridSkeleton(rows: 2, caption: true, scrollable: true),
+        const SidebarPlaylistsSkeleton(),
+        const FmCardSkeleton(),
+        const LyricsSkeleton(centered: true),
+        const ProfileSkeleton(),
+        const ConversationSkeleton(),
+        const PostFeedSkeleton(scrollable: true),
+        const CommentListSkeleton(scrollable: true),
+        const WikiSkeleton(),
+      ];
+
+      for (final size in const [Size(1140, 720), Size(320, 240)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        for (final reduced in const [false, true]) {
+          for (final skeleton in variants) {
+            await tester.pumpWidget(
+              MediaQuery(
+                data: MediaQueryData(size: size, disableAnimations: reduced),
+                child: CupertinoApp(
+                  home: CupertinoPageScaffold(child: skeleton),
+                ),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 80));
+            expect(tester.takeException(), isNull);
+            expect(find.byType(SkeletonShimmer), findsOneWidget);
+            expect(find.byType(ShaderMask), reduced ? findsNothing : findsOneWidget);
+            final bones = find.byType(SkeletonBone);
+            expect(bones, findsWidgets);
+            final firstBone = tester.getSize(bones.first);
+            expect(firstBone.width, greaterThan(0));
+            expect(firstBone.height, greaterThan(0));
+            if (reduced) await tester.pumpAndSettle();
+          }
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'startup, recommendations and lyrics display skeleton screens while loading and settle cleanly',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final connectGate = Completer<TestStudio>();
+      final songsGate = Completer<Json>();
+      final listsGate = Completer<Json>();
+      final lyricsGate = Completer<String>();
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.personalizedNewsong) {
+            return songsGate.future;
+          }
+          if (endpoint == NeteaseEndpoint.personalized) {
+            return listsGate.future;
+          }
+          return fixtureDiscovery(endpoint, args);
+        }
+        ..readLyrics = (_) => lyricsGate.future;
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1140, 720);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MediaQuery.fromView(
+          view: tester.view,
+          child: AoniaApp(connect: () => connectGate.future),
+        ),
+      );
+      await tester.pump();
+
+      // App startup displays WorkspaceSkeleton before backend connects.
+      expect(find.byType(WorkspaceSkeleton), findsOneWidget);
+      expect(find.byType(GlassActivity), findsNothing);
+
+      connectGate.complete(backend);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Pending recommendations show track and cover grid skeletons instead of spinners.
+      expect(find.byType(WorkspaceSkeleton), findsNothing);
+      expect(find.byType(TrackListSkeleton), findsOneWidget);
+      expect(find.byType(CoverGridSkeleton), findsOneWidget);
+      expect(find.byType(GlassActivity), findsNothing);
+
+      songsGate.complete(
+        fixtureDiscovery(NeteaseEndpoint.personalizedNewsong, const {}),
+      );
+      listsGate.complete(
+        fixtureDiscovery(NeteaseEndpoint.personalized, const {}),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TrackListSkeleton), findsNothing);
+      expect(find.byType(CoverGridSkeleton), findsNothing);
+      expect(keyed('track-cloud:101'), findsOneWidget);
+
+      // Opening player sheet while lyrics are pending displays LyricsSkeleton.
+      await tapKey(tester, 'track-cloud:101');
+      await tester.tap(keyed('open-player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 280));
+      expect(keyed('lyrics-loading'), findsOneWidget);
+      expect(find.byType(LyricsSkeleton), findsOneWidget);
+
+      lyricsGate.complete('[00:00.00]海岸\n[00:20.00]灯火');
+      await tester.pumpAndSettle();
+      expect(find.byType(LyricsSkeleton), findsNothing);
+      expect(find.text('海岸'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'queue popover displays album cover art and artist after title, and ellipsis menu is compact',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.personalizedNewsong) {
+            return {
+              'status': 200,
+              'body': {
+                'code': 200,
+                'result': [
+                  {
+                    'song': {
+                      'id': 101,
+                      'name': '4:55',
+                      'dt': 90000,
+                      'artists': [
+                        {'id': 7, 'name': 'CREAM'},
+                      ],
+                    },
+                  },
+                  {
+                    'song': {
+                      'id': 102,
+                      'name': '岛屿',
+                      'dt': 87000,
+                      'artists': [
+                        {'id': 8, 'name': '林夕'},
+                      ],
+                    },
+                  },
+                ],
+              },
+            };
+          }
+          return fixtureDiscovery(endpoint, args);
+        };
+
+      await launch(
+        tester,
+        backend,
+        size: const Size(1140, 720),
+        isolateHome: false,
+      );
+      await tapKey(tester, 'track-cloud:101');
+      await tapKey(tester, 'mini-queue');
+
+      final firstEntry = keyed('queue-entry-cloud:101');
+      expect(firstEntry, findsOneWidget);
+      expect(
+        find.descendant(of: firstEntry, matching: find.byType(RecordArt)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: firstEntry, matching: find.textContaining('4:55')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: firstEntry, matching: find.textContaining('CREAM')),
+        findsOneWidget,
+      );
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tapKey(tester, 'mini-more');
+      final cardSize = tester.getSize(keyed('glass-popover-card'));
+      expect(cardSize.width, lessThanOrEqualTo(248));
+    },
+  );
+
+  testWidgets(
+    'square playlist tiles reveal hover card, shimmer and inward neighbor tilt on mouse hover',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.personalized) {
+            return {
+              'status': 200,
+              'body': {
+                'code': 200,
+                'result': [
+                  {'id': 56, 'name': '晚间选集', 'trackCount': 3},
+                  {'id': 57, 'name': '清晨微风', 'trackCount': 5},
+                  {'id': 58, 'name': '霓虹漫游', 'trackCount': 8},
+                ],
+              },
+            };
+          }
+          return fixtureDiscovery(endpoint, args);
+        };
+      await launch(
+        tester,
+        backend,
+        size: const Size(1140, 720),
+        isolateHome: false,
+      );
+
+      final first = keyed('recommended-list-56');
+      final firstCell = keyed('cover-cell-0-0');
+      final neighborCell = keyed('cover-cell-0-1');
+      await tester.ensureVisible(first);
+      await tester.pumpAndSettle();
+
+      final sheenFinder = find.descendant(
+        of: first,
+        matching: keyed('shelf-hover-sheen'),
+      );
+      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 0);
+
+      Transform cellTransform(Finder cell) => tester.widget<Transform>(
+        find.descendant(of: cell, matching: find.byType(Transform)).first,
+      );
+      expect(cellTransform(firstCell).transform.entry(0, 2), closeTo(0, 1e-6));
+      expect(
+        cellTransform(neighborCell).transform.entry(0, 2),
+        closeTo(0, 1e-6),
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+
+      // 1. Hovering off-center on the first card tilts BOTH the hovered card
+      // itself and its neighbor smoothly toward the cursor.
+      final firstRect = tester.getRect(first);
+      final neighborRect = tester.getRect(neighborCell);
+      await mouse.moveTo(firstRect.center + Offset(firstRect.width * .28, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 280));
+      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 1);
+      expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.03));
+      expect(
+        cellTransform(neighborCell).transform.entry(0, 2),
+        greaterThan(.04),
+      );
+
+      // 2. Moving into the empty gap between the two cards (neither selected)
+      // still tilts both cards toward the mouse.
+      final gapPoint = Offset(
+        (firstRect.right + neighborRect.left) / 2,
+        firstRect.center.dy,
+      );
+      await mouse.moveTo(gapPoint);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 280));
+      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 0);
+      expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.05));
+      expect(
+        cellTransform(neighborCell).transform.entry(0, 2),
+        greaterThan(.05),
+      );
+
+      // 3. Exiting the playlist area smoothly resets all cards to flat.
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(cellTransform(firstCell).transform.entry(0, 2), closeTo(0, 1e-3));
+      expect(
+        cellTransform(neighborCell).transform.entry(0, 2),
+        closeTo(0, 1e-3),
+      );
+      await mouse.removePointer();
+    },
+  );
+
+  test('FrameRatePacer paces 144Hz down to 60Hz accurately and passes through at max Hz', () {
+    final pacer = FrameRatePacer()
+      ..displayHz = 144
+      ..targetHz = 60;
+    var rendered = 0;
+    for (var i = 0; i < 144; i++) {
+      final ts = Duration(microseconds: (i * 1000000 / 144).round());
+      if (!pacer.shouldSkip(ts)) rendered++;
+    }
+    expect(rendered, inInclusiveRange(59, 61));
+
+    pacer
+      ..targetHz = 144
+      ..reset();
+    var full = 0;
+    for (var i = 0; i < 144; i++) {
+      final ts = Duration(microseconds: (i * 1000000 / 144).round());
+      if (!pacer.shouldSkip(ts)) full++;
+    }
+    expect(full, 144);
+
+    expect(DisplayRefresh.optionsFor(60), [60]);
+    expect(DisplayRefresh.optionsFor(120), [60, 90, 120]);
+    expect(DisplayRefresh.optionsFor(144), [60, 90, 120, 144]);
+    expect(DisplayRefresh.optionsFor(165), [60, 120, 144, 165]);
+    expect(DisplayRefresh.optionsFor(240), [60, 120, 144, 240]);
+  });
+
+  test('Appearance persists refreshRate and defaults to 60Hz', () async {
+    final dir = await Directory.systemTemp.createTemp('aonia-refresh-test-');
+    addTearDown(() async {
+      DisplayRefresh.instance.debugSetCapabilities(maxHz: 60, targetHz: 60);
+      if (dir.existsSync()) await dir.delete(recursive: true);
+    });
+    DisplayRefresh.instance.debugSetCapabilities(maxHz: 144, targetHz: 60);
+
+    final first = Appearance(directory: dir);
+    addTearDown(first.dispose);
+    expect(first.refreshRate, 60);
+    first.setRefreshRate(144);
+    await first.settled;
+
+    final restored = Appearance(directory: dir);
+    addTearDown(restored.dispose);
+    await restored.restore();
+    expect(restored.refreshRate, 144);
+    expect(DisplayRefresh.instance.effectiveHz, 144);
+  });
+
+  testWidgets(
+    'high refresh rate setting defaults to 60Hz and lets user select up to screen max',
+    (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowChannel,
+        (call) async => call.method == 'refreshRate' ? 144 : null,
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowChannel,
+          null,
+        );
+        DisplayRefresh.instance.debugSetCapabilities(maxHz: 60, targetHz: 60);
+      });
+      DisplayRefresh.instance.debugSetCapabilities(maxHz: 144, targetHz: 60);
+
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+      expect(appearance.refreshRate, 60);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: ListenableBuilder(
+            listenable: appearance,
+            builder: (_, _) => const CupertinoApp(home: AppearancePage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('高刷新率 · 屏幕最高 144Hz'), findsOneWidget);
+      expect(keyed('segment-60Hz'), findsOneWidget);
+      expect(keyed('segment-144Hz'), findsOneWidget);
+
+      await tester.tap(keyed('segment-144Hz'));
+      await tester.pumpAndSettle();
+      expect(appearance.refreshRate, 144);
+      expect(DisplayRefresh.instance.effectiveHz, 144);
+    },
+  );
+
+  testWidgets(
+    'AccountAuthCard supports SMS captcha login with validation, resend cooldown and callback',
+    (tester) async {
+      final calls = <(NeteaseEndpoint, Json)>[];
+      var accountChanged = 0;
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: Center(
+              child: AccountAuthCard(
+                autoStart: false,
+                call: (endpoint, args) async {
+                  calls.add((endpoint, args));
+                  return {
+                    'status': 200,
+                    'body': {'code': 200},
+                  };
+                },
+                onAccountChanged: () => accountChanged++,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('短信登录'));
+      await tester.pumpAndSettle();
+      expect(keyed('sms-phone'), findsOneWidget);
+      expect(keyed('sms-code'), findsOneWidget);
+
+      await tester.tap(keyed('sms-send'));
+      await tester.pump();
+      expect(find.text('请输入正确的手机号'), findsOneWidget);
+      expect(calls, isEmpty);
+
+      await tester.enterText(keyed('sms-phone'), '13800138000');
+      await tester.tap(keyed('sms-send'));
+      await tester.pump();
+      expect(calls, hasLength(1));
+      expect(calls.first.$1, NeteaseEndpoint.captchaSent);
+      expect(calls.first.$2['phone'], '13800138000');
+      expect(calls.first.$2['ctcode'], '86');
+      expect(find.text('60s'), findsOneWidget);
+      expect(find.text('验证码已发送，请查收短信'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('58s'), findsOneWidget);
+
+      await tester.tap(keyed('sms-submit'));
+      await tester.pump();
+      expect(find.text('请输入正确的短信验证码'), findsOneWidget);
+
+      await tester.enterText(keyed('sms-code'), '2468');
+      await tester.tap(keyed('sms-submit'));
+      await tester.pumpAndSettle();
+
+      expect(calls, hasLength(2));
+      expect(calls[1].$1, NeteaseEndpoint.loginCellphone);
+      expect(calls[1].$2['phone'], '13800138000');
+      expect(calls[1].$2['countrycode'], '86');
+      expect(calls[1].$2['captcha'], '2468');
+      expect(accountChanged, 1);
+      expect(find.text('已登录网易云账号'), findsOneWidget);
+    },
+  );
+
+  test(
+    'AdOffer.parse extracts real ad receipt fields and rejects responses missing reqUid or contextInfo',
+    () {
+      final valid = AdOffer.parse({
+        'extra': {'reqId': 'req-400002'},
+        'ads': {
+          '400002_0': [
+            {
+              'title': '品牌激励广告',
+              'description': '观看 5 秒领取 30 分钟免费听歌',
+              'duration': 5,
+              'extJson':
+                  '{"contextInfo":{"req_id":"req-400002","slot":"400002_0"},"creativeType":36,"rightsGainMethod":2,"appInfo":{"pkg":"aonia"}}',
+            },
+          ],
+        },
+      });
+      expect(valid, isNotNull);
+      expect(valid!.reqUid, 'req-400002');
+      expect(valid.title, '品牌激励广告');
+      expect(valid.viewSeconds, 5);
+      expect(valid.extraClaimFields['creativeType'], 36);
+      expect(valid.extraClaimFields['rightsGainMethod'], 2);
+      expect(valid.extraClaimFields['appInfo'], {'pkg': 'aonia'});
+
+      final missingContext = AdOffer.parse({
+        'extra': {'reqId': 'req-only'},
+        'ads': {
+          '400002_0': [
+            {'title': '缺少凭据的广告'},
+          ],
+        },
+      });
+      expect(missingContext, isNull);
+
+      final status = AdListeningStatus.parse({
+        'code': 200,
+        'data': {
+          'freeListenRemainTime': 1800,
+          'rightsGainDuration': 30,
+          'todayRemainCount': 4,
+        },
+      });
+      expect(status.remainingLabel, '剩余 30 分钟');
+      expect(status.rewardStep, const Duration(minutes: 30));
+      expect(status.remainingCount, 4);
+    },
+  );
+
+  testWidgets(
+    'ordinary users see free-listen ad reward banner and claim flow while VIP users do not',
+    (tester) async {
+      final claimArgs = <Json>[];
+      var remainingSeconds = 600;
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          switch (endpoint) {
+            case NeteaseEndpoint.loginStatus:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'profile': {
+                      'userId': 901,
+                      'nickname': '普通听众',
+                      'vipType': 0,
+                    },
+                  },
+                },
+              };
+            case NeteaseEndpoint.userDetail:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'profile': {'userId': 901, 'nickname': '普通听众', 'vipType': 0},
+                },
+              };
+            case NeteaseEndpoint.vipInfo:
+            case NeteaseEndpoint.vipInfoV2:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'redVipLevel': 0,
+                    'associator': {'vipCode': 0, 'expireTime': 0},
+                  },
+                },
+              };
+            case NeteaseEndpoint.userPlaylist:
+              return {
+                'status': 200,
+                'body': {'code': 200, 'playlist': const []},
+              };
+            case NeteaseEndpoint.listenDataTotal:
+              return {
+                'status': 200,
+                'body': {'code': 200, 'data': const {}},
+              };
+            case NeteaseEndpoint.adListeningRights:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'freeListenRemainTime': remainingSeconds,
+                    'todayRemainCount': 3,
+                  },
+                },
+              };
+            case NeteaseEndpoint.adGet:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'extra': {'reqId': 'real-req-901'},
+                  'ads': {
+                    '400002_0': [
+                      {
+                        'title': '星海激励广告',
+                        'description': '完整观看后可领取 30 分钟免费听歌',
+                        'duration': 5,
+                        'extJson': {
+                          'contextInfo': {'req_id': 'real-req-901'},
+                          'creativeType': 36,
+                        },
+                      },
+                    ],
+                  },
+                },
+              };
+            case NeteaseEndpoint.adListeningRightsGain:
+              claimArgs.add(args);
+              remainingSeconds = 2400;
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {'message': '已领取 30 分钟免费听歌时长'},
+                },
+              };
+            default:
+              return {
+                'status': 200,
+                'body': {'code': 200},
+              };
+          }
+        };
+
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+
+      // Verify ordinary user sees banner on ProfilePage and cleanly renders at narrow 320px/1.8x
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              textScaler: TextScaler.linear(1.8),
+            ),
+            child: CupertinoApp(home: ProfilePage(studio: studio)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(keyed('free-listen-banner'), findsOneWidget);
+      expect(find.text('剩余 10 分钟'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Open AdRewardPage, verify button disabled during countdown, then claim after 5s
+      await tester.ensureVisible(keyed('open-ad-reward'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('open-ad-reward'));
+      await tester.pumpAndSettle();
+      expect(find.text('星海激励广告'), findsOneWidget);
+      expect(find.text('5s 后可领'), findsOneWidget);
+      await tester.ensureVisible(keyed('claim-ad-reward'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('claim-ad-reward'));
+      await tester.pump();
+      expect(claimArgs, isEmpty);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text('领取听歌时长'), findsOneWidget);
+      await tester.ensureVisible(keyed('claim-ad-reward'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('claim-ad-reward'));
+      await tester.pumpAndSettle();
+      expect(claimArgs, hasLength(1));
+      expect(claimArgs.first['reqUid'], 'real-req-901');
+      expect(claimArgs.first['uid'], '901');
+      expect(claimArgs.first['contextInfo'], {'req_id': 'real-req-901'});
+      expect(claimArgs.first['exposureTime'], isA<int>());
+      expect(find.text('已领取 30 分钟免费听歌时长'), findsOneWidget);
+      await tester.ensureVisible(keyed('ad-remaining-label'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(keyed('ad-remaining-label')).data,
+        '剩余 40 分钟',
+      );
+
+      // Verify Settings also exposes settings-ad-reward for standard user
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(home: AppearancePage(studio: studio)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        keyed('settings-ad-reward'),
+        240,
+        scrollable: find
+            .descendant(
+              of: keyed('settings-scroll'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(keyed('settings-ad-reward'), findsOneWidget);
+
+      // Verify VIP user does NOT see FreeListenBanner or settings-ad-reward
+      final vipBackend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          switch (endpoint) {
+            case NeteaseEndpoint.loginStatus:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'profile': {
+                      'userId': 902,
+                      'nickname': '黑胶会员',
+                      'vipType': 11,
+                    },
+                  },
+                },
+              };
+            case NeteaseEndpoint.userDetail:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'profile': {
+                    'userId': 902,
+                    'nickname': '黑胶会员',
+                    'vipType': 11,
+                  },
+                },
+              };
+            case NeteaseEndpoint.vipInfo:
+            case NeteaseEndpoint.vipInfoV2:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'redVipLevel': 6,
+                    'associator': {
+                      'vipCode': 100,
+                      'expireTime': DateTime.now()
+                          .add(const Duration(days: 30))
+                          .millisecondsSinceEpoch,
+                    },
+                  },
+                },
+              };
+            case NeteaseEndpoint.userPlaylist:
+              return {
+                'status': 200,
+                'body': {'code': 200, 'playlist': const []},
+              };
+            case NeteaseEndpoint.listenDataTotal:
+              return {
+                'status': 200,
+                'body': {'code': 200, 'data': const {}},
+              };
+            default:
+              return {
+                'status': 200,
+                'body': {'code': 200},
+              };
+          }
+        };
+      final vipStudio = StudioController(vipBackend);
+      addTearDown(vipStudio.dispose);
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(
+            home: ProfilePage(
+              key: const ValueKey('vip-profile'),
+              studio: vipStudio,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(keyed('free-listen-banner'), findsNothing);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(
+            home: AppearancePage(
+              key: const ValueKey('vip-settings'),
+              studio: vipStudio,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        keyed('features'),
+        240,
+        scrollable: find
+            .descendant(
+              of: keyed('settings-scroll'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(keyed('settings-ad-reward'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'signed-in daily recommended songs support afresh refresh on home and full list, while guest view hides refresh',
+    (tester) async {
+      final recommendCalls = <Json>[];
+      var batch = 0;
+      List<Json> makeBatch(String prefix, int startId) => [
+        for (var i = 0; i < 8; i++)
+          {'id': startId + i, 'name': '$prefix-$i', 'dt': 180000},
+      ];
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          switch (endpoint) {
+            case NeteaseEndpoint.loginStatus:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {
+                    'profile': {'userId': 501, 'nickname': '日推听众'},
+                  },
+                },
+              };
+            case NeteaseEndpoint.recommendSongs:
+              recommendCalls.add(args);
+              final songs = batch == 0
+                  ? makeBatch('日推首轮', 1000)
+                  : batch == 1
+                  ? makeBatch('日推次轮', 2000)
+                  : makeBatch('日推三轮', 3000);
+              batch++;
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'data': {'dailySongs': songs},
+                },
+              };
+            case NeteaseEndpoint.recommendResource:
+              return {
+                'status': 200,
+                'body': {
+                  'code': 200,
+                  'recommend': [
+                    {'id': 77, 'name': '每日歌单甲', 'trackCount': 12},
+                  ],
+                },
+              };
+            default:
+              return {
+                'status': 200,
+                'body': {'code': 200},
+              };
+          }
+        };
+
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(
+            home: CupertinoPageScaffold(
+              child: RecommendationPage(studio: studio),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('每日推荐'), findsOneWidget);
+      expect(find.text('日推首轮-0'), findsOneWidget);
+      expect(keyed('refresh-daily-songs'), findsOneWidget);
+      expect(recommendCalls, hasLength(1));
+      expect(recommendCalls.first.containsKey('afresh'), isFalse);
+
+      // Refresh directly on home page
+      await tester.tap(keyed('refresh-daily-songs'));
+      await tester.pumpAndSettle();
+      expect(recommendCalls, hasLength(2));
+      expect(recommendCalls[1]['afresh'], isTrue);
+      expect(find.text('日推次轮-0'), findsOneWidget);
+
+      // Open full daily songs page and refresh there; verify update syncs back
+      await tester.tap(find.text('查看全部'));
+      await tester.pumpAndSettle();
+      expect(keyed('refresh-daily-songs-full'), findsOneWidget);
+      await tester.tap(keyed('refresh-daily-songs-full'));
+      await tester.pumpAndSettle();
+      expect(recommendCalls, hasLength(3));
+      expect(recommendCalls[2]['afresh'], isTrue);
+      expect(find.text('日推三轮-0'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('日推三轮-0'), findsOneWidget);
+
+      // Signed-out recommendation page shows 推荐新歌 without daily refresh button
+      final guestStudio = StudioController(TestStudio());
+      addTearDown(guestStudio.dispose);
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(
+            home: CupertinoPageScaffold(
+              child: RecommendationPage(
+                key: const ValueKey('guest-recommendation'),
+                studio: guestStudio,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('推荐新歌'), findsOneWidget);
+      expect(keyed('refresh-daily-songs'), findsNothing);
+    },
+  );
+}

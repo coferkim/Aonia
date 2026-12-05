@@ -32,6 +32,7 @@ Future<void> openFullPlayer(
     if (Platform.isWindows) {
       try {
         await windowChannel.invokeMethod('fullscreen', value);
+        WindowChrome.syncState();
       } on MissingPluginException {
         return;
       }
@@ -142,6 +143,13 @@ class _FullPlayerState extends State<_FullPlayer> {
               mobile &&
               MediaQuery.orientationOf(context) == Orientation.landscape &&
               MediaQuery.sizeOf(context).shortestSide < 600;
+          final fullStyle =
+              AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.classic;
+          final vinylStage = fullStyle != FullVinylStyle.classic;
+          final topRightVinyl = fullStyle == FullVinylStyle.topRight;
+          final headingButtonFill = topRightVinyl && !mobile
+              ? colors.surface.withValues(alpha: .56)
+              : null;
           final heading = Row(
             children: [
               Icon(CupertinoIcons.waveform, color: colors.accent, size: 20),
@@ -157,6 +165,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                     icon: CupertinoIcons.hifispeaker,
                     iconSize: 22,
                     size: 44,
+                    fill: headingButtonFill,
                     selected: studio.fxPreset != 0,
                     onTap: () => pickAudioFx(button, studio, anchorRect(button)),
                   ),
@@ -169,6 +178,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                 icon: CupertinoIcons.fullscreen_exit,
                 iconSize: 26,
                 size: 48,
+                fill: headingButtonFill,
                 onTap: () => Navigator.pop(context),
               ),
             ],
@@ -180,12 +190,13 @@ class _FullPlayerState extends State<_FullPlayer> {
               children: [
                 AlbumBackdrop(art: track.art),
                 PlayerAmbience(playing: studio.playing),
-                if (!mobile &&
+                if (vinylStage &&
+                    !mobile &&
                     MediaQuery.orientationOf(context) ==
                         Orientation.landscape &&
                     MediaQuery.sizeOf(context).width >= 650 &&
                     MediaQuery.sizeOf(context).height >= 410)
-                  _VinylLayer(studio: studio, track: track),
+                  _VinylLayer(studio: studio, track: track, style: fullStyle),
                 SafeArea(
                   child: Column(
                     children: [
@@ -266,12 +277,13 @@ class _FullPlayerState extends State<_FullPlayer> {
                               studio: studio,
                               track: track,
                             );
-                            if (wide && !mobile && !low) {
+                            if (vinylStage && wide && !mobile && !low) {
                               return _DesktopVinylStage(
                                 studio: studio,
                                 track: track,
                                 lyrics: lyrics,
                                 chrome: chrome,
+                                style: fullStyle,
                               );
                             }
                             return Padding(
@@ -551,34 +563,36 @@ class _VinylGeometry {
   final double right;
 }
 
-_VinylGeometry _vinylGeometry(BuildContext context) {
-  final screen = MediaQuery.sizeOf(context);
-  final topRight =
-      (AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.right) ==
-      FullVinylStyle.topRight;
-  if (topRight) {
+_VinylGeometry _vinylGeometry(Size screen, FullVinylStyle style) {
+  if (style == FullVinylStyle.topRight) {
     final size =
-        math.min(screen.height * .93, screen.width * .47).clamp(240.0, 1100.0);
-    return _VinylGeometry(size, -size * .25, -size * .19);
+        math.min(screen.height * .86, screen.width * .44).clamp(240.0, 940.0);
+    return _VinylGeometry(size, -size * .24, -size * .18);
   }
   final size =
-      math.min(screen.height * .685, screen.width * .35).clamp(200.0, 700.0);
-  return _VinylGeometry(size, (screen.height - size) / 2, screen.width * .05);
+      math.min(screen.height * .66, screen.width * .35).clamp(200.0, 680.0);
+  return _VinylGeometry(
+    size,
+    (screen.height - size) / 2 - 12,
+    math.max(36.0, screen.width * .055),
+  );
 }
 
 /// 全屏页最外层的黑胶唱片：位于内容之下，直接以窗口边缘裁切。
 class _VinylLayer extends StatelessWidget {
-  const _VinylLayer({required this.studio, required this.track});
+  const _VinylLayer({
+    required this.studio,
+    required this.track,
+    required this.style,
+  });
   final StudioController studio;
   final StudioTrack track;
+  final FullVinylStyle style;
 
   @override
   Widget build(BuildContext context) {
-    final geometry = _vinylGeometry(context);
-    final topRight =
-        (AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.right) ==
-        FullVinylStyle.topRight;
-    final label = topRight ? .74 : .56;
+    final geometry = _vinylGeometry(MediaQuery.sizeOf(context), style);
+    final label = style == FullVinylStyle.topRight ? .74 : .56;
     return Positioned(
       key: const ValueKey('full-vinyl-disc'),
       right: geometry.right,
@@ -604,18 +618,20 @@ class _VinylLayer extends StatelessWidget {
   }
 }
 
-/// 桌面全屏：歌词居左，黑胶唱片由最外层 _VinylLayer 绘制。
+/// 桌面全屏：歌词在唱片左侧留白区内对齐排布，避免与右侧黑胶重叠或偏移。
 class _DesktopVinylStage extends StatelessWidget {
   const _DesktopVinylStage({
     required this.studio,
     required this.track,
     required this.lyrics,
     required this.chrome,
+    required this.style,
   });
   final StudioController studio;
   final StudioTrack track;
   final Widget lyrics;
   final bool chrome;
+  final FullVinylStyle style;
 
   Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
     opacity: chrome ? 1 : 0,
@@ -626,33 +642,57 @@ class _DesktopVinylStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final geometry = _vinylGeometry(context);
-    final leftEdge =
-        MediaQuery.sizeOf(context).width - geometry.right - geometry.size;
-    final textWidth = math.max(240.0, leftEdge - 42 - 24 - 32);
+    final screen = MediaQuery.sizeOf(context);
+    final geometry = _vinylGeometry(screen, style);
+    final vinylLeft = screen.width - geometry.right - geometry.size;
+    final topRight = style == FullVinylStyle.topRight;
+    final leftMargin = math.max(48.0, screen.width * (topRight ? .065 : .06));
+    final gap = math.max(32.0, screen.width * .038);
+    final rightReserve = math.max(48.0, screen.width - vinylLeft + gap);
+    final laneWidth = math.max(240.0, screen.width - leftMargin - rightReserve);
+    final readingWidth = math.min(laneWidth, 820.0);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.only(left: 42, right: 24, top: 4),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: textWidth),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fade(
-                    context,
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type(23, weight: FontWeight.w700),
+            padding: EdgeInsets.only(
+              left: leftMargin,
+              right: rightReserve,
+              top: 4,
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: readingWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(left: 15),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _fade(
+                            context,
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type(23, weight: FontWeight.w700),
+                            ),
+                          ),
+                          _fade(
+                            context,
+                            ArtistByline(track, studio, flush: true),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  _fade(context, ArtistByline(track, studio)),
-                  const SizedBox(height: 10),
-                  Expanded(child: lyrics),
-                ],
+                    const SizedBox(height: 10),
+                    Expanded(child: lyrics),
+                  ],
+                ),
               ),
             ),
           ),
@@ -661,15 +701,20 @@ class _DesktopVinylStage extends StatelessWidget {
           context,
           Padding(
             padding: const EdgeInsets.fromLTRB(42, 0, 42, 8),
-            child: Column(
-              children: [
-                PlayerProgress(
-                  key: ValueKey(track.id),
-                  studio: studio,
-                  controlKey: 'full-progress',
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Column(
+                  children: [
+                    PlayerProgress(
+                      key: ValueKey(track.id),
+                      studio: studio,
+                      controlKey: 'full-progress',
+                    ),
+                    TransportControls(studio: studio, fullscreen: true),
+                  ],
                 ),
-                TransportControls(studio: studio, fullscreen: true),
-              ],
+              ),
             ),
           ),
         ),

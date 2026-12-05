@@ -235,8 +235,9 @@ class _SheetHeader extends StatelessWidget {
     children: [
       handle ?? const SizedBox(height: 10),
       Padding(
-        padding: const EdgeInsets.fromLTRB(22, 3, 9, 3),
+        padding: const EdgeInsets.fromLTRB(22, 3, 14, 3),
         child: Row(
+          spacing: 8,
           children: [
             Expanded(
               child: Text(title, style: type(21, weight: FontWeight.w700)),
@@ -551,7 +552,18 @@ class _SearchPageState extends State<SearchPage> {
                         child: KeyedSubtree(
                           key: ValueKey((_request, state, selected)),
                           child: switch (state) {
-                            'loading' => const Center(child: GlassActivity()),
+                            'loading' => TrackListSkeleton(
+                              count: 8,
+                              scrollable: true,
+                              avatarCircle: selected != 0,
+                              showActions: selected == 0,
+                              padding: EdgeInsets.fromLTRB(
+                                side,
+                                9,
+                                side,
+                                dockClearance(widget.studio.current != null),
+                              ),
+                            ),
                             'error' => Center(
                               child: EmptyShelf(
                                 icon: CupertinoIcons.wifi_slash,
@@ -601,8 +613,8 @@ class _SearchPageState extends State<SearchPage> {
                                   const SizedBox(height: 18),
                                 ],
                                 Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
+                                  spacing: 8,
+                                  runSpacing: 6,
                                   children: [
                                     ActionPill(
                                       '听歌识曲',
@@ -659,6 +671,16 @@ class _SearchPageState extends State<SearchPage> {
                                   : api.findArtists(query, offset),
                               identity: (artist) => artist.artistId!,
                               empty: '没有找到歌手',
+                              loading: const TrackListSkeleton(
+                                count: 6,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
+                              loadingMore: const TrackListSkeleton(
+                                count: 2,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
                               bottom: dockClearance(
                                 widget.studio.current != null,
                               ),
@@ -682,6 +704,16 @@ class _SearchPageState extends State<SearchPage> {
                                   : api.findUsers(query, offset),
                               identity: (user) => user.id,
                               empty: '没有找到用户',
+                              loading: const TrackListSkeleton(
+                                count: 6,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
+                              loadingMore: const TrackListSkeleton(
+                                count: 2,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
                               bottom: dockClearance(
                                 widget.studio.current != null,
                               ),
@@ -859,6 +891,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
           );
           final tools = Row(
             mainAxisSize: MainAxisSize.min,
+            spacing: 8,
             children: [
               reveal(
                 context,
@@ -866,6 +899,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   key: const ValueKey('player-comments'),
                   label: '歌曲评论',
                   icon: CupertinoIcons.text_bubble,
+                  size: 40,
                   color: palette(context).accent,
                   onTap: () => openSocial(
                     context,
@@ -874,11 +908,12 @@ class _PlayerSheetState extends State<PlayerSheet> {
                 ),
                 axis: Axis.horizontal,
               ),
-              VolumeButton(studio: studio, id: 'sheet'),
+              VolumeButton(studio: studio, id: 'sheet', size: 40),
               RoundTool(
                 key: const ValueKey('sheet-like'),
                 label: liked ? '取消喜欢' : '喜欢这首歌',
                 icon: liked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+                size: 40,
                 onTap: () => studio.toggleFavorite(track),
                 color: palette(context).accent,
               ),
@@ -889,6 +924,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
             child: Row(
               children: [
                 Expanded(child: identity),
+                const SizedBox(width: 8),
                 tools,
               ],
             ),
@@ -1608,9 +1644,10 @@ class _LyricsState extends State<TrackLyrics> {
           if (result.connectionState != ConnectionState.done) {
             return softSwap(
               context,
-              child: const Center(
-                key: ValueKey('lyrics-loading'),
-                child: GlassActivity(),
+              expand: true,
+              child: LyricsSkeleton(
+                key: const ValueKey('lyrics-loading'),
+                centered: widget.centered,
               ),
             );
           }

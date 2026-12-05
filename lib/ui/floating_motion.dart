@@ -138,6 +138,7 @@ class FloatingChrome extends StatelessWidget {
                     child: movement(
                       Row(
                         mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
                         children: [
                           _HoverKey(
                             label: '返回主窗口',

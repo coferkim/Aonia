@@ -12,6 +12,7 @@ import 'studio/system_playback.dart';
 import 'ui/cloud_pages.dart';
 import 'ui/appearance.dart';
 import 'ui/appearance_page.dart';
+import 'ui/refresh_rate.dart';
 import 'ui/release_settings.dart';
 import 'updates/releases.dart';
 import 'ui/design.dart';
@@ -34,7 +35,7 @@ import 'ui/social_profile.dart';
 import 'ui/water_scene.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
+  AoniaWidgetsBinding.ensureInitialized();
   if (Platform.isAndroid) {
     // Leave room for the decoder even after browsing cover-heavy pages.
     PaintingBinding.instance.imageCache
@@ -47,7 +48,7 @@ void main() {
 
 @pragma('vm:entry-point')
 void floatingMain() {
-  WidgetsFlutterBinding.ensureInitialized();
+  AoniaWidgetsBinding.ensureInitialized();
   runApp(const FloatingPlayerApp());
 }
 
@@ -59,14 +60,17 @@ class AoniaApp extends StatefulWidget {
   State<AoniaApp> createState() => _AoniaAppState();
 }
 
-class _AoniaAppState extends State<AoniaApp> {
+class _AoniaAppState extends State<AoniaApp> with WidgetsBindingObserver {
   final appearance = Appearance();
   late final releases = widget.updates ?? ReleaseUpdates();
   final navigator = GlobalKey<NavigatorState>();
   final room = GlobalKey<_ListeningRoomState>();
+  final scrim = WindowScrim();
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
     unawaited(appearance.restore());
     if (designPreview) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -85,7 +89,14 @@ class _AoniaAppState extends State<AoniaApp> {
   }
 
   @override
+  void didChangeMetrics() {
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    scrim.dispose();
     appearance.dispose();
     if (widget.updates == null) releases.dispose();
     super.dispose();
@@ -100,6 +111,7 @@ class _AoniaAppState extends State<AoniaApp> {
         listenable: appearance,
         builder: (_, _) => CupertinoApp(
           navigatorKey: navigator,
+          navigatorObservers: [scrim],
           title: designPreview ? 'Aonia · 视觉预览' : 'Aonia',
           scrollBehavior: const StudioScrollBehavior(),
           debugShowCheckedModeBanner: false,
@@ -120,6 +132,7 @@ class _AoniaAppState extends State<AoniaApp> {
             child: DefaultTextStyle(
               style: type(16, color: palette(context).ink),
               child: WindowChrome(
+                scrim: scrim,
                 child: PlaybackShortcuts(
                   toggle: () => room.currentState?._togglePlayback() ?? false,
                   child: child!,
@@ -398,17 +411,14 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                           context,
                                           expand: true,
                                           child: !ready
-                                              ? Center(
-                                                  key: ValueKey(
-                                                    _failed ||
+                                              ? (_failed ||
                                                         studio?.loadError !=
-                                                            null,
-                                                  ),
-                                                  child:
-                                                      _failed ||
-                                                          studio?.loadError !=
-                                                              null
-                                                      ? EmptyShelf(
+                                                            null
+                                                    ? Center(
+                                                        key: const ValueKey(
+                                                          true,
+                                                        ),
+                                                        child: EmptyShelf(
                                                           icon: CupertinoIcons
                                                               .music_albums,
                                                           text:
@@ -420,9 +430,11 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                               studio
                                                                   ?.initialize ??
                                                               _start,
-                                                        )
-                                                      : const GlassActivity(),
-                                                )
+                                                        ),
+                                                      )
+                                                    : const WorkspaceSkeleton(
+                                                        key: ValueKey(false),
+                                                      ))
                                               : _collection != null
                                               ? SocialPlaylistPage(
                                                   key: ValueKey(
@@ -762,7 +774,7 @@ class _WorkspaceToolbar extends StatelessWidget {
                     ),
             ),
           ),
-          if (desktop)
+          if (desktop) ...[
             RoundTool(
               key: const ValueKey('desktop-inbox'),
               label: '私信与朋友圈',
@@ -772,6 +784,8 @@ class _WorkspaceToolbar extends StatelessWidget {
                   : colors.muted,
               onTap: inbox,
             ),
+            const SizedBox(width: 8),
+          ],
           RoundTool(
             key: const ValueKey('app-settings'),
             label: '设置',
@@ -779,7 +793,7 @@ class _WorkspaceToolbar extends StatelessWidget {
             color: colors.muted,
             onTap: settings,
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 8),
           RoundTool(
             key: const ValueKey('search'),
             label: '搜索',

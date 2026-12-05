@@ -15,7 +15,7 @@ Route<void> featureRoute(BuildContext context, Widget view) => quiet(context)
       )
     : CupertinoPageRoute<void>(builder: (_) => RouteScene(child: view));
 
-class FeatureFrame extends StatelessWidget {
+class FeatureFrame extends StatefulWidget {
   const FeatureFrame({
     super.key,
     required this.name,
@@ -34,18 +34,33 @@ class FeatureFrame extends StatelessWidget {
   final VoidCallback? onBack;
   final bool showHeading;
   @override
+  State<FeatureFrame> createState() => _FeatureFrameState();
+}
+
+class _FeatureFrameState extends State<FeatureFrame> {
+  WaterSceneLink? _scene;
+
+  WaterSceneLink _ensureScene() => _scene ??= WaterSceneLink();
+
+  @override
+  void dispose() {
+    _scene?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = palette(context);
-    return GlassPage(
+    final page = GlassPage(
       color: colors.paper,
-      embedded: onBack != null,
+      embedded: widget.onBack != null,
       child: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
+            constraints: BoxConstraints(maxWidth: widget.maxWidth),
             child: Column(
               children: [
-                if (showHeading)
+                if (widget.showHeading)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                     child: Row(
@@ -54,49 +69,81 @@ class FeatureFrame extends StatelessWidget {
                           label: '返回',
                           icon: CupertinoIcons.chevron_back,
                           fill: colors.surface,
-                          onTap: onBack ?? () => Navigator.maybePop(context),
+                          onTap:
+                              widget.onBack ??
+                              () => Navigator.maybePop(context),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Semantics(
                             header: true,
                             child: Text(
-                              name,
+                              widget.name,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: type(24, weight: FontWeight.w700),
                             ),
                           ),
                         ),
-                        ?trailing,
+                        ?widget.trailing,
                       ],
                     ),
                   ),
-                Expanded(child: child),
-                if (player case final controller?)
-                  ListenableBuilder(
-                    listenable: controller,
-                    builder: (context, _) => reveal(
-                      context,
-                      controller.current == null ||
-                              MediaQuery.viewInsetsOf(context).bottom > 0
-                          ? null
-                          : Padding(
-                              key: const ValueKey('detail-miniplayer'),
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                              child: MiniPlayer(
-                                studio: controller,
-                                scene: SceneScope.maybeOf(context),
-                                onOpen: () => openPlayer(context, controller),
-                              ),
-                            ),
-                    ),
-                  ),
+                Expanded(child: widget.child),
               ],
             ),
           ),
         ),
       ),
+    );
+    final controller = widget.player;
+    if (controller == null) return page;
+    final scene = _ensureScene();
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: WaterScene(link: scene, child: page),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: widget.maxWidth),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ListenableBuilder(
+                    listenable: controller,
+                    builder: (context, _) => softSwap(
+                      context,
+                      child:
+                          controller.current == null ||
+                              MediaQuery.viewInsetsOf(context).bottom > 0
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              key: const ValueKey('detail-miniplayer'),
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                              child: MiniPlayer(
+                                studio: controller,
+                                scene: scene,
+                                onOpen: () => openPlayer(
+                                  context,
+                                  controller,
+                                  scene: SceneScope.maybeOf(context) ?? scene,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

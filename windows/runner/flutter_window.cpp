@@ -95,6 +95,20 @@ LRESULT CALLBACK PlayerViewProc(HWND view, UINT message, WPARAM wparam, LPARAM l
   if (message == WM_NCDESTROY) RemoveWindowSubclass(view, PlayerViewProc, subclass);
   return DefSubclassProc(view, message, wparam, lparam);
 }
+
+int MonitorRefreshRate(HWND window) {
+  MONITORINFOEXW monitor{};
+  monitor.cbSize = sizeof(monitor);
+  const HMONITOR handle = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  if (!handle || !GetMonitorInfoW(handle, &monitor)) return 60;
+  DEVMODEW mode{};
+  mode.dmSize = sizeof(mode);
+  if (!EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) ||
+      mode.dmDisplayFrequency <= 1) {
+    return 60;
+  }
+  return std::clamp<int>(static_cast<int>(mode.dmDisplayFrequency), 60, 480);
+}
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_parent)
@@ -291,6 +305,9 @@ bool FlutterWindow::OnCreate() {
     if (name == "state") {
       result->Success(flutter::EncodableValue(fullscreen_ ? 2 : IsZoomed(window) ? 1 : 0));
       return;
+    } else if (name == "refreshRate") {
+      result->Success(flutter::EncodableValue(MonitorRefreshRate(window)));
+      return;
     } else if (name == "minimize") {
       ShowWindow(window, SW_MINIMIZE);
     } else if (name == "maximize" && !fullscreen_) {
@@ -342,17 +359,24 @@ bool FlutterWindow::OnCreate() {
       const auto value = std::get_if<bool>(call.arguments());
       if (value && *value != fullscreen_) {
         fullscreen_ = *value;
+        constexpr DWORD corner_preference_attribute = 33;
         if (fullscreen_) {
+          placement_.length = sizeof(WINDOWPLACEMENT);
           GetWindowPlacement(window, &placement_);
           stored_style_ = GetWindowLongPtr(window, GWL_STYLE);
           MONITORINFO monitor{sizeof(MONITORINFO)};
           GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
           const auto& rect = monitor.rcMonitor;
-          SetWindowLongPtr(window, GWL_STYLE, stored_style_ & ~WS_OVERLAPPEDWINDOW);
+          constexpr DWORD do_not_round = 1;
+          DwmSetWindowAttribute(window, corner_preference_attribute, &do_not_round, sizeof(do_not_round));
+          SetWindowLongPtr(window, GWL_STYLE,
+                           stored_style_ & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
           SetWindowPos(window, HWND_TOP, rect.left, rect.top, rect.right - rect.left,
                        rect.bottom - rect.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
         } else {
-          SetWindowLongPtr(window, GWL_STYLE, stored_style_);
+          constexpr DWORD default_round = 0;
+          DwmSetWindowAttribute(window, corner_preference_attribute, &default_round, sizeof(default_round));
+          SetWindowLongPtr(window, GWL_STYLE, stored_style_ & ~WS_MAXIMIZE);
           SetWindowPlacement(window, &placement_);
           SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE |
                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
@@ -426,17 +450,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
   if (message == WM_NCCALCSIZE && wparam) {
+    if (fullscreen_) return 0;
     auto params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
     const LONG top = params->rgrc[0].top;
     DefWindowProc(hwnd, message, wparam, lparam);
-    if (fullscreen_) {
-      params->rgrc[0].top = top;
-    } else {
-      const UINT dpi = GetDpiForWindow(hwnd);
-      const int resize_edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
-                              GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      params->rgrc[0].top = top + (IsZoomed(hwnd) ? resize_edge : 0);
-    }
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const int resize_edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
+                            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    params->rgrc[0].top = top + (IsZoomed(hwnd) ? resize_edge : 0);
     return 0;
   }
   if (message == WM_NCHITTEST && !fullscreen_ && !IsZoomed(hwnd)) {

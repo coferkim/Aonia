@@ -181,6 +181,7 @@ class _SearchControlState extends State<SearchControl>
                                     ),
                                     suffix: Row(
                                       mainAxisSize: MainAxisSize.min,
+                                      spacing: 4,
                                       children: [
                                         if (widget.onSubmitted != null)
                                           ValueListenableBuilder(

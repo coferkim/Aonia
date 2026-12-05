@@ -101,9 +101,12 @@ class _RecentPlaysState extends State<RecentPlays> {
         identity: (row) => row.track.id,
         order: ordered,
         empty: widget.dates ? '暂无听歌足迹' : '还没有播放记录',
+        loading: const TrackListSkeleton(count: 8),
+        loadingMore: const TrackListSkeleton(count: 2),
         header: Wrap(
           alignment: WrapAlignment.end,
-          spacing: 4,
+          spacing: 8,
+          runSpacing: 6,
           children: [
             Builder(
               builder: (button) => RoundTool(

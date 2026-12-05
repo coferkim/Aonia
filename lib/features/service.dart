@@ -246,4 +246,45 @@ class AccountFlow {
       _ => throw FeatureFailure(result.message),
     };
   }
+
+  Future<void> sendCaptcha(String phone, {String countryCode = '86'}) async {
+    final digits = phone.trim().replaceAll(RegExp(r'\s+'), '');
+    final code = countryCode.trim().replaceFirst(RegExp(r'^\+'), '');
+    final ct = code.isEmpty ? '86' : code;
+    if (!RegExp(r'^\d{5,15}$').hasMatch(digits) ||
+        (ct == '86' && digits.length != 11)) {
+      throw const FeatureFailure('请输入正确的手机号');
+    }
+    FeatureReply(
+      await _request(NeteaseEndpoint.captchaSent, {
+        'phone': digits,
+        'ctcode': ct,
+      }),
+    ).requireSuccess();
+  }
+
+  Future<void> loginWithCaptcha(
+    String phone,
+    String captcha, {
+    String countryCode = '86',
+  }) async {
+    final digits = phone.trim().replaceAll(RegExp(r'\s+'), '');
+    final sms = captcha.trim();
+    final code = countryCode.trim().replaceFirst(RegExp(r'^\+'), '');
+    final ct = code.isEmpty ? '86' : code;
+    if (!RegExp(r'^\d{5,15}$').hasMatch(digits) ||
+        (ct == '86' && digits.length != 11)) {
+      throw const FeatureFailure('请输入正确的手机号');
+    }
+    if (!RegExp(r'^\d{4,8}$').hasMatch(sms)) {
+      throw const FeatureFailure('请输入正确的短信验证码');
+    }
+    FeatureReply(
+      await _request(NeteaseEndpoint.loginCellphone, {
+        'phone': digits,
+        'countrycode': ct,
+        'captcha': sms,
+      }),
+    ).requireSuccess();
+  }
 }

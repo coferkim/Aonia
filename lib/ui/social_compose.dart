@@ -275,7 +275,12 @@ class _NoteSongPickerState extends State<_NoteSongPicker> {
                   );
                 }
                 if (state.connectionState != ConnectionState.done) {
-                  return const Center(child: GlassActivity());
+                  return const TrackListSkeleton(
+                    count: 6,
+                    compact: true,
+                    showActions: false,
+                    scrollable: true,
+                  );
                 }
                 if (state.hasError) {
                   return SocialNotice(

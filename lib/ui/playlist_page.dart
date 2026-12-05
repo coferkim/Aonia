@@ -112,12 +112,15 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
       context,
       anchor,
       title: '歌单操作',
+      width: 224,
+      compact: true,
       builder: (context) => Column(
         children: [
           MenuLine(
             '批量编辑',
             CupertinoIcons.checkmark_alt_circle,
             () => Navigator.pop(context, 'edit'),
+            compact: true,
           ),
           if (list.deletableBy(uid))
             MenuLine(
@@ -125,6 +128,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
               CupertinoIcons.trash,
               () => Navigator.pop(context, 'delete'),
               destructive: true,
+              compact: true,
             ),
         ],
       ),
@@ -350,7 +354,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                           : () =>
                                                 studio.play(queue.first, queue),
                                     ),
-                                    const SizedBox(width: 6),
+                                    const SizedBox(width: 8),
                                     Builder(
                                       builder: (button) => RoundTool(
                                         key: const ValueKey('playlist-more'),
@@ -368,7 +372,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                       ),
                                     ),
                                     if (!wide) ...[
-                                      const SizedBox(width: 5),
+                                      const SizedBox(width: 8),
                                       Builder(
                                         builder: (button) => RoundTool(
                                           key: const ValueKey('playlist-sort'),
@@ -444,7 +448,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                               ? null
                               : Wrap(
                                   crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 4,
+                                  spacing: 8,
                                   children: [
                                     RoundTool(
                                       label: '选择所有可见歌曲',
@@ -516,14 +520,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                   ),
                 ),
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    side,
-                    0,
-                    side,
-                    widget.onBack == null
-                        ? 28
-                        : dockClearance(studio.current != null),
-                  ),
+                  padding: EdgeInsets.fromLTRB(side, 0, side, 0),
                   sliver: result.hasError
                       ? SliverToBoxAdapter(
                           child: SocialNotice(
@@ -533,7 +530,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                         )
                       : result.connectionState != ConnectionState.done
                       ? const SliverToBoxAdapter(
-                          child: Center(child: GlassActivity()),
+                          child: TrackListSkeleton(count: 8, numbered: true),
                         )
                       : visible.isEmpty
                       ? SliverToBoxAdapter(
@@ -605,6 +602,16 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                             );
                           },
                         ),
+                ),
+                SliverToBoxAdapter(
+                  child: ListenableBuilder(
+                    listenable: studio,
+                    builder: (_, _) => SizedBox(
+                      height: widget.onBack == null
+                          ? detailClearance(studio.current != null)
+                          : dockClearance(studio.current != null),
+                    ),
+                  ),
                 ),
               ],
             );

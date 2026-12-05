@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'design.dart';
+import 'refresh_rate.dart';
 
 class AmbientMotion extends StatefulWidget {
   const AmbientMotion({
@@ -12,9 +13,11 @@ class AmbientMotion extends StatefulWidget {
     required this.enabled,
     required this.period,
     required this.builder,
+    this.interval = const Duration(milliseconds: 40),
   });
   final bool enabled;
   final Duration period;
+  final Duration interval;
   final Widget Function(BuildContext, ValueListenable<double>) builder;
 
   @override
@@ -46,8 +49,7 @@ class _AmbientMotionState extends State<AmbientMotion> {
         state == AppLifecycleState.inactive;
     if (widget.enabled && visible && foreground && !reduced) {
       if (timer != null) return;
-      // These subpixel changes don't need a ticker on every display frame.
-      const interval = Duration(milliseconds: 40);
+      final interval = widget.interval;
       final start = phase.value;
       timer = Timer.periodic(interval, (clock) {
         phase.value =
@@ -80,7 +82,10 @@ class _AmbientMotionState extends State<AmbientMotion> {
   @override
   void didUpdateWidget(AmbientMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.period != widget.period) stop();
+    if (oldWidget.period != widget.period ||
+        oldWidget.interval != widget.interval) {
+      stop();
+    }
     sync();
   }
 
@@ -106,97 +111,132 @@ class PlayerAmbience extends StatelessWidget {
     final colors = palette(context);
     if (colors.high) return const SizedBox.shrink();
     return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0, .28, .62, 1],
-                  colors: [
-                    Color.fromRGBO(13, 14, 18, colors.dark ? .23 : .065),
-                    clear,
-                    clear,
-                    Color.fromRGBO(13, 14, 18, colors.dark ? .38 : .14),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: LayoutBuilder(
-              builder: (context, bounds) => SizedBox(
-                height: 66,
-                child: AmbientMotion(
-                  enabled: playing,
-                  period: const Duration(seconds: 32),
-                  builder: (context, phase) => ClipRect(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        for (var layer = 0; layer < 3; layer++)
-                          OverflowBox(
-                            minWidth: bounds.maxWidth + 56,
-                            maxWidth: bounds.maxWidth + 56,
-                            child: AnimatedBuilder(
-                              animation: phase,
-                              child: RepaintBoundary(
-                                child: CustomPaint(
-                                  painter: _WaterBand(
-                                    layer,
-                                    (layer == 1
-                                            ? colors.accent
-                                            : Color.lerp(
-                                                colors.ink,
-                                                colors.paper,
-                                                .6,
-                                              )!)
-                                        .withValues(
-                                          alpha: colors.dark
-                                              ? [.07, .065, .13][layer]
-                                              : [.055, .065, .09][layer],
-                                        ),
-                                  ),
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                              builder: (_, child) {
-                                final angle =
-                                    phase.value * 2 * math.pi + layer * 1.8;
-                                return Transform.translate(
-                                  key: ValueKey(('player-wave', layer)),
-                                  offset: Offset(
-                                    math.sin(angle) * (20 - layer * 4),
-                                    math.cos(angle) * (2.2 - layer * .4),
-                                  ),
-                                  child: child,
-                                );
-                              },
-                            ),
-                          ),
+      child: ListenableBuilder(
+        listenable: DisplayRefresh.instance,
+        builder: (context, _) => AmbientMotion(
+          enabled: playing,
+          period: const Duration(seconds: 7),
+          interval: DisplayRefresh.instance.ambientInterval,
+          builder: (context, phase) => Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, .28, .62, 1],
+                      colors: [
+                        Color.fromRGBO(13, 14, 18, colors.dark ? .23 : .065),
+                        clear,
+                        clear,
+                        Color.fromRGBO(13, 14, 18, colors.dark ? .38 : .14),
                       ],
                     ),
                   ),
                 ),
               ),
-            ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _WaveStrip(phase: phase, colors: colors, top: true),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _WaveStrip(phase: phase, colors: colors, top: false),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
+class _WaveStrip extends StatelessWidget {
+  const _WaveStrip({
+    required this.phase,
+    required this.colors,
+    required this.top,
+  });
+  final ValueListenable<double> phase;
+  final StudioPalette colors;
+  final bool top;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => SizedBox(
+      height: top ? 60 : 66,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            for (var layer = 0; layer < 3; layer++)
+              OverflowBox(
+                minWidth: bounds.maxWidth + 68,
+                maxWidth: bounds.maxWidth + 68,
+                child: AnimatedBuilder(
+                  animation: phase,
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _WaterBand(
+                        layer,
+                        (layer == 1
+                                ? colors.accent
+                                : Color.lerp(colors.ink, colors.paper, .6)!)
+                            .withValues(
+                              alpha: colors.dark
+                                  ? (top
+                                        ? [.065, .06, .11][layer]
+                                        : [.07, .065, .13][layer])
+                                  : (top
+                                        ? [.05, .06, .08][layer]
+                                        : [.055, .065, .09][layer]),
+                            ),
+                        top: top,
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                  builder: (_, child) {
+                    const speeds = [1.0, -1.0, 2.0];
+                    const horizontal = [24.0, 19.0, 14.0];
+                    const vertical = [3.2, 2.6, 2.0];
+                    final dir = top ? -1.0 : 1.0;
+                    final angle =
+                        dir * speeds[layer] * phase.value * 2 * math.pi +
+                        layer * 1.8 +
+                        (top ? 1.1 : 0.0);
+                    return Transform.translate(
+                      key: ValueKey((
+                        top ? 'player-wave-top' : 'player-wave',
+                        layer,
+                      )),
+                      offset: Offset(
+                        math.sin(angle) * horizontal[layer],
+                        dir * math.cos(angle) * vertical[layer],
+                      ),
+                      child: child,
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class _WaterBand extends CustomPainter {
-  const _WaterBand(this.layer, this.color);
+  const _WaterBand(this.layer, this.color, {this.top = false});
   final int layer;
   final Color color;
+  final bool top;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -224,10 +264,20 @@ class _WaterBand extends CustomPainter {
       ..lineTo(w + 1, size.height + 4)
       ..lineTo(-1, size.height + 4)
       ..close();
-    canvas.drawPath(shore, Paint()..color = color);
+    if (top) {
+      canvas.save();
+      canvas.translate(0, size.height);
+      canvas.scale(1, -1);
+      canvas.drawPath(shore, Paint()..color = color);
+      canvas.restore();
+    } else {
+      canvas.drawPath(shore, Paint()..color = color);
+    }
   }
 
   @override
   bool shouldRepaint(_WaterBand oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.layer != layer;
+      oldDelegate.color != color ||
+      oldDelegate.layer != layer ||
+      oldDelegate.top != top;
 }

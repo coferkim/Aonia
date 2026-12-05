@@ -62,6 +62,12 @@ class _ListeningArchiveState extends State<ListeningArchive> {
                       _ => _ArchiveSection<List<HeardAlbum>>(
                         key: const ValueKey('record-wall'),
                         load: api.records,
+                        loading: const CoverGridSkeleton(
+                          rows: 3,
+                          caption: true,
+                          scrollable: true,
+                          padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
+                        ),
                         builder: (rows) => rows.isEmpty
                             ? const SocialNotice(
                                 '暂无最近听过的专辑',
@@ -106,6 +112,11 @@ class _ListeningArchiveState extends State<ListeningArchive> {
                                             child: _ArchiveSection<List<StudioTrack>>(
                                               load: () =>
                                                   api.albumSongs(album.id),
+                                              loading: const TrackListSkeleton(
+                                                count: 8,
+                                                scrollable: true,
+                                                padding: EdgeInsets.all(16),
+                                              ),
                                               builder: (songs) => songs.isEmpty
                                                   ? const SocialNotice(
                                                       '专辑中暂无歌曲',
@@ -186,9 +197,15 @@ class _ListeningArchiveState extends State<ListeningArchive> {
 }
 
 class _ArchiveSection<T> extends StatefulWidget {
-  const _ArchiveSection({super.key, required this.load, required this.builder});
+  const _ArchiveSection({
+    super.key,
+    required this.load,
+    required this.builder,
+    required this.loading,
+  });
   final Future<T> Function() load;
   final Widget Function(T value) builder;
+  final Widget loading;
   @override
   State<_ArchiveSection<T>> createState() => _ArchiveSectionState<T>();
 }
@@ -202,7 +219,7 @@ class _ArchiveSectionState<T> extends State<_ArchiveSection<T>> {
       context,
       expand: true,
       child: result.connectionState != ConnectionState.done
-          ? const Center(child: GlassActivity())
+          ? widget.loading
           : result.hasError
           ? Center(
               child: SocialNotice(
