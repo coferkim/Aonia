@@ -1,13 +1,20 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart'
+    show BoxParentData, PipelineOwner, RenderShiftedBox;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
 import 'appearance.dart';
 
 part 'glass_controls.dart';
+part 'skeleton.dart';
 
 const cleanEase = Cubic(.23, 1, .32, 1);
 const stateEase = Curves.easeInOutSine;
@@ -118,6 +125,7 @@ Duration motionTime(BuildContext context, [int millis = 200]) =>
     quiet(context) ? Duration.zero : Duration(milliseconds: millis);
 double pageInset(double width) => width < 600 ? 16 : 32;
 double dockClearance(bool hasPlayer) => hasPlayer ? 180 : 108;
+double detailClearance(bool hasPlayer) => hasPlayer ? 116 : 32;
 
 TextStyle type(
   double size, {
@@ -363,33 +371,519 @@ class _SpringTapState extends State<SpringTap>
       ),
     );
     if (!widget.hint) return content;
-    return RawTooltip(
-      ignorePointer: !enabled,
-      semanticsTooltip: null,
-      hoverDelay: const Duration(milliseconds: 550),
-      tooltipBuilder: (context, animation) => !enabled
-          ? const SizedBox.shrink()
-          : FadeTransition(
-              opacity: animation,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.ink,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
-                  ),
-                  child: Text(
-                    widget.label,
-                    style: type(13, color: colors.paper),
+    return _PointerTooltip(
+      label: widget.label,
+      enabled: enabled,
+      child: content,
+    );
+  }
+}
+
+class _TooltipSignal extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
+final _tooltipStages = Expando<_TooltipStage>('aonia-tooltip-stage');
+
+class _TooltipStage {
+  _TooltipStage(this.overlay);
+  static const _enterDelay = Duration(milliseconds: 300);
+
+  final OverlayState overlay;
+  final signal = _TooltipSignal();
+  final cursor = ValueNotifier<Offset?>(null);
+  OverlayEntry? _entry;
+  Object? _owner;
+  String _label = '';
+  bool _visible = false;
+  Timer? _showTimer;
+
+  static _TooltipStage? of(BuildContext context) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return null;
+    return _tooltipStages[overlay] ??= _TooltipStage(overlay);
+  }
+
+  String get label => _label;
+  bool get visible => _visible;
+
+  void enter(Object owner, String label, Offset globalPos) {
+    _owner = owner;
+    _label = label;
+    cursor.value = globalPos;
+    if (_entry != null) {
+      _showTimer?.cancel();
+      _showTimer = null;
+      _visible = true;
+      signal.ping();
+      return;
+    }
+    _showTimer?.cancel();
+    _showTimer = Timer(_enterDelay, () {
+      _showTimer = null;
+      if (_owner != owner || !overlay.mounted) return;
+      _visible = true;
+      _ensureEntry();
+      signal.ping();
+    });
+  }
+
+  void move(Object owner, String label, Offset globalPos) {
+    if (_owner != owner) {
+      enter(owner, label, globalPos);
+      return;
+    }
+    cursor.value = globalPos;
+    if (_label != label) {
+      _label = label;
+      if (_entry != null) signal.ping();
+    }
+  }
+
+  void updateLabel(Object owner, String label) {
+    if (_owner == owner && _label != label) {
+      _label = label;
+      if (_entry != null) signal.ping();
+    }
+  }
+
+  void exit(Object owner) {
+    if (_owner != owner) return;
+    _owner = null;
+    _showTimer?.cancel();
+    _showTimer = null;
+    if (_entry == null) return;
+    _visible = false;
+    signal.ping();
+  }
+
+  void dismissNow(Object owner) => exit(owner);
+
+  void detach(Object owner) => exit(owner);
+
+  void _ensureEntry() {
+    if (_entry != null || !overlay.mounted) return;
+    final entry = OverlayEntry(builder: (_) => _TooltipOverlay(stage: this));
+    _entry = entry;
+    overlay.insert(entry);
+  }
+
+  void onDismissed() {
+    if (_visible) return;
+    final entry = _entry;
+    _entry = null;
+    if (entry != null && entry.mounted) entry.remove();
+  }
+
+  void overlayDisposed() {
+    _showTimer?.cancel();
+    _showTimer = null;
+    _owner = null;
+    _visible = false;
+    _entry = null;
+  }
+}
+
+class _PointerTooltip extends StatefulWidget {
+  const _PointerTooltip({
+    required this.label,
+    required this.enabled,
+    required this.child,
+  });
+  final String label;
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<_PointerTooltip> createState() => _PointerTooltipState();
+}
+
+class _PointerTooltipState extends State<_PointerTooltip> {
+  _TooltipStage? _stage;
+
+  _TooltipStage? _resolveStage() => _stage ??= _TooltipStage.of(context);
+
+  void _enter(PointerEvent event) {
+    if (!widget.enabled || event.kind == PointerDeviceKind.touch) return;
+    _resolveStage()?.enter(this, widget.label, event.position);
+  }
+
+  void _move(PointerEvent event) {
+    if (!widget.enabled || event.kind == PointerDeviceKind.touch) return;
+    _resolveStage()?.move(this, widget.label, event.position);
+  }
+
+  @override
+  void didUpdateWidget(_PointerTooltip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) {
+      _stage?.dismissNow(this);
+    } else if (widget.label != oldWidget.label) {
+      _stage?.updateLabel(this, widget.label);
+    }
+  }
+
+  @override
+  void deactivate() {
+    _stage?.detach(this);
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    _stage?.detach(this);
+    _stage = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (_) => _stage?.dismissNow(this),
+    child: MouseRegion(
+      opaque: false,
+      onEnter: _enter,
+      onHover: _move,
+      onExit: (_) => _stage?.exit(this),
+      child: widget.child,
+    ),
+  );
+}
+
+class _TooltipOverlay extends StatefulWidget {
+  const _TooltipOverlay({required this.stage});
+  final _TooltipStage stage;
+
+  @override
+  State<_TooltipOverlay> createState() => _TooltipOverlayState();
+}
+
+class _TooltipOverlayState extends State<_TooltipOverlay>
+    with TickerProviderStateMixin {
+  late final _presence = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 190),
+    reverseDuration: const Duration(milliseconds: 210),
+  );
+  late final _curve = CurvedAnimation(
+    parent: _presence,
+    curve: cleanEase,
+    reverseCurve: const Cubic(.2, .85, .45, 1),
+  );
+  late final _scale = Tween<double>(begin: .92, end: 1.0).animate(_curve);
+  late final _lift = Tween<Offset>(
+    begin: const Offset(0, .14),
+    end: Offset.zero,
+  ).animate(_curve);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.stage.signal.addListener(_sync);
+    _presence.addStatusListener(_statusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync(rebuild: false);
+  }
+
+  void _statusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.stage.visible) {
+      widget.stage.onDismissed();
+    }
+  }
+
+  void _sync({bool rebuild = true}) {
+    if (!mounted) return;
+    final reduced = quiet(context);
+    if (widget.stage.visible) {
+      if (reduced) {
+        _presence.value = 1;
+      } else {
+        _presence.forward();
+      }
+    } else {
+      if (reduced) {
+        _presence.value = 0;
+        widget.stage.onDismissed();
+        return;
+      }
+      _presence.reverse();
+    }
+    if (rebuild) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.stage.signal.removeListener(_sync);
+    _presence.removeStatusListener(_statusChanged);
+    _curve.dispose();
+    _presence.dispose();
+    widget.stage.overlayDisposed();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final label = widget.stage.label;
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: _SmoothTooltipPosition(
+          stage: widget.stage,
+          reduceMotion: quiet(context),
+          child: FadeTransition(
+            opacity: _curve,
+            child: SlideTransition(
+              position: _lift,
+              child: ScaleTransition(
+                scale: _scale,
+                alignment: Alignment.topLeft,
+                child: DefaultTextStyle(
+                  style: type(13, color: colors.paper),
+                  child: DecoratedBox(
+                    key: const ValueKey('hover-tooltip'),
+                    decoration: BoxDecoration(
+                      color: colors.ink.withValues(
+                        alpha: colors.dark ? .94 : .92,
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: (colors.dark ? white : colors.paper).withValues(
+                          alpha: .10,
+                        ),
+                        width: .75,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xff0b0d14).withValues(
+                            alpha: colors.dark ? .38 : .18,
+                          ),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                        BoxShadow(
+                          color: const Color(0xff0b0d14).withValues(
+                            alpha: colors.dark ? .18 : .08,
+                          ),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: AnimatedSize(
+                      duration: motionTime(context, 180),
+                      curve: cleanEase,
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        child: AnimatedSwitcher(
+                          duration: motionTime(context, 140),
+                          switchInCurve: cleanEase,
+                          switchOutCurve: cleanEase,
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [...previous, ?current],
+                          ),
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(opacity: animation, child: child),
+                          child: Text(
+                            label,
+                            key: ValueKey(label),
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-      child: content,
+          ),
+        ),
+      ),
     );
+  }
+}
+
+class _SmoothTooltipPosition extends SingleChildRenderObjectWidget {
+  const _SmoothTooltipPosition({
+    required this.stage,
+    required this.reduceMotion,
+    required super.child,
+  });
+  final _TooltipStage stage;
+  final bool reduceMotion;
+
+  @override
+  _RenderSmoothTooltip createRenderObject(BuildContext context) =>
+      _RenderSmoothTooltip(stage, reduceMotion);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSmoothTooltip renderObject,
+  ) => renderObject
+    ..stage = stage
+    ..reduceMotion = reduceMotion;
+}
+
+class _RenderSmoothTooltip extends RenderShiftedBox {
+  _RenderSmoothTooltip(this._stage, this._reduceMotion) : super(null);
+
+  _TooltipStage _stage;
+  bool _reduceMotion;
+  Offset? _current;
+  Offset _target = Offset.zero;
+  Ticker? _ticker;
+  Duration _lastTick = Duration.zero;
+
+  set stage(_TooltipStage value) {
+    if (identical(_stage, value)) return;
+    if (attached) _stage.cursor.removeListener(_onCursorChanged);
+    _stage = value;
+    if (attached) {
+      _stage.cursor.addListener(_onCursorChanged);
+      _onCursorChanged();
+    }
+  }
+
+  set reduceMotion(bool value) {
+    if (_reduceMotion == value) return;
+    _reduceMotion = value;
+    if (value && _current != null) {
+      _stopTicking();
+      _current = _target;
+      if (child != null) {
+        (child!.parentData! as BoxParentData).offset = _current!;
+      }
+      markNeedsPaint();
+    }
+  }
+
+  Offset _localCursor() {
+    final global = _stage.cursor.value;
+    if (global == null) return Offset.zero;
+    if (!_stage.overlay.mounted) return global;
+    final overlayBox = _stage.overlay.context.findRenderObject() as RenderBox?;
+    return overlayBox != null && overlayBox.attached && overlayBox.hasSize
+        ? overlayBox.globalToLocal(global)
+        : global;
+  }
+
+  void _onCursorChanged() {
+    if (!attached) return;
+    if (hasSize && child != null) {
+      _target = _computeTarget(size, child!.size, _localCursor());
+      if (_current == null || _reduceMotion) {
+        _current = _target;
+        (child!.parentData! as BoxParentData).offset = _current!;
+        markNeedsPaint();
+      } else if ((_current! - _target).distance > .15) {
+        _ensureTicking();
+      }
+    } else {
+      markNeedsLayout();
+    }
+  }
+
+  static Offset _computeTarget(Size area, Size childSize, Offset cursor) {
+    const margin = 8.0;
+    var left = cursor.dx + 14;
+    if (left + childSize.width > area.width - margin) {
+      left = cursor.dx - childSize.width - 12;
+    }
+    var top = cursor.dy + 18;
+    if (top + childSize.height > area.height - margin) {
+      top = cursor.dy - childSize.height - 14;
+    }
+    return Offset(
+      left.clamp(
+        margin,
+        math.max(margin, area.width - childSize.width - margin),
+      ),
+      top.clamp(
+        margin,
+        math.max(margin, area.height - childSize.height - margin),
+      ),
+    );
+  }
+
+  void _ensureTicking() {
+    if (!attached) return;
+    _ticker ??= Ticker(_onTick);
+    if (!_ticker!.isActive) {
+      _lastTick = Duration.zero;
+      _ticker!.start();
+    }
+  }
+
+  void _stopTicking() {
+    if (_ticker?.isActive == true) _ticker!.stop();
+    _lastTick = Duration.zero;
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!attached || child == null || _current == null) {
+      _stopTicking();
+      return;
+    }
+    final dt = _lastTick == Duration.zero
+        ? 1 / 60
+        : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, .05);
+    _lastTick = elapsed;
+    final factor = 1 - math.exp(-dt * 24.0);
+    final next = Offset.lerp(_current!, _target, factor)!;
+    if ((next - _target).distance <= .15) {
+      _current = _target;
+      _stopTicking();
+    } else {
+      _current = next;
+    }
+    (child!.parentData! as BoxParentData).offset = _current!;
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _stage.cursor.addListener(_onCursorChanged);
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final child = this.child;
+    if (child == null) return;
+    child.layout(constraints.loosen(), parentUsesSize: true);
+    _target = _computeTarget(size, child.size, _localCursor());
+    if (_current == null || _reduceMotion) {
+      _current = _target;
+      _stopTicking();
+    } else if ((_current! - _target).distance > .15) {
+      _ensureTicking();
+    }
+    (child.parentData! as BoxParentData).offset = _current!;
+  }
+
+  @override
+  void detach() {
+    _stage.cursor.removeListener(_onCursorChanged);
+    _stopTicking();
+    super.detach();
+  }
+
+  @override
+  void dispose() {
+    _ticker?.dispose();
+    _ticker = null;
+    super.dispose();
   }
 }
 

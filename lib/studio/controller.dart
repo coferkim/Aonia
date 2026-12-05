@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../library/fx_audio.dart';
 import '../library/local_player.dart';
 import '../features/social.dart';
+import 'accounts.dart';
 import 'backend.dart';
 import 'media_cache.dart';
 import 'playback_memory.dart';
@@ -66,6 +67,10 @@ class StudioController extends ChangeNotifier {
   late final searchHistory = SearchHistory(memory?.store.file.parent);
   late final profileCovers = ProfileCovers(memory?.store.file.parent);
   late final threadReads = ThreadReads(memory?.store.file.parent);
+  late final accounts = AccountManager(
+    this,
+    directory: memory?.store.file.parent,
+  );
   late final together = Together(this);
   QueueMode mode = QueueMode.sequential;
   bool privateFm = false, _restored = false;
@@ -109,25 +114,28 @@ class StudioController extends ChangeNotifier {
   }
 
   void _signedOut() {
+    unawaited(onAccountSwitched(syncAccounts: true));
+  }
+
+  Future<void> onAccountSwitched({bool syncAccounts = false}) async {
+    if (_closed) return;
     ++_source;
     privateFm = false;
     _reserve.clear();
     _bag.clear();
     _history.clear();
-    unawaited(
-      _command(() async {
-        if (playing) await backend.output.pause();
-        queue = [];
-        current = null;
-        phase = PlaybackPhase.stopped;
-        cloudFavoriteIds.clear();
-        _restored = false;
-        timeline.value = (position: Duration.zero, total: Duration.zero);
-        await flush();
-        if (!_closed) refreshAccount();
-        _changed();
-      }),
-    );
+    await _command(() async {
+      if (playing) await backend.output.pause();
+      queue = [];
+      current = null;
+      phase = PlaybackPhase.stopped;
+      cloudFavoriteIds.clear();
+      _restored = false;
+      timeline.value = (position: Duration.zero, total: Duration.zero);
+      await flush();
+      if (!_closed) refreshAccount(syncAccounts: syncAccounts);
+      _changed();
+    });
   }
 
   final libraryRevision = ValueNotifier(0);
@@ -144,7 +152,7 @@ class StudioController extends ChangeNotifier {
     libraryRevision.value++;
   }
 
-  void refreshAccount() {
+  void refreshAccount({bool syncAccounts = true}) {
     if (_closed) return;
     _resetListening();
     _viewer = null;
@@ -153,6 +161,7 @@ class StudioController extends ChangeNotifier {
     _likesOwner = null;
     cloudFavoriteIds.clear();
     unawaited(_syncLikes());
+    if (syncAccounts) unawaited(accounts.syncCurrent());
     unawaited(together.start());
     refreshLibrary();
     _changed();
@@ -969,14 +978,21 @@ class StudioController extends ChangeNotifier {
   @override
   void dispose() {
     final saved = flush();
+    final accountWrites = accounts.settled;
     _closed = true;
     removeListener(together.playbackChanged);
     together.dispose();
+    accounts.dispose();
     for (final subscription in _events) {
       unawaited(subscription.cancel());
     }
-    _shutdown = Future.wait<void>([saved, _commands, _writes, ?_volumeWrite])
-        .then((_) async {
+    _shutdown = Future.wait<void>([
+      saved,
+      accountWrites,
+      _commands,
+      _writes,
+      ?_volumeWrite,
+    ]).then((_) async {
           await _backgroundTasks;
           await recentHistory.settled;
           await backend.close();

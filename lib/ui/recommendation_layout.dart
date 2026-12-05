@@ -1,6 +1,6 @@
 part of 'cloud_pages.dart';
 
-class _PersonalMixCard extends StatelessWidget {
+class _PersonalMixCard extends StatefulWidget {
   const _PersonalMixCard({
     required this.studio,
     required this.artwork,
@@ -15,13 +15,21 @@ class _PersonalMixCard extends StatelessWidget {
   final VoidCallback onOpen, onPlay;
 
   @override
+  State<_PersonalMixCard> createState() => _PersonalMixCardState();
+}
+
+class _PersonalMixCardState extends State<_PersonalMixCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final studio = widget.studio;
     final colors = palette(context);
     final current = studio.privateFm ? studio.current : null;
     final playing = current != null && studio.playing;
     final entries = <StudioTrack>[
       ?current,
-      ...artwork.where((song) => song.id != current?.id),
+      ...widget.artwork.where((song) => song.id != current?.id),
     ].take(3).toList(growable: false);
     final base = Color.lerp(const Color(0xff21232a), colors.accent, .10)!;
     const text = Color(0xfff9f9fb), muted = Color(0xffe0e0e7);
@@ -30,93 +38,109 @@ class _PersonalMixCard extends StatelessWidget {
         final wide = bounds.maxWidth >= 630;
         final trackWidth = wide ? .42 : .54;
         final padding = wide ? 25.0 : 18.0;
-        return TiltSurface(
-          angle: .018,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xff15161d)
-                      .withValues(alpha: colors.dark ? .24 : .13),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(28),
-              child: ColoredBox(
-                color: base,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: wide ? 188 : 154),
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(
-                            child: _MixSleeves(
-                              entries,
-                              studio: studio,
-                              background: base,
+        return MouseRegion(
+          key: const ValueKey('recommend-fm-card'),
+          onEnter: (event) {
+            if (event.kind != PointerDeviceKind.touch && !_hovered) {
+              setState(() => _hovered = true);
+            }
+          },
+          onExit: (_) {
+            if (_hovered) setState(() => _hovered = false);
+          },
+          child: TiltSurface(
+            angle: .018,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xff15161d)
+                        .withValues(alpha: colors.dark ? .24 : .13),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: ColoredBox(
+                  color: base,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: wide ? 188 : 154),
+                    child: Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ExcludeSemantics(
+                              child: _MixSleeves(
+                                entries,
+                                studio: studio,
+                                background: base,
+                                hovered: _hovered,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.all(padding),
-                        child: SizedBox(
-                          width: (bounds.maxWidth * trackWidth).clamp(125, 390),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SpringTap(
-                                key: const ValueKey('recommend-fm'),
-                                label: '个人心动，私人 FM',
-                                hint: false,
-                                onTap: onOpen,
-                                hoverTint: false,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '个人心动',
-                                      style: type(
-                                        wide ? 31 : 25,
-                                        color: text,
-                                        weight: FontWeight.w700,
-                                        height: 1.16,
+                        Padding(
+                          padding: EdgeInsets.all(padding),
+                          child: SizedBox(
+                            width: (bounds.maxWidth * trackWidth).clamp(
+                              125,
+                              390,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SpringTap(
+                                  key: const ValueKey('recommend-fm'),
+                                  label: '个人心动，私人 FM',
+                                  hint: false,
+                                  onTap: widget.onOpen,
+                                  hoverTint: false,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '个人心动',
+                                        style: type(
+                                          wide ? 31 : 25,
+                                          color: text,
+                                          weight: FontWeight.w700,
+                                          height: 1.16,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      current?.title ?? '私人 FM',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type(13, color: muted),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        current?.title ?? '私人 FM',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: type(13, color: muted),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 13),
-                              RoundTool(
-                                label: playing ? '暂停私人 FM' : '播放私人 FM',
-                                icon: playing
-                                    ? CupertinoIcons.pause_fill
-                                    : CupertinoIcons.play_fill,
-                                size: 44,
-                                iconSize: 18,
-                                fill: text,
-                                color: base,
-                                onTap: busy ? null : onPlay,
-                              ),
-                            ],
+                                const SizedBox(height: 13),
+                                RoundTool(
+                                  label: playing ? '暂停私人 FM' : '播放私人 FM',
+                                  icon: playing
+                                      ? CupertinoIcons.pause_fill
+                                      : CupertinoIcons.play_fill,
+                                  size: 44,
+                                  iconSize: 18,
+                                  fill: text,
+                                  color: base,
+                                  onTap: widget.busy ? null : widget.onPlay,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -133,11 +157,13 @@ class _MixSleeves extends StatelessWidget {
     this.tracks, {
     required this.studio,
     required this.background,
+    required this.hovered,
   });
 
   final List<StudioTrack> tracks;
   final StudioController studio;
   final Color background;
+  final bool hovered;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -145,63 +171,93 @@ class _MixSleeves extends StatelessWidget {
       final width = bounds.maxWidth;
       final wide = width >= 630;
       final edge = (bounds.maxHeight * (wide ? .82 : .74)).clamp(96.0, 190.0);
-      final leading = wide ? width * .48 : width * .58;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          if (tracks.isEmpty)
-            Align(
-              alignment: const Alignment(.70, 0),
-              child: Icon(
-                CupertinoIcons.music_albums,
-                size: edge * .72,
-                color: white.withValues(alpha: .24),
-              ),
-            ),
-          for (var index = tracks.length - 1; index >= 0; index--)
-            Positioned(
-              left: leading + edge * (wide ? .79 : .35) * index,
-              top: (bounds.maxHeight - edge) * .5 + index * 6,
-              child: Transform.rotate(
-                angle: [-.13, .04, .20][index],
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x860b0c10),
-                        blurRadius: 16,
-                        offset: Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: softSwap(
-                    context,
-                    child: RecordArt(
-                      tracks[index],
-                      key: ValueKey(tracks[index].id),
-                      backend: studio.backend,
-                      online: true,
-                      size: edge,
-                      radius: 14,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+      final sleeves = [
+        for (final track in tracks)
           DecoratedBox(
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  background,
-                  background,
-                  background.withValues(alpha: 0),
-                ],
-                stops: [0, wide ? .28 : .32, wide ? .49 : .72],
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x860b0c10),
+                  blurRadius: 16,
+                  offset: Offset(0, 6),
+                ),
+              ],
+            ),
+            child: softSwap(
+              context,
+              child: RecordArt(
+                track,
+                key: ValueKey(track.id),
+                backend: studio.backend,
+                online: true,
+                size: edge,
+                radius: 14,
               ),
             ),
           ),
-        ],
+      ];
+      return TweenAnimationBuilder<double>(
+        tween: Tween(end: hovered ? 1 : 0),
+        duration: motionTime(context, 340),
+        curve: cleanEase,
+        builder: (context, spread, _) {
+          final leading = wide
+              ? width * lerpDouble(.56, .46, spread)!
+              : width * lerpDouble(.62, .54, spread)!;
+          final step =
+              edge *
+              (wide
+                  ? lerpDouble(.44, .84, spread)!
+                  : lerpDouble(.24, .44, spread)!);
+          final drop = lerpDouble(4, 7, spread)!;
+          const restingAngles = [-.08, .02, .12];
+          const openAngles = [-.15, .04, .22];
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (tracks.isEmpty)
+                Align(
+                  alignment: const Alignment(.70, 0),
+                  child: Icon(
+                    CupertinoIcons.music_albums,
+                    size: edge * .72,
+                    color: white.withValues(alpha: .24),
+                  ),
+                ),
+              for (var index = tracks.length - 1; index >= 0; index--)
+                Positioned(
+                  key: ValueKey('mix-sleeve-$index'),
+                  left: leading + step * index,
+                  top: (bounds.maxHeight - edge) * .5 + index * drop,
+                  child: Transform.rotate(
+                    angle: lerpDouble(
+                      restingAngles[index],
+                      openAngles[index],
+                      spread,
+                    )!,
+                    child: sleeves[index],
+                  ),
+                ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      background,
+                      background,
+                      background.withValues(alpha: 0),
+                    ],
+                    stops: [
+                      0,
+                      wide ? .26 : .32,
+                      wide ? lerpDouble(.50, .44, spread)! : .72,
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       );
     },
   );

@@ -128,7 +128,7 @@ void main() {
   );
 
   testWidgets(
-    'QR waits for an explicit start; expired codes regenerate and authorization returns to the caller',
+    'QR opens ready to scan; expired codes regenerate and authorization returns to the caller',
     (tester) async {
       final local = NeteaseMusic();
       addTearDown(local.close);
@@ -153,12 +153,11 @@ void main() {
       await launch(tester, backend);
       await openServices(tester);
       await tap(tester, keyed('quick-qr'));
-      expect(calls, isEmpty);
-      await tap(tester, keyed('qr-start'));
       expect(keyed('account-qr'), findsOneWidget);
       await tap(tester, keyed('qr-check'));
       expect(find.text('二维码已过期'), findsOneWidget);
       await tap(tester, keyed('qr-start'));
+      expect(keyed('account-qr'), findsOneWidget);
       await tap(tester, keyed('qr-check'));
       expect(keyed('quick-qr'), findsOneWidget);
       expect(keyed('qr-start'), findsNothing);

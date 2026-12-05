@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../studio/storage.dart';
+import 'refresh_rate.dart';
 
 enum StudioTint {
   rose('玫瑰', Color(0xffbf2951), Color(0xffff819e)),
@@ -16,7 +18,9 @@ enum StudioTint {
   persimmon('柿橙', Color(0xffa33f16), Color(0xffffaa80)),
   lagoon('青瓷', Color(0xff00686d), Color(0xff78d9d8)),
   amber('琥珀', Color(0xff805b00), Color(0xffeac978)),
-  graphite('石墨', Color(0xff43516a), Color(0xffc4cddf));
+  graphite('石墨', Color(0xff43516a), Color(0xffc4cddf)),
+  pureBlack('纯黑', Color(0xff000000), Color(0xff000000)),
+  pureWhite('纯白', Color(0xffffffff), Color(0xffffffff));
 
   const StudioTint(this.label, this.light, this.dark);
   final String label;
@@ -34,6 +38,7 @@ enum GlassFinish {
 }
 
 enum FullVinylStyle {
+  classic('默认'),
   right('唱片居右'),
   topRight('唱片右上');
 
@@ -51,7 +56,8 @@ class Appearance extends ChangeNotifier {
   GlassFinish finish = GlassFinish.balanced;
   int? rgb;
   double fontScale = 1;
-  FullVinylStyle fullVinyl = FullVinylStyle.right;
+  FullVinylStyle fullVinyl = FullVinylStyle.classic;
+  int refreshRate = 60;
   bool spatial = false;
   final spatialPlaylists = <String, String>{};
   String? fontId, fontName;
@@ -136,6 +142,12 @@ class Appearance extends ChangeNotifier {
     save();
   }
 
+  void setRefreshRate(int value) {
+    refreshRate = value.clamp(60, 480);
+    unawaited(DisplayRefresh.instance.apply(refreshRate));
+    save();
+  }
+
   void setSpatial(bool value) {
     spatial = value;
     save();
@@ -183,7 +195,11 @@ class Appearance extends ChangeNotifier {
           FullVinylStyle.values
               .where((value) => value.name == data['fullVinyl'])
               .firstOrNull ??
-          FullVinylStyle.right;
+          FullVinylStyle.classic;
+      refreshRate = data['refreshRate'] is num
+          ? (data['refreshRate'] as num).round().clamp(60, 480)
+          : 60;
+      unawaited(DisplayRefresh.instance.apply(refreshRate));
       spatial = data['spatial'] == true;
       if (data['spatialPlaylists'] case final Map lists) {
         spatialPlaylists
@@ -233,6 +249,7 @@ class Appearance extends ChangeNotifier {
       'rgb': rgb,
       'fontScale': fontScale,
       'fullVinyl': fullVinyl.name,
+      'refreshRate': refreshRate,
       'spatial': spatial,
       'spatialPlaylists': spatialPlaylists,
       'fontId': fontId,

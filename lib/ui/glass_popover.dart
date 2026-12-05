@@ -16,6 +16,8 @@ Future<T?> glassPopover<T>(
   required String title,
   required WidgetBuilder builder,
   double width = 286,
+  double maxHeight = 450,
+  bool compact = false,
   bool showTitle = true,
   bool scrollContent = true,
 }) {
@@ -68,12 +70,13 @@ Future<T?> glassPopover<T>(
                     alignment: align,
                     scale: Tween(begin: .76, end: 1.0).animate(curve),
                     child: LiquidSurface(
-                      radius: 26,
+                      key: const ValueKey('glass-popover-card'),
+                      radius: compact ? 22 : 26,
                       density: .95,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           maxHeight: math.min(
-                            450,
+                            maxHeight,
                             math.max(
                               0,
                               above ? edge - topLimit : bottomLimit - edge,
@@ -82,11 +85,11 @@ Future<T?> glassPopover<T>(
                         ),
                         child: !scrollContent
                             ? Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: EdgeInsets.all(compact ? 8 : 12),
                                 child: builder(context),
                               )
                             : SingleChildScrollView(
-                                padding: const EdgeInsets.all(12),
+                                padding: EdgeInsets.all(compact ? 8 : 12),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -94,18 +97,25 @@ Future<T?> glassPopover<T>(
                                   children: [
                                     if (showTitle)
                                       Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          10,
-                                          5,
-                                          6,
-                                          8,
-                                        ),
+                                        padding: compact
+                                            ? const EdgeInsets.fromLTRB(
+                                                9,
+                                                4,
+                                                6,
+                                                5,
+                                              )
+                                            : const EdgeInsets.fromLTRB(
+                                                10,
+                                                5,
+                                                6,
+                                                8,
+                                              ),
                                         child: Text(
                                           title,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: type(
-                                            14,
+                                            compact ? 13 : 14,
                                             weight: FontWeight.w700,
                                             color: palette(context).muted,
                                           ),
@@ -137,12 +147,16 @@ class MenuLine extends StatelessWidget {
     this.selected = false,
     this.destructive = false,
     this.trailing,
+    this.subtitle,
+    this.leading,
+    this.compact = false,
   });
   final String label;
-  final String? trailing;
+  final String? trailing, subtitle;
   final IconData icon;
+  final Widget? leading;
   final VoidCallback? tap;
-  final bool selected, destructive;
+  final bool selected, destructive, compact;
   @override
   Widget build(BuildContext context) {
     final colors = palette(context),
@@ -151,24 +165,59 @@ class MenuLine extends StatelessWidget {
             : selected
             ? colors.accent
             : colors.ink;
+    final titleStyle = type(
+      compact ? 14 : 15,
+      color: color,
+      weight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+    final semanticLabel = [
+      label,
+      if (hasSubtitle) subtitle!,
+      ?trailing,
+    ].join('，');
     return SpringTap(
-      label: trailing == null ? label : '$label，$trailing',
+      label: semanticLabel,
       onTap: tap,
       hint: false,
+      radius: compact ? 16 : 22,
       selected: selected,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 9, vertical: 8)
+            : const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 12),
+            leading ?? Icon(icon, size: compact ? 16 : 18, color: color),
+            SizedBox(width: compact ? 10 : 12),
             Expanded(
-              child: Text(
-                label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: type(15, color: color),
-              ),
+              child: hasSubtitle
+                  ? Text.rich(
+                      TextSpan(
+                        text: label,
+                        style: titleStyle,
+                        children: [
+                          TextSpan(
+                            text: '  ·  ${subtitle!}',
+                            style: type(
+                              compact ? 12 : 13,
+                              color: selected
+                                  ? color.withValues(alpha: .76)
+                                  : colors.muted,
+                              weight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  : Text(
+                      label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
             ),
             if (trailing != null)
               Padding(
@@ -176,7 +225,10 @@ class MenuLine extends StatelessWidget {
                 child: Text(trailing!, style: type(12, color: colors.muted)),
               ),
             if (selected)
-              Icon(CupertinoIcons.check_mark, size: 16, color: color),
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Icon(CupertinoIcons.check_mark, size: 15, color: color),
+              ),
           ],
         ),
       ),

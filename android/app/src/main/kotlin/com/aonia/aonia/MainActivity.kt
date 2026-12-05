@@ -72,6 +72,49 @@ class MainActivity : AudioServiceActivity() {
             if (call.method == "install") updates.install(call.argument<String>("version").orEmpty(), result)
             else result.notImplemented()
         }
+        channel("display").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "info" -> {
+                    val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+                    if (activeDisplay == null) {
+                        result.success(mapOf("maxHz" to 60, "modes" to listOf(60)))
+                    } else if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        val current = activeDisplay.mode
+                        val rates = activeDisplay.supportedModes
+                            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                            .map { kotlin.math.round(it.refreshRate).toInt() }
+                            .filter { it >= 60 }
+                            .distinct()
+                            .sorted()
+                        val maxHz = rates.maxOrNull() ?: kotlin.math.round(activeDisplay.refreshRate).toInt().coerceAtLeast(60)
+                        result.success(mapOf("maxHz" to maxHz, "modes" to rates))
+                    } else {
+                        val hz = kotlin.math.round(activeDisplay.refreshRate).toInt().coerceAtLeast(60)
+                        result.success(mapOf("maxHz" to hz, "modes" to listOf(hz)))
+                    }
+                }
+                "setRefreshRate" -> {
+                    val requested = (call.arguments as? Number)?.toFloat() ?: 60f
+                    val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+                    val attrs = window.attributes
+                    if (activeDisplay != null && android.os.Build.VERSION.SDK_INT >= 23) {
+                        val current = activeDisplay.mode
+                        val sameSize = activeDisplay.supportedModes.filter {
+                            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+                        }
+                        val preferred = sameSize
+                            .filter { it.refreshRate <= requested + 0.5f }
+                            .maxByOrNull { it.refreshRate }
+                            ?: sameSize.minByOrNull { kotlin.math.abs(it.refreshRate - requested) }
+                        if (preferred != null) attrs.preferredDisplayModeId = preferred.modeId
+                    }
+                    attrs.preferredRefreshRate = requested
+                    window.attributes = attrs
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         channel("download").setMethodCallHandler { call, result ->
             if (call.method != "save") { result.notImplemented(); return@setMethodCallHandler }
             val uri = Uri.parse(call.argument<String>("url") ?: "")

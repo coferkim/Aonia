@@ -51,6 +51,8 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
       load: (offset, _) => read(offset),
       identity: (track) => track.id,
       empty: empty,
+      loading: const TrackListSkeleton(count: 8),
+      loadingMore: const TrackListSkeleton(count: 2),
       row: (track, tracks) => TrackRow(
         track: track,
         order: tracks.indexOf(track),
@@ -93,7 +95,13 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
             context,
             expand: true,
             child: result.connectionState != ConnectionState.done
-                ? const Center(child: GlassActivity())
+                ? (dest == RoomDestination.fm
+                      ? const FmCardSkeleton()
+                      : TrackListSkeleton(
+                          count: 8,
+                          scrollable: true,
+                          padding: EdgeInsets.fromLTRB(side, 12, side, bottom),
+                        ))
                 : result.hasError
                 ? Center(
                     child: SocialNotice(
@@ -207,7 +215,7 @@ class _PrivateFmState extends State<_PrivateFm> {
                 ),
               )
             : tracks == null
-            ? const Center(child: GlassActivity())
+            ? const FmCardSkeleton()
             : tracks.isEmpty
             ? Center(child: SocialNotice('暂时没有 FM 推荐', onAction: refresh))
             : ListView(

@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../studio/controller.dart';
 import 'design.dart';
 import 'glass_popover.dart';
+import 'record_widgets.dart';
 
 Future<void> openQueuePopover(
   BuildContext button,
@@ -14,12 +17,15 @@ Future<void> openQueuePopover(
   title: '播放队列',
   showTitle: false,
   scrollContent: false,
-  width: 332,
+  width: 356,
   builder: (context) => ListenableBuilder(
     listenable: studio,
     builder: (context, _) {
       final queue = studio.queue;
-      final lineHeight = MediaQuery.textScalerOf(context).scale(15) * 2.5 + 24;
+      final lineHeight = math.max(
+        54.0,
+        MediaQuery.textScalerOf(context).scale(14) * 2.5 + 22,
+      );
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -57,6 +63,37 @@ Future<void> openQueuePopover(
                   },
                   key: ValueKey('queue-entry-${track.id}'),
                   selected: current,
+                  compact: true,
+                  subtitle: track.credit.isEmpty ? null : track.credit,
+                  leading: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      RecordArt(
+                        track,
+                        backend: studio.backend,
+                        online: true,
+                        size: 36,
+                        radius: 9,
+                      ),
+                      if (current)
+                        Container(
+                          width: 36,
+                          height: 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0x66000000),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Icon(
+                            studio.playing
+                                ? CupertinoIcons.waveform
+                                : CupertinoIcons.play_fill,
+                            size: 16,
+                            color: white,
+                          ),
+                        ),
+                    ],
+                  ),
                 );
               },
             ),

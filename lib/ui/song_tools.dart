@@ -30,6 +30,9 @@ Future<void> songTools(
     context,
     anchor,
     title: track.title,
+    width: 244,
+    maxHeight: 390,
+    compact: true,
     builder: (context) => Column(
       children: [
         if (fullscreen != null)
@@ -37,50 +40,59 @@ Future<void> songTools(
             '全屏播放',
             CupertinoIcons.fullscreen,
             () => Navigator.pop(context, 'fullscreen'),
+            compact: true,
           ),
         if (playbackOptions) ...[
           MenuLine(
             '歌曲百科',
             CupertinoIcons.book,
             () => Navigator.pop(context, 'wiki'),
+            compact: true,
           ),
           MenuLine(
             '播放音质 · ${qualityLabel(studio.streamLevel ?? studio.quality)}${studio.trial ? '（试听）' : ''}',
             CupertinoIcons.waveform,
             () => Navigator.pop(context, 'quality'),
+            compact: true,
           ),
           if (studio.supportsPlaybackRate)
             MenuLine(
               '倍速播放 · ${speedLabel(studio.effectiveSpeed)}',
               CupertinoIcons.speedometer,
               () => Navigator.pop(context, 'speed'),
+              compact: true,
             ),
           if (studio.supportsAudioFx)
             MenuLine(
               '音效 · ${audioFxLabel(studio.fxPreset)}',
               CupertinoIcons.hifispeaker,
               () => Navigator.pop(context, 'fx'),
+              compact: true,
             ),
         ],
         MenuLine(
           '添加到歌单',
           CupertinoIcons.music_note_list,
           () => Navigator.pop(context, 'add'),
+          compact: true,
         ),
         MenuLine(
           '分享给私信好友',
           CupertinoIcons.paperplane,
           () => Navigator.pop(context, 'share'),
+          compact: true,
         ),
         MenuLine(
           '复制歌曲链接',
           CupertinoIcons.link,
           () => Navigator.pop(context, 'copy'),
+          compact: true,
         ),
         MenuLine(
           '下载歌曲',
           CupertinoIcons.arrow_down_circle,
           () => Navigator.pop(context, 'download'),
+          compact: true,
         ),
         if (removal != null)
           MenuLine(
@@ -88,6 +100,7 @@ Future<void> songTools(
             CupertinoIcons.trash,
             () => Navigator.pop(context, 'remove'),
             destructive: true,
+            compact: true,
           ),
       ],
     ),
@@ -114,6 +127,8 @@ Future<void> songTools(
           anchor,
           title:
               '选择音质 · ${studio.streamLevel == null ? '首选' : '当前'}${qualityLabel(studio.streamLevel ?? studio.quality)}',
+          width: 248,
+          compact: true,
           builder: (context) => Column(
             children: [
               for (final entry in qualityNames.entries)
@@ -123,6 +138,7 @@ Future<void> songTools(
                   () => Navigator.pop(context, entry.key),
                   selected: (studio.streamLevel ?? studio.quality) == entry.key,
                   trailing: qualityEntitlements[entry.key],
+                  compact: true,
                 ),
             ],
           ),
@@ -134,6 +150,8 @@ Future<void> songTools(
           context,
           anchor,
           title: inRoom ? '一起听 · 固定 1x' : '倍速播放',
+          width: 224,
+          compact: true,
           builder: (context) => Column(
             children: [
               for (final speed in inRoom ? const [1.0] : playbackSpeeds)
@@ -142,6 +160,7 @@ Future<void> songTools(
                   CupertinoIcons.speedometer,
                   () => Navigator.pop(context, speed),
                   selected: studio.effectiveSpeed == speed,
+                  compact: true,
                 ),
             ],
           ),

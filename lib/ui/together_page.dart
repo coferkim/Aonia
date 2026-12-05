@@ -224,6 +224,7 @@ class _TogetherPageState extends State<TogetherPage> {
                                               onChanged: (_) => setState(() {}),
                                             ),
                                           ),
+                                          const SizedBox(width: 8),
                                           RoundTool(
                                             label: '加入房间',
                                             icon: CupertinoIcons

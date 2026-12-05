@@ -51,7 +51,14 @@ abstract interface class MediaCaching {
   String? cacheStreamFor(StudioTrack track);
 }
 
-class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
+abstract interface class AccountSwitching {
+  Json captureSession();
+  Future<void> applySession(Json snapshot);
+  Future<void> clearActiveSession();
+}
+
+class NativeStudio
+    implements StudioBackend, QualityPlayback, MediaCaching, AccountSwitching {
   NativeStudio(
     Directory directory,
     this.output, {
@@ -100,6 +107,21 @@ class NativeStudio implements StudioBackend, QualityPlayback, MediaCaching {
     }
     return reply;
   }, zoneValues: {_verificationKey: verification});
+
+  @override
+  Json captureSession() => _cloud.sessionSnapshot;
+
+  @override
+  Future<void> applySession(Json snapshot) async {
+    _cloud.restoreSnapshot(snapshot);
+    await _cloud.persistSession?.call(_cloud.sessionSnapshot);
+  }
+
+  @override
+  Future<void> clearActiveSession() async {
+    _cloud.clearSession();
+    await _cloud.persistSession?.call(const {});
+  }
 
   @override
   Future<void> favorite(StudioTrack track, bool liked) async {

@@ -56,7 +56,7 @@ class _SongWikiPageState extends State<SongWikiPage> {
             builder: (context, result) {
               Widget body;
               if (result.connectionState != ConnectionState.done) {
-                body = const Center(child: GlassActivity());
+                body = const WikiSkeleton();
               } else if (result.hasError) {
                 body = SocialNotice(
                   socialError(result.error),

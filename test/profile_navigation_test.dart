@@ -145,12 +145,27 @@ void main() {
         };
       await launch(tester, studio, size: const Size(320, 568), scale: 1.8);
       await tapKey(tester, 'nav-3');
+      expect(keyed('profile-guest'), findsOneWidget);
       expect(find.text('扫码登录'), findsOneWidget);
+      expect(find.text('短信登录'), findsOneWidget);
       expect(find.text('SVIP'), findsNothing);
+      await tester.tap(find.text('短信登录'));
+      await tester.pumpAndSettle();
+      expect(keyed('sms-phone'), findsOneWidget);
+      expect(keyed('sms-code'), findsOneWidget);
       await tapKey(tester, 'nav-2');
       await tapKey(tester, 'segment-朋友圈');
       expect(find.text('登录后查看朋友圈'), findsOneWidget);
-      expect(calls, everyElement(NeteaseEndpoint.loginStatus));
+      expect(
+        calls,
+        everyElement(
+          isIn(const {
+            NeteaseEndpoint.loginStatus,
+            NeteaseEndpoint.loginQrKey,
+            NeteaseEndpoint.loginQrCreate,
+          }),
+        ),
+      );
       expect(tester.takeException(), isNull);
     },
   );

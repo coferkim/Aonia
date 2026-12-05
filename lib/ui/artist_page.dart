@@ -244,7 +244,10 @@ class _ArtistPageState extends State<ArtistPage> {
           ),
         ),
       if (loadingAlbums)
-        const Padding(padding: EdgeInsets.all(14), child: GlassActivity())
+        TrackListSkeleton(
+          count: albums.isEmpty ? 5 : 2,
+          showActions: false,
+        )
       else if (albumError != null)
         SocialNotice(socialError(albumError), onAction: _albums)
       else if (albums.isEmpty && !moreAlbums)
@@ -259,7 +262,7 @@ class _ArtistPageState extends State<ArtistPage> {
     name: '音乐人主页',
     player: widget.studio,
     child: ListView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
       children: [
         FutureBuilder(
           future: detail,
@@ -379,7 +382,7 @@ class _ArtistPageState extends State<ArtistPage> {
             future: songs,
             builder: (context, result) {
               if (result.connectionState != ConnectionState.done) {
-                return const Center(child: GlassActivity());
+                return const TrackListSkeleton(count: 6);
               }
               if (result.hasError) {
                 return SocialNotice(
@@ -414,6 +417,11 @@ class _ArtistPageState extends State<ArtistPage> {
               );
             },
           ),
+        ListenableBuilder(
+          listenable: widget.studio,
+          builder: (_, _) =>
+              SizedBox(height: detailClearance(widget.studio.current != null)),
+        ),
       ],
     ),
   );
@@ -441,7 +449,16 @@ class _ArtistAlbumState extends State<_ArtistAlbum> {
       future: songs,
       builder: (context, result) {
         if (result.connectionState != ConnectionState.done) {
-          return const Center(child: GlassActivity());
+          return TrackListSkeleton(
+            count: 8,
+            scrollable: true,
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              detailClearance(widget.studio.current != null),
+            ),
+          );
         }
         if (result.hasError) {
           return Center(
@@ -456,7 +473,12 @@ class _ArtistAlbumState extends State<_ArtistAlbum> {
         return ListenableBuilder(
           listenable: widget.studio,
           builder: (context, _) => ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              detailClearance(widget.studio.current != null),
+            ),
             itemCount: tracks.length,
             itemBuilder: (context, index) => TrackRow(
               track: tracks[index],

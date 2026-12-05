@@ -80,20 +80,23 @@ class _MessagesPageState extends State<MessagesPage> {
                         builder: (context, _) => reveal(
                           context,
                           mode == 0
-                              ? RoundTool(
-                                  key: const ValueKey('open-together'),
-                                  label: widget.studio.together.enabled
-                                      ? '一起听'
-                                      : '一起听（未开启）',
-                                  icon: CupertinoIcons.headphones,
-                                  size: 36,
-                                  iconSize: 18,
-                                  color: widget.studio.together.enabled
-                                      ? palette(context).accent
-                                      : palette(context).muted,
-                                  onTap: () => openSocial(
-                                    context,
-                                    TogetherPage(widget.studio),
+                              ? Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: RoundTool(
+                                    key: const ValueKey('open-together'),
+                                    label: widget.studio.together.enabled
+                                        ? '一起听'
+                                        : '一起听（未开启）',
+                                    icon: CupertinoIcons.headphones,
+                                    size: 36,
+                                    iconSize: 18,
+                                    color: widget.studio.together.enabled
+                                        ? palette(context).accent
+                                        : palette(context).muted,
+                                    onTap: () => openSocial(
+                                      context,
+                                      TogetherPage(widget.studio),
+                                    ),
                                   ),
                                 )
                               : null,
@@ -113,7 +116,33 @@ class _MessagesPageState extends State<MessagesPage> {
                     context,
                     expand: true,
                     child: result.connectionState != ConnectionState.done
-                        ? const Center(child: GlassActivity())
+                        ? (mode == 0
+                              ? TrackListSkeleton(
+                                  count: 6,
+                                  avatarCircle: true,
+                                  showActions: false,
+                                  scrollable: true,
+                                  padding: EdgeInsets.fromLTRB(
+                                    side,
+                                    12,
+                                    side,
+                                    dockClearance(
+                                      widget.studio.current != null,
+                                    ),
+                                  ),
+                                )
+                              : PostFeedSkeleton(
+                                  count: 3,
+                                  scrollable: true,
+                                  padding: EdgeInsets.fromLTRB(
+                                    side,
+                                    12,
+                                    side,
+                                    dockClearance(
+                                      widget.studio.current != null,
+                                    ),
+                                  ),
+                                ))
                         : result.hasError
                         ? Center(
                             child: SocialNotice(
@@ -167,6 +196,8 @@ class _MessagesPageState extends State<MessagesPage> {
                             bottom: dockClearance(
                               widget.studio.current != null,
                             ),
+                            loading: const PostFeedSkeleton(count: 3),
+                            loadingMore: const PostFeedSkeleton(count: 1),
                             load: (before, _) => api.posts(before),
                             identity: (item) => item.id,
                             empty: '朋友圈还没有动态',
@@ -224,6 +255,16 @@ class _InboxPageState extends State<InboxPage> {
       ),
       identity: (item) => item.peer.id,
       empty: '暂无私信',
+      loading: const TrackListSkeleton(
+        count: 6,
+        avatarCircle: true,
+        showActions: false,
+      ),
+      loadingMore: const TrackListSkeleton(
+        count: 2,
+        avatarCircle: true,
+        showActions: false,
+      ),
       row: (item, items) => StudioRow(
         key: ValueKey('thread-${item.peer.id}'),
         leading: SocialImage(item.peer.avatar),
@@ -424,6 +465,7 @@ class _ConversationPageState extends State<ConversationPage> {
       name: peer.name,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
+        spacing: 6,
         children: [
           RoundTool(
             label: '刷新对话',
@@ -467,10 +509,7 @@ class _ConversationPageState extends State<ConversationPage> {
                       context,
                       expand: true,
                       child: initial
-                          ? const Center(
-                              key: ValueKey('loading'),
-                              child: GlassActivity(),
-                            )
+                          ? const ConversationSkeleton(key: ValueKey('loading'))
                           : readError != null && timeline.isEmpty
                           ? Center(
                               key: const ValueKey('error'),
@@ -501,9 +540,10 @@ class _ConversationPageState extends State<ConversationPage> {
                                   if (loading) {
                                     return softSwap(
                                       context,
-                                      child: const Center(
+                                      child: const ConversationSkeleton(
                                         key: ValueKey('loading'),
-                                        child: GlassActivity(),
+                                        count: 2,
+                                        scrollable: false,
                                       ),
                                     );
                                   }
@@ -702,6 +742,7 @@ class _ConversationPageState extends State<ConversationPage> {
                                               }
                                             },
                                     ),
+                                    const SizedBox(width: 6),
                                     RoundTool(
                                       key: const ValueKey('message-send'),
                                       label: '发送私信',

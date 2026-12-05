@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import 'local_music_library.dart';
@@ -43,6 +44,14 @@ abstract interface class NetworkAudioOutput {
   Future<void> playUrl(Uri address);
 }
 
+@visibleForTesting
+final androidPlaybackContext = AudioContext(
+  android: const AudioContextAndroid(
+    stayAwake: true,
+    audioFocus: AndroidAudioFocus.none,
+  ),
+);
+
 class NativeAudioOutput
     implements
         AudioOutput,
@@ -74,9 +83,8 @@ class NativeAudioOutput
   @override
   Future<void> playFile(File file) =>
       _engine.play(DeviceFileSource(file.path), ctx: _context);
-  AudioContext? get _context => Platform.isAndroid
-      ? AudioContext(android: const AudioContextAndroid(stayAwake: true))
-      : null;
+  AudioContext? get _context =>
+      Platform.isAndroid ? androidPlaybackContext : null;
   @override
   Future<void> playUrl(Uri address) =>
       _engine.play(UrlSource(address.toString()), ctx: _context);

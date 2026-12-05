@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind, lerpDouble;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../features/social.dart';
@@ -33,7 +35,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
   late Future<bool> account;
   late Future<({List<SocialPlaylist> items, bool daily})> playlists;
   late Future<({List<StudioTrack> items, bool daily})> songs;
-  bool startingFm = false;
+  bool startingFm = false, refreshingDailySongs = false;
   Future<void> startFm() async {
     if (startingFm) return;
     setState(() => startingFm = true);
@@ -104,12 +106,34 @@ class _RecommendationPageState extends State<RecommendationPage> {
     ]);
   }
 
-  Widget pending(AsyncSnapshot<Object?> result) => result.hasError
+  Future<void> refreshDailySongs() async {
+    if (refreshingDailySongs) return;
+    final previous = songs;
+    final next = () async {
+      try {
+        final refreshed = await api.recommendedSongs(daily: true, afresh: true);
+        if (refreshed.isNotEmpty) return (items: refreshed, daily: true);
+        return await previous;
+      } catch (error) {
+        widget.studio.notifyUser(socialError(error));
+        return await previous;
+      }
+    }();
+    setState(() {
+      refreshingDailySongs = true;
+      songs = next;
+    });
+    try {
+      await next;
+    } finally {
+      if (mounted) setState(() => refreshingDailySongs = false);
+    }
+  }
+
+  Widget pending(AsyncSnapshot<Object?> result, Widget skeleton) =>
+      result.hasError
       ? SocialNotice(socialError(result.error), onAction: refresh)
-      : const Padding(
-          padding: EdgeInsets.all(20),
-          child: Center(child: GlassActivity()),
-        );
+      : skeleton;
 
   @override
   Widget build(BuildContext context) {
@@ -164,31 +188,52 @@ class _RecommendationPageState extends State<RecommendationPage> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: SectionTitle(
                         title,
-                        trailing: items.length > _recommendationCount(context)
-                            ? _ShelfAction(
-                                '查看全部',
-                                onTap: () => openSocial(
-                                  context,
-                                  FeatureFrame(
-                                    name: title,
-                                    player: studio,
-                                    child: ListView.builder(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        16,
-                                        8,
-                                        16,
-                                        22,
+                        trailing:
+                            data?.daily == true ||
+                                items.length > _recommendationCount(context)
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 4,
+                                children: [
+                                  if (data?.daily == true)
+                                    RoundTool(
+                                      key: const ValueKey(
+                                        'refresh-daily-songs',
                                       ),
-                                      itemCount: items.length,
-                                      itemBuilder: (_, index) =>
-                                          _recommendationRow(
-                                            studio,
-                                            items,
-                                            index,
-                                          ),
+                                      label: '刷新每日推荐',
+                                      icon: CupertinoIcons.refresh,
+                                      size: 34,
+                                      iconSize: 16,
+                                      color: palette(context).muted,
+                                      onTap: refreshingDailySongs
+                                          ? null
+                                          : refreshDailySongs,
                                     ),
-                                  ),
-                                ),
+                                  if (items.length >
+                                      _recommendationCount(context))
+                                    _ShelfAction(
+                                      '查看全部',
+                                      onTap: () => openSocial(
+                                        context,
+                                        _DailySongsPage(
+                                          studio: studio,
+                                          title: title,
+                                          daily: data?.daily == true,
+                                          initial: items,
+                                          onRefreshed: (updated) {
+                                            if (mounted) {
+                                              setState(() {
+                                                songs = Future.value((
+                                                  items: updated,
+                                                  daily: true,
+                                                ));
+                                              });
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               )
                             : null,
                       ),
@@ -197,7 +242,14 @@ class _RecommendationPageState extends State<RecommendationPage> {
                   if (items.isEmpty)
                     SliverToBoxAdapter(
                       child: data == null
-                          ? pending(result)
+                          ? pending(
+                              result,
+                              TrackListSkeleton(
+                                count: _recommendationCount(context),
+                                compact: true,
+                                split: true,
+                              ),
+                            )
                           : const SocialNotice('暂无推荐歌曲'),
                     )
                   else
@@ -236,7 +288,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
               if (items == null || items.isEmpty) {
                 return SliverToBoxAdapter(
                   child: items == null
-                      ? pending(result)
+                      ? pending(result, const CoverGridSkeleton(rows: 2))
                       : const SocialNotice('暂无推荐歌单'),
                 );
               }
@@ -264,6 +316,89 @@ class _RecommendationPageState extends State<RecommendationPage> {
       ],
     );
   }
+}
+
+class _DailySongsPage extends StatefulWidget {
+  const _DailySongsPage({
+    required this.studio,
+    required this.title,
+    required this.daily,
+    required this.initial,
+    required this.onRefreshed,
+  });
+  final StudioController studio;
+  final String title;
+  final bool daily;
+  final List<StudioTrack> initial;
+  final ValueChanged<List<StudioTrack>> onRefreshed;
+
+  @override
+  State<_DailySongsPage> createState() => _DailySongsPageState();
+}
+
+class _DailySongsPageState extends State<_DailySongsPage> {
+  late final _api = SocialApi(widget.studio.backend.runFeature);
+  late List<StudioTrack> _items = widget.initial;
+  bool _refreshing = false;
+
+  Future<void> _refresh() async {
+    if (_refreshing || !widget.daily) return;
+    setState(() => _refreshing = true);
+    try {
+      final next = await _api.recommendedSongs(daily: true, afresh: true);
+      if (!mounted) return;
+      if (next.isNotEmpty) {
+        setState(() => _items = next);
+        widget.onRefreshed(next);
+      }
+    } catch (error) {
+      widget.studio.notifyUser(socialError(error));
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FeatureFrame(
+    name: widget.title,
+    player: widget.studio,
+    trailing: widget.daily
+        ? RoundTool(
+            key: const ValueKey('refresh-daily-songs-full'),
+            label: '刷新每日推荐',
+            icon: CupertinoIcons.refresh,
+            size: 38,
+            iconSize: 18,
+            onTap: _refreshing ? null : _refresh,
+          )
+        : null,
+    child: _refreshing
+        ? TrackListSkeleton(
+            count: 8,
+            compact: true,
+            scrollable: true,
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              detailClearance(widget.studio.current != null),
+            ),
+          )
+        : ListenableBuilder(
+            listenable: widget.studio,
+            builder: (_, _) => ListView.builder(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                detailClearance(widget.studio.current != null),
+              ),
+              itemCount: _items.length,
+              itemBuilder: (_, index) =>
+                  _recommendationRow(widget.studio, _items, index),
+            ),
+          ),
+  );
 }
 
 class CloudDiscoveryPage extends StatelessWidget {
@@ -392,7 +527,7 @@ class _CloudLikesPageState extends State<CloudLikesPage> {
                 sliver: busy || guest || error != null || visible.isEmpty
                     ? SliverToBoxAdapter(
                         child: busy
-                            ? const Center(child: GlassActivity())
+                            ? const TrackListSkeleton(count: 8)
                             : error != null
                             ? SocialNotice(socialError(error), onAction: load)
                             : guest

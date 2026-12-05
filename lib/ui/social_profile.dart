@@ -7,6 +7,8 @@ import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/profile_covers.dart';
 import '../studio/track.dart';
+import 'account_manager_page.dart';
+import 'ad_rewards.dart';
 import 'artist_page.dart';
 import 'design.dart';
 import 'search_control.dart';
@@ -194,7 +196,43 @@ class _ProfilePageState extends State<ProfilePage> {
     final side = pageInset(MediaQuery.sizeOf(context).width);
     final bottom = widget.embedded
         ? dockClearance(widget.studio.current != null)
-        : 28.0;
+        : detailClearance(widget.studio.current != null);
+    if (user == null && widget.peer == null) {
+      return SingleChildScrollView(
+        key: const ValueKey('profile-guest'),
+        padding: EdgeInsets.fromLTRB(side, 12, side, bottom),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.showHeading)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 18),
+                child: Text('登录网易云', style: type(30, weight: FontWeight.w700)),
+              ),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SavedAccountsStrip(
+                    studio: widget.studio,
+                    onSwitched: () {
+                      if (mounted) reload();
+                    },
+                  ),
+                  AccountAuthCard(
+                    call: widget.studio.backend.runFeature,
+                    onAccountChanged: () {
+                      widget.studio.refreshAccount();
+                      if (mounted) reload();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return CustomScrollView(
       key: ValueKey('profile-${user?.id ?? 'guest'}'),
       physics: const BouncingScrollPhysics(
@@ -250,6 +288,16 @@ class _ProfilePageState extends State<ProfilePage> {
                               ),
                               identity: (person) => person.id,
                               empty: followers ? '暂无可见粉丝' : '暂无可见关注',
+                              loading: const TrackListSkeleton(
+                                count: 6,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
+                              loadingMore: const TrackListSkeleton(
+                                count: 2,
+                                avatarCircle: true,
+                                showActions: false,
+                              ),
                               row: (person, _) => StudioRow(
                                 title: person.name,
                                 detail: person.signature,
@@ -281,12 +329,47 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                 ),
+                if (user != null && widget.peer == null)
+                  FutureBuilder<Membership?>(
+                    future: membership,
+                    builder: (context, result) {
+                      if (result.connectionState != ConnectionState.done) {
+                        return const SizedBox.shrink();
+                      }
+                      final member = result.data ?? user.membership;
+                      if (member == null ||
+                          member.tier != MemberTier.standard) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: FreeListenBanner(
+                          studio: widget.studio,
+                          uid: user.id,
+                        ),
+                      );
+                    },
+                  ),
                 if (user != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
+                        if (widget.peer == null)
+                          ActionPill(
+                            '账号管理',
+                            key: const ValueKey('profile-account-manager'),
+                            icon: CupertinoIcons.person_2,
+                            onTap: () async {
+                              await openSocial(
+                                context,
+                                AccountManagementPage(studio: widget.studio),
+                              );
+                              if (mounted) reload();
+                            },
+                          ),
                         if (widget.peer != null)
                           FutureBuilder<SocialUser?>(
                             future: widget.studio.viewer,
@@ -369,6 +452,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
                     Row(
                       mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
                       children: [
                         if (widget.peer == null && user != null && section == 0)
                           Builder(
@@ -468,6 +552,8 @@ class _ProfilePageState extends State<ProfilePage> {
             load: (before, _) => api.posts(before, author: user.id),
             identity: (item) => item.id,
             empty: '还没有发布笔记',
+            loading: const PostFeedSkeleton(count: 3),
+            loadingMore: const PostFeedSkeleton(count: 1),
             row: (item, items) => PostRow(
               item,
               studio: widget.studio,
@@ -487,10 +573,7 @@ class _ProfilePageState extends State<ProfilePage> {
           return softSwap(
             context,
             expand: true,
-            child: const Center(
-              key: ValueKey('loading'),
-              child: GlassActivity(),
-            ),
+            child: const ProfileSkeleton(key: ValueKey('loading')),
           );
         }
         if (result.hasError) {
@@ -563,7 +646,7 @@ class _ProfilePlaylistsState extends State<_ProfilePlaylists> {
         if (source == null || source.isEmpty) {
           return SliverToBoxAdapter(
             child: source == null
-                ? const Center(child: GlassActivity())
+                ? const TrackListSkeleton(count: 6, showActions: false)
                 : const SocialNotice('暂无公开歌单'),
           );
         }

@@ -67,7 +67,7 @@ class _DesktopPlayerSheet extends StatelessWidget {
       final art = Rect.fromLTWH(margin, recordTop, edge, edge);
       final metaLeft = spread ? margin : art.right + 12;
       final metaTop = spread ? art.bottom + 10 : art.top;
-      const toolsWidth = 128.0;
+      const toolsWidth = 138.0;
       final metaRight = spread
           ? margin +
                 math
