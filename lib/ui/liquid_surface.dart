@@ -153,7 +153,12 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
         corners = BorderRadius.circular(widget.radius);
     final offset = AppearanceScope.of(context)?.finish.densityOffset ?? 0;
     final fill = colors.surface.withValues(
-      alpha: high ? 1 : (widget.density + offset).clamp(.12, .98),
+      alpha: high
+          ? 1
+          : (widget.density + offset).clamp(
+              widget.windowFrame ? .08 : .12,
+              widget.windowFrame ? .72 : .98,
+            ),
     );
     return CustomPaint(
       key: target,
@@ -234,9 +239,10 @@ class _CastShadow extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || elevation <= 0) return;
     final rect = Offset.zero & size;
+    final clampedRadius = math.min(radius, size.shortestSide / 2);
     final shape = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(radius),
+      Radius.circular(clampedRadius),
     ).scaleRadii();
     canvas.save();
     canvas.clipPath(
@@ -285,9 +291,10 @@ class _OpticalEdge extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
+    final clampedRadius = math.min(radius, size.shortestSide / 2);
     final shape = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(radius),
+      Radius.circular(clampedRadius),
     ).scaleRadii();
     final program = shader, pixels = image.value;
     if (program != null && pixels != null && !colors.high) {

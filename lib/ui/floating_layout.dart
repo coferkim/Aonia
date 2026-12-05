@@ -8,122 +8,185 @@ import 'design.dart';
 import 'lyric_view.dart';
 import 'record_sleeve.dart';
 
-enum _Composition { caption, sleeve, ribbon, spread }
+enum _Composition { micro, caption, sleeve, ribbon, spread }
 
 class _FloatingFrame {
   _FloatingFrame(Size size, TextScaler scale, bool chrome, bool idle) {
     final width = size.width, height = size.height;
+    final micro = height < 148;
     final ribbon =
-        width >= 390 &&
-        width / height >= 1.95 &&
-        height < 300 &&
+        !micro &&
+        width >= 380 &&
+        width / height >= 1.75 &&
+        height < 275 &&
         width >= scale.scale(290);
     final spread =
-        !ribbon && width >= 525 && height >= 235 && width >= scale.scale(330);
-    final caption = !ribbon && !spread && (height < 275 || width < 360);
-    mode = ribbon
+        !micro &&
+        !ribbon &&
+        width >= 525 &&
+        height >= 235 &&
+        width >= scale.scale(330);
+    final caption = !micro && !ribbon && !spread && (height < 275 || width < 360);
+    mode = micro
+        ? _Composition.micro
+        : ribbon
         ? _Composition.ribbon
         : spread
         ? _Composition.spread
         : caption
         ? _Composition.caption
         : _Composition.sleeve;
+
+    if (micro) {
+      final margin = (width * .042).clamp(12.0, 22.0);
+      final padY = (height * .12).clamp(10.0, 18.0);
+      final space = math.max(20.0, height - padY * 2);
+      final edge = math.min(space, (height * .68).clamp(44.0, 88.0));
+      final coverGap = (width * .048).clamp(14.0, 24.0);
+      final left = margin + edge + coverGap;
+      final right = math.max(left + 16.0, width - margin);
+      cover = Rect.fromLTWH(margin, padY + (space - edge) / 2, edge, edge);
+      final metaH = math.min(space * .36, scale.scale(20.0));
+      final songGap = (space * .14).clamp(7.0, 12.0);
+      final lyricH = math.max(
+        14.0,
+        math.min(space - metaH - songGap, scale.scale(32.0)),
+      );
+      final blockH = metaH + songGap + lyricH;
+      final start = padY + math.max(0.0, (space - blockH) / 2);
+      metaBox = Rect.fromLTRB(left, start, right, start + metaH);
+      lyrics = Rect.fromLTRB(left, metaBox.bottom + songGap, right, start + blockH);
+      final centerX = width >= 340
+          ? (left + right) / 2
+          : width / 2;
+      transport = Rect.fromCenter(
+        center: Offset(centerX.clamp(78.0, math.max(78.0, width - 78.0)), height / 2),
+        width: 144,
+        height: 40,
+      );
+      return;
+    }
+
     final margin = ribbon
-        ? (width * .038).clamp(16.0, 29.0)
+        ? (width * .044).clamp(18.0, 30.0)
         : spread
-        ? (width * .055).clamp(26.0, 50.0)
-        : (width * .075).clamp(19.0, 38.0);
+        ? (width * .055).clamp(26.0, 48.0)
+        : caption
+        ? (width * .068).clamp(16.0, 28.0)
+        : (width * .072).clamp(20.0, 36.0);
     final top = chrome && !idle
-        ? (spread ? 40.0 : 34.0)
-        : (spread ? 24.0 : 15.0);
-    final foot = chrome && !idle ? 62.0 : 16.0;
-    final space = math.max(8.0, height - top - foot);
+        ? (spread ? 40.0 : 32.0)
+        : (spread ? 24.0 : 18.0);
+    final foot = chrome && !idle
+        ? (spread ? 64.0 : 56.0)
+        : (spread ? 24.0 : 18.0);
+    final space = math.max(16.0, height - top - foot);
     transport = Rect.fromCenter(
       center: Offset(
         spread
-            ? margin + (width * .34).clamp(162.0, 340.0) / 2
+            ? margin + (width * .34).clamp(168.0, 336.0) / 2
             : ribbon
-            ? width * .67
+            ? width * .64
             : width / 2,
-        height - 34,
+        height - 32,
       ),
       width: 162,
       height: 46,
     );
+
     if (ribbon) {
-      final edge = math.min(space, (height * .64).clamp(62.0, 144.0));
-      final left = margin + edge + (width * .042).clamp(17, 32);
-      final copyHeight = math.min(space, scale.scale(98));
-      final start = top + (space - copyHeight) / 2;
+      final edge = math.min(space * .90, (height * .58).clamp(72.0, 134.0));
+      final coverGap = (width * .048).clamp(20.0, 36.0);
+      final left = margin + edge + coverGap;
+      final right = math.max(left + 20.0, width - margin);
       cover = Rect.fromLTWH(margin, top + (space - edge) / 2, edge, edge);
-      final metaHeight = math.min(copyHeight * .35, scale.scale(25));
-      metaBox = Rect.fromLTRB(left, start, width - margin, start + metaHeight);
+      final metaH = math.min(space * .25, scale.scale(24.0));
+      final songGap = (space * .13).clamp(13.0, 18.0);
+      final lyricH = math.max(
+        20.0,
+        math.min(space - metaH - songGap, scale.scale(64.0)),
+      );
+      final copyHeight = metaH + songGap + lyricH;
+      final start = top + math.max(0.0, (space - copyHeight) / 2);
+      metaBox = Rect.fromLTRB(left, start, right, start + metaH);
       lyrics = Rect.fromLTRB(
         left,
-        metaBox.bottom + 5,
-        width - margin,
+        metaBox.bottom + songGap,
+        right,
         start + copyHeight,
       );
       return;
     }
+
     if (caption) {
-      final edge = (space * .49).clamp(20.0, 72.0);
-      final lyricHeight = math.min(space * .40, scale.scale(62));
-      final origin = top + math.max(0, (space - edge - 12 - lyricHeight) / 2);
+      final edge = (space * .44).clamp(32.0, 72.0);
+      final rowGap = (space * .13).clamp(14.0, 20.0);
+      final lyricHeight = math.max(
+        18.0,
+        math.min(space - edge - rowGap, scale.scale(60.0)),
+      );
+      final origin = top + math.max(0.0, (space - edge - rowGap - lyricHeight) / 2);
       cover = Rect.fromLTWH(margin, origin, edge, edge);
       metaBox = Rect.fromLTRB(
-        cover.right + 14,
-        origin + edge * .12,
-        width - margin,
-        cover.bottom - edge * .12,
+        cover.right + 16,
+        origin + edge * .08,
+        math.max(cover.right + 28, width - margin),
+        cover.bottom - edge * .08,
       );
       lyrics = Rect.fromLTWH(
         margin,
-        cover.bottom + 12,
-        width - margin * 2,
+        cover.bottom + rowGap,
+        math.max(24.0, width - margin * 2),
         lyricHeight,
       );
       return;
     }
+
     final left = spread
-        ? (width * .34).clamp(162.0, 340.0)
+        ? (width * .34).clamp(168.0, 336.0)
         : width - margin * 2;
-    final titleH = math.min(space * .22, scale.scale(spread ? 31 : 23));
-    final bylineH = spread ? math.min(space * .14, scale.scale(23)) : 0.0;
-    final meta = titleH + bylineH;
-    final lyricH = spread ? 0.0 : math.min(space * .36, scale.scale(60));
-    final gap = spread ? 13.0 : 9.0;
+    final titleH = math.min(space * .20, scale.scale(spread ? 30 : 23));
+    final showSleeveByline = !spread && space >= 205;
+    final bylineH = spread
+        ? math.min(space * .13, scale.scale(22))
+        : showSleeveByline
+        ? math.min(space * .10, scale.scale(18))
+        : 0.0;
+    final meta = titleH + bylineH + (bylineH > 0 ? 3.0 : 0.0);
+    final lyricH = spread ? 0.0 : math.min(space * .32, scale.scale(62));
+    final gapCoverMeta = spread ? 18.0 : 14.0;
+    final gapMetaLyric = spread ? 0.0 : 14.0;
     final edge = math.max(
       1.0,
       math.min(
-        math.min(left * .81, spread ? 262.0 : 174.0),
-        space - meta - lyricH - gap * (spread ? 1 : 2),
+        math.min(left * .80, spread ? 256.0 : 172.0),
+        space - meta - lyricH - gapCoverMeta - gapMetaLyric,
       ),
     );
-    final columnHeight = edge + meta + lyricH + gap * (spread ? 1 : 2);
+    final columnHeight = edge + meta + lyricH + gapCoverMeta + gapMetaLyric;
     final coverLeft = spread
         ? margin + (left - edge * 1.19) / 2
         : (width - edge * 1.19) / 2;
     cover = Rect.fromLTWH(
       coverLeft,
-      top + math.max(0, (space - columnHeight) / 2),
+      top + math.max(0.0, (space - columnHeight) / 2),
       edge,
       edge,
     );
     metaBox = Rect.fromLTWH(
       spread ? coverLeft : margin,
-      cover.bottom + gap,
+      cover.bottom + gapCoverMeta,
       spread ? left - (coverLeft - margin) : left,
       meta,
     );
     lyrics = spread
         ? Rect.fromLTRB(
-            margin + left + (width * .026).clamp(16, 35),
+            margin + left + (width * .040).clamp(24.0, 42.0),
             top,
             width - margin,
-            height - (chrome && !idle ? 30 : 22),
+            height - (chrome && !idle ? 30.0 : 22.0),
           )
-        : Rect.fromLTWH(margin, metaBox.bottom + gap, left, lyricH);
+        : Rect.fromLTWH(margin, metaBox.bottom + gapMetaLyric, left, lyricH);
   }
   late final _Composition mode;
   late final Rect cover, metaBox, lyrics, transport;
@@ -162,19 +225,21 @@ class FloatingLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final frame = _FloatingFrame(
-        box.biggest,
-        MediaQuery.textScalerOf(context),
-        chrome,
-        idle,
-      );
-      final wide = frame.mode == _Composition.spread,
+      final scale = MediaQuery.textScalerOf(context);
+      final frame = _FloatingFrame(box.biggest, scale, chrome, idle);
+      final micro = frame.mode == _Composition.micro,
+          wide = frame.mode == _Composition.spread,
           caption = frame.mode == _Composition.caption,
-          ribbon = frame.mode == _Composition.ribbon;
+          ribbon = frame.mode == _Composition.ribbon,
+          sleeve = frame.mode == _Composition.sleeve;
       final twoLines =
-          frame.mode == _Composition.sleeve &&
           lines.length > 1 &&
-          frame.lyrics.height >= MediaQuery.textScalerOf(context).scale(46);
+          ((sleeve && frame.lyrics.height >= scale.scale(46)) ||
+              (ribbon && frame.lyrics.height >= scale.scale(62)));
+      final showSleeveArtist =
+          sleeve && frame.metaBox.height >= scale.scale(34);
+      final inlineMeta = micro || ribbon;
+      final leftAlignedLyric = micro || caption || ribbon;
       Widget cell(String id, Rect rect, Widget child) =>
           AnimatedPositioned.fromRect(
             key: ValueKey(id),
@@ -204,45 +269,63 @@ class FloatingLayout extends StatelessWidget {
                 cover: cover,
                 playing: playing,
                 position: position,
-                vinyl: !caption && !ribbon,
+                vinyl: sleeve || wide,
               ),
             ),
           ),
           cell(
             'float-meta-cell',
             frame.metaBox,
-            ribbon
+            inlineMeta
                 ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Flexible(
+                        flex: 3,
                         child: Text(
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: type(
-                            15,
+                            micro ? 13.5 : 16,
                             color: colors.ink,
-                            weight: FontWeight.w600,
+                            weight: FontWeight.w700,
                           ),
                         ),
                       ),
                       if (artist.isNotEmpty) ...[
-                        const SizedBox(width: 8),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: micro ? 5 : 7,
+                          ),
+                          child: Text(
+                            '·',
+                            style: type(
+                              micro ? 12 : 13.5,
+                              color: colors.muted,
+                            ),
+                          ),
+                        ),
                         Flexible(
+                          flex: 2,
                           child: Text(
                             artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: type(13, color: colors.muted),
+                            style: type(
+                              micro ? 12 : 13.5,
+                              color: colors.muted,
+                            ),
                           ),
                         ),
                       ],
                     ],
                   )
                 : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Expanded(
-                        flex: wide || caption ? 6 : 1,
+                        flex: wide || caption || showSleeveArtist ? 6 : 1,
                         child: Align(
                           alignment: wide || caption
                               ? Alignment.centerLeft
@@ -256,29 +339,34 @@ class FloatingLayout extends StatelessWidget {
                                 : TextAlign.center,
                             style: type(
                               wide
-                                  ? 23
+                                  ? 21
                                   : caption
-                                  ? 17
-                                  : 16,
-                              color: wide || caption
-                                  ? colors.ink
-                                  : colors.muted,
-                              weight: wide ? FontWeight.w700 : FontWeight.w600,
+                                  ? 16
+                                  : 16.5,
+                              color: colors.ink,
+                              weight: FontWeight.w700,
                             ),
                           ),
                         ),
                       ),
-                      if (wide || caption)
+                      if (wide || caption || showSleeveArtist)
                         Expanded(
                           flex: 4,
                           child: Align(
-                            alignment: Alignment.centerLeft,
+                            alignment: wide || caption
+                                ? Alignment.centerLeft
+                                : Alignment.center,
                             child: Text(
                               artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.start,
-                              style: type(14, color: colors.muted),
+                              textAlign: wide || caption
+                                  ? TextAlign.start
+                                  : TextAlign.center,
+                              style: type(
+                                wide ? 14 : 13,
+                                color: colors.muted,
+                              ),
                             ),
                           ),
                         ),
@@ -303,7 +391,9 @@ class FloatingLayout extends StatelessWidget {
                     )
                   : Align(
                       key: const ValueKey('float-caption'),
-                      alignment: Alignment.center,
+                      alignment: leftAlignedLyric
+                          ? Alignment.centerLeft
+                          : Alignment.center,
                       child: softSwap(
                         context,
                         expand: true,
@@ -311,50 +401,52 @@ class FloatingLayout extends StatelessWidget {
                         child: Padding(
                           key: ValueKey((trackId, display, current, twoLines)),
                           padding: EdgeInsets.symmetric(
-                            horizontal: caption || ribbon ? 0 : 5,
+                            horizontal: leftAlignedLyric ? 0 : 6,
                           ),
                           child: Column(
-                            crossAxisAlignment: caption || ribbon
+                            crossAxisAlignment: leftAlignedLyric
                                 ? CrossAxisAlignment.stretch
                                 : CrossAxisAlignment.center,
-                            mainAxisAlignment: ribbon
-                                ? MainAxisAlignment.start
-                                : MainAxisAlignment.center,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Flexible(
                                 flex: twoLines ? 5 : 1,
                                 child: Text(
                                   current,
-                                  textAlign: caption || ribbon
+                                  textAlign: leftAlignedLyric
                                       ? TextAlign.start
                                       : TextAlign.center,
-                                  maxLines: twoLines ? 1 : 2,
+                                  maxLines: micro || twoLines ? 1 : 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: type(
-                                    ribbon
-                                        ? 25
+                                    micro
+                                        ? 16.5
+                                        : ribbon
+                                        ? 23
                                         : caption
-                                        ? 21
+                                        ? 19.5
                                         : 20,
                                     color: colors.lyricInk,
-                                    height: 1.23,
+                                    height: 1.26,
                                     weight: FontWeight.w700,
                                   ),
                                 ),
                               ),
                               if (twoLines) ...[
-                                const SizedBox(height: 4),
+                                SizedBox(height: ribbon ? 7 : 6),
                                 Flexible(
                                   flex: 4,
                                   child: Text(
                                     display + 1 < lines.length
                                         ? lines[display + 1].text
                                         : '',
-                                    textAlign: TextAlign.center,
+                                    textAlign: leftAlignedLyric
+                                        ? TextAlign.start
+                                        : TextAlign.center,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: type(
-                                      13,
+                                      13.5,
                                       color: colors.muted,
                                       height: 1.3,
                                     ),

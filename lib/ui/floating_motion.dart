@@ -106,131 +106,142 @@ class FloatingChrome extends StatelessWidget {
                     child: child,
                   ),
                 );
-            Widget skip(bool forward) => movement(
+            Widget skip(bool forward, {bool micro = false}) => movement(
               _HoverKey(
                 label: forward ? '下一首' : '上一首',
                 icon: forward
                     ? CupertinoIcons.forward_end_fill
                     : CupertinoIcons.backward_end_fill,
                 onTap: forward ? next : previous,
-                size: 38,
-                iconSize: 17,
+                size: micro ? 34 : 38,
+                iconSize: micro ? 15 : 17,
               ),
               Offset(forward ? -29 : 29, 0),
               scale: .80,
             );
             return Opacity(
               opacity: visible,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: movement(
-                      PlayerGrip(resize: false, onStart: (_) => drag()),
-                      const Offset(0, -8),
-                      scale: .78,
-                    ),
-                  ),
-                  Positioned(
-                    right: 15,
-                    top: 6,
-                    child: movement(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: [
-                          _HoverKey(
-                            label: '返回主窗口',
-                            icon: CupertinoIcons.rectangle_on_rectangle,
-                            onTap: dock,
-                            size: 32,
-                            iconSize: 16,
-                          ),
-                          _HoverKey(
-                            label: '关闭悬浮窗',
-                            icon: CupertinoIcons.xmark,
-                            onTap: close,
-                            size: 32,
-                            iconSize: 14,
-                          ),
-                        ],
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final micro = bounds.maxHeight < 140;
+                  final actionSize = micro ? 28.0 : 32.0;
+                  final pillSpan = micro ? 96.0 : 110.0;
+                  final pillBaseHeight = micro ? 22.0 : 25.0;
+                  final pillDeltaHeight = micro ? 16.0 : 19.0;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: movement(
+                          PlayerGrip(resize: false, onStart: (_) => drag()),
+                          const Offset(0, -8),
+                          scale: .78,
+                        ),
                       ),
-                      const Offset(12, -4),
-                    ),
-                  ),
-                  Positioned(
-                    left: 8,
-                    bottom: 6,
-                    child: movement(
-                      PlayerGrip(resize: true, onStart: (_) => resize()),
-                      const Offset(-6, 7),
-                    ),
-                  ),
-                  Positioned.fromRect(
-                    rect: transport,
-                    child: Transform.translate(
-                      key: const ValueKey('float-transport-lift'),
-                      offset: Offset(0, 14 * (1 - amount)),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Container(
-                            key: const ValueKey('float-transport-glass'),
-                            width: 40 + 110 * amount.clamp(-.08, 1.08),
-                            height: 25 + 19 * visible,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(25),
-                              color: colors.surface.withValues(
-                                alpha: colors.high
-                                    ? 1
-                                    : colors.dark
-                                    ? .86
-                                    : .73,
-                              ),
-                              border: Border.all(
-                                color: colors.ink.withValues(
-                                  alpha: colors.dark ? .13 : .08,
-                                ),
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xff161a21)
-                                      .withValues(alpha: .13 * visible),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                          ),
+                      Positioned(
+                        right: micro ? 10 : 15,
+                        top: micro ? 5 : 6,
+                        child: movement(
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: micro ? 4 : 6,
                             children: [
-                              skip(false),
-                              const SizedBox(width: 6),
-                              movement(
-                                _HoverKey(
-                                  label: playing ? '暂停' : '继续播放',
-                                  icon: playing
-                                      ? CupertinoIcons.pause_fill
-                                      : CupertinoIcons.play_fill,
-                                  size: 36,
-                                  iconSize: 16,
-                                  primary: true,
-                                  onTap: toggle,
-                                ),
-                                const Offset(0, 4),
-                                scale: .85,
+                              _HoverKey(
+                                label: '返回主窗口',
+                                icon: CupertinoIcons.rectangle_on_rectangle,
+                                onTap: dock,
+                                size: actionSize,
+                                iconSize: micro ? 14 : 16,
                               ),
-                              const SizedBox(width: 6),
-                              skip(true),
+                              _HoverKey(
+                                label: '关闭悬浮窗',
+                                icon: CupertinoIcons.xmark,
+                                onTap: close,
+                                size: actionSize,
+                                iconSize: micro ? 13 : 14,
+                              ),
                             ],
                           ),
-                        ],
+                          const Offset(12, -4),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                      Positioned(
+                        left: micro ? 4 : 8,
+                        bottom: micro ? 2 : 6,
+                        child: movement(
+                          PlayerGrip(resize: true, onStart: (_) => resize()),
+                          const Offset(-6, 7),
+                        ),
+                      ),
+                      Positioned.fromRect(
+                        rect: transport,
+                        child: Transform.translate(
+                          key: const ValueKey('float-transport-lift'),
+                          offset: Offset(0, 14 * (1 - amount)),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Container(
+                                key: const ValueKey('float-transport-glass'),
+                                width:
+                                    40 + pillSpan * amount.clamp(-.08, 1.08),
+                                height:
+                                    pillBaseHeight + pillDeltaHeight * visible,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(25),
+                                  color: colors.surface.withValues(
+                                    alpha: colors.high
+                                        ? 1
+                                        : colors.dark
+                                        ? .74
+                                        : .62,
+                                  ),
+                                  border: Border.all(
+                                    color: white.withValues(
+                                      alpha: colors.dark ? .24 : .64,
+                                    ),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xff161a21)
+                                          .withValues(alpha: .16 * visible),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  skip(false, micro: micro),
+                                  SizedBox(width: micro ? 4 : 6),
+                                  movement(
+                                    _HoverKey(
+                                      label: playing ? '暂停' : '继续播放',
+                                      icon: playing
+                                          ? CupertinoIcons.pause_fill
+                                          : CupertinoIcons.play_fill,
+                                      size: micro ? 32 : 36,
+                                      iconSize: micro ? 15 : 16,
+                                      primary: true,
+                                      onTap: toggle,
+                                    ),
+                                    const Offset(0, 4),
+                                    scale: .85,
+                                  ),
+                                  SizedBox(width: micro ? 4 : 6),
+                                  skip(true, micro: micro),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             );
           },

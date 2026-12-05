@@ -5,6 +5,7 @@ import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/floating_layout.dart';
 import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
+import 'package:aonia/ui/liquid_surface.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -322,6 +323,70 @@ void main() {
     await showLayout(tester, size: const Size(326, 208), lines: [], scale: 2.3);
     await tester.pumpAndSettle();
     expect(find.text('暂无歌词'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'micro floating window fits 236x88 cleanly with clear gap between song and lyrics',
+    (tester) async {
+      for (final size in [const Size(236, 88), const Size(300, 118)]) {
+        await showLayout(tester, size: size, active: 0);
+        await tester.pumpAndSettle();
+        final cover = tester.getRect(keyed('floating-cover'));
+        final meta = tester.getRect(keyed('float-meta-cell'));
+        final lyric = tester.getRect(keyed('float-lyrics-cell'));
+        expect(meta.left, greaterThanOrEqualTo(cover.right + 12));
+        expect(lyric.left, closeTo(meta.left, 0.5));
+        expect(lyric.top - meta.bottom, greaterThanOrEqualTo(7));
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'ribbon floating layout gives generous spacing between cover, song meta, and lyrics',
+    (tester) async {
+      await showLayout(tester, size: const Size(520, 192), active: 1);
+      await tester.pumpAndSettle();
+      final cover = tester.getRect(keyed('floating-cover'));
+      final meta = tester.getRect(keyed('float-meta-cell'));
+      final lyric = tester.getRect(keyed('float-lyrics-cell'));
+      expect(meta.left - cover.right, greaterThanOrEqualTo(20));
+      expect(lyric.top - meta.bottom, greaterThanOrEqualTo(13));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('FloatingStage uses translucent liquid glass window frame', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Center(
+          child: SizedBox(
+            width: 520,
+            height: 192,
+            child: FloatingStage(
+              data: const FloatingState(
+                track: 'cloud:1',
+                title: '蝶恋',
+                artist: '梶',
+                lines: words,
+                active: 0,
+                loaded: true,
+              ),
+              control: (action, [index]) {},
+              dock: () {},
+              close: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final glass = tester.widget<LiquidSurface>(find.byType(LiquidSurface));
+    expect(glass.windowFrame, isTrue);
+    expect(glass.density, lessThanOrEqualTo(.30));
     expect(tester.takeException(), isNull);
   });
 }

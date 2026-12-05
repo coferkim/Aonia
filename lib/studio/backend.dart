@@ -400,10 +400,14 @@ class UnavailableTrack extends StudioError {
 
 Future<NativeStudio> openStudio({Directory? storage}) async {
   final directory = storage ?? await getApplicationSupportDirectory();
+  // Windows 与 Android 优先走内嵌实时音效播放引擎，不可用时回退系统播放器
+  final AudioOutput output =
+      FfiAudioOutput.tryCreate() ??
+      await AndroidFxAudioOutput.tryCreate() ??
+      NativeAudioOutput();
   final studio = NativeStudio(
     directory,
-    // Windows 走内嵌实时音效播放引擎，失败时回退系统播放器
-    FfiAudioOutput.tryCreate() ?? NativeAudioOutput(),
+    output,
     memory: PlaybackMemory(directory),
   );
   try {

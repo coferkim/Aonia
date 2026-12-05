@@ -60,7 +60,7 @@ void main() {
     glass = mix(mix(edgeColor, tint, widePane ? .38 : .12), vec3(1.0), .36 * glint);
     alpha = shoulder * ((widePane ? .31 : .43) + .19 * glint);
     if (uSurface > 2.5) {
-      alpha *= .26 * smoothstep(0.0, 3.0, distanceIn);
+      alpha *= .52 * smoothstep(0.0, 2.5, distanceIn);
     }
   }
   fragColor = vec4(glass * alpha, alpha);

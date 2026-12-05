@@ -30,6 +30,7 @@ class FlutterWindow : public Win32Window {
   void UpdatePlayerRegion(HWND window);
   void PaintPlayerOverlay(HWND window);
   void TrackPlayerOverlay(HWND window);
+  void ApplyPlayerBackdrop(HWND window);
   void NotifyDisplayRefresh(HWND window);
 
   // The project to run.
@@ -46,8 +47,10 @@ class FlutterWindow : public Win32Window {
   HWND overlay_ = nullptr;
   SIZE overlay_size_{};
   int overlay_radius_ = -1;
-  uint32_t overlay_tl_ = 0xfff5f5f7, overlay_br_ = 0xfff5f5f7;
+  uint32_t overlay_tl_ = 0x72ffffff, overlay_br_ = 0x38ffffff;
   bool overlay_colors_dirty_ = false;
+  bool player_dark_ = false;
+  bool player_moving_ = false;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

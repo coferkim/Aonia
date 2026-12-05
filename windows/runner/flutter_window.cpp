@@ -64,8 +64,8 @@ void PositionPlayer(HWND window, DWORD parent_pid) {
   RECT frame = area;
   if (parent.window && !IsIconic(parent.window)) GetWindowRect(parent.window, &frame);
   const auto dpi = GetDpiForWindow(parent.window ? parent.window : window);
-  const LONG width = std::min<LONG>(area.right - area.left, MulDiv(560, dpi, 96));
-  const LONG height = std::min<LONG>(area.bottom - area.top, MulDiv(212, dpi, 96));
+  const LONG width = std::min<LONG>(area.right - area.left, MulDiv(520, dpi, 96));
+  const LONG height = std::min<LONG>(area.bottom - area.top, MulDiv(192, dpi, 96));
   const LONG left = std::clamp((frame.left + frame.right - width) / 2, area.left, area.right - width);
   const LONG top = std::clamp((frame.top + frame.bottom - height) / 2, area.top, area.bottom - height);
   SetWindowPos(window, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE);
@@ -109,6 +109,42 @@ int MonitorRefreshRate(HWND window) {
   }
   return std::clamp<int>(static_cast<int>(mode.dmDisplayFrequency), 60, 480);
 }
+
+struct WindowAccentPolicy {
+  int accent_state;
+  int accent_flags;
+  uint32_t gradient_color;  // ABGR
+  int animation_id;
+};
+
+struct WindowCompositionAttribData {
+  int attrib;
+  PVOID data;
+  SIZE_T size;
+};
+
+using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+
+void SetAcrylicBackdrop(HWND window, bool dark, bool moving) {
+  const MARGINS margins{-1, -1, -1, -1};
+  DwmExtendFrameIntoClientArea(window, &margins);
+  const BOOL dark_attr = dark ? TRUE : FALSE;
+  constexpr DWORD dark_mode_attribute = 20;
+  DwmSetWindowAttribute(window, dark_mode_attribute, &dark_attr, sizeof(dark_attr));
+
+  static const auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+  if (!set_wca) return;
+  // Acrylic blur behind gives true frosted liquid glass; temporarily step down to
+  // lightweight blur during live Win32 size/move drags to stay silky at 165Hz.
+  WindowAccentPolicy policy{};
+  policy.accent_state = moving ? 3 : 4;  // ACCENT_ENABLE_BLURBEHIND : ACCENT_ENABLE_ACRYLICBLURBEHIND
+  policy.accent_flags = 2;
+  // Subtle ABGR tint (alpha must be >= 1 for acrylic blur to stay active on Win10/11).
+  policy.gradient_color = dark ? 0x2a1a1410 : 0x1affffff;
+  WindowCompositionAttribData data{19, &policy, sizeof(policy)};  // WCA_ACCENT_POLICY
+  set_wca(window, &data);
+}
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_parent)
@@ -122,7 +158,8 @@ void FlutterWindow::UpdatePlayerRegion(HWND window) {
   if (!GetWindowRect(window, &bounds)) return;
   const LONG width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
   if (width <= 0 || height <= 0) return;
-  const int radius = IsZoomed(window) ? 0 : MulDiv(player_corner_dip_, GetDpiForWindow(window), 96);
+  const int raw_radius = IsZoomed(window) ? 0 : MulDiv(player_corner_dip_, GetDpiForWindow(window), 96);
+  const int radius = std::min<int>(raw_radius, static_cast<int>(std::min(width, height) / 2));
   if (region_size_.cx == width && region_size_.cy == height && region_radius_ == radius) return;
   // Inset the hard clip by one physical pixel so the overlay owns the outer
   // boundary and can render it with per-pixel alpha anti-aliasing.
@@ -138,6 +175,11 @@ void FlutterWindow::UpdatePlayerRegion(HWND window) {
     region_radius_ = -1;
     if (region) DeleteObject(region);
   }
+}
+
+void FlutterWindow::ApplyPlayerBackdrop(HWND window) {
+  if (!player_parent_) return;
+  SetAcrylicBackdrop(window, player_dark_, player_moving_);
 }
 
 // Repaints the anti-aliased corner overlay. The bitmap is regenerated only
@@ -200,9 +242,14 @@ void FlutterWindow::PaintPlayerOverlay(HWND window) {
             hidden += inside(px, py, inset, inner) ? 1 : 0;
           }
         }
-        const int alpha = (covered - hidden) * 255 / 16;
-        if (!alpha) return;
+        const int coverage = (covered - hidden) * 255 / 16;
+        if (!coverage) return;
         const double blend = (x + y) / span;
+        const double alpha_lo = (overlay_tl_ >> 24) & 0xff,
+                     alpha_hi = (overlay_br_ >> 24) & 0xff;
+        const double rim_alpha = alpha_lo + (alpha_hi - alpha_lo) * blend;
+        const int alpha = static_cast<int>(coverage * rim_alpha / 255.0);
+        if (!alpha) return;
         const auto tint = [&](uint32_t shift) {
           const double lo = (overlay_tl_ >> shift) & 0xff,
                        hi = (overlay_br_ >> shift) & 0xff;
@@ -254,12 +301,11 @@ bool FlutterWindow::OnCreate() {
   SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   if (player_parent_) {
-    const DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
-    DwmSetWindowAttribute(GetHandle(), DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
     constexpr DWORD corner_preference_attribute = 33, border_color_attribute = 34;
     constexpr DWORD do_not_round = 1, no_border_color = 0xfffffffe;
     DwmSetWindowAttribute(GetHandle(), corner_preference_attribute, &do_not_round, sizeof(do_not_round));
     DwmSetWindowAttribute(GetHandle(), border_color_attribute, &no_border_color, sizeof(no_border_color));
+    ApplyPlayerBackdrop(GetHandle());
     PositionPlayer(GetHandle(), player_parent_);
   }
   RECT frame = GetClientArea();
@@ -331,24 +377,33 @@ bool FlutterWindow::OnCreate() {
         return;
       }
       player_corner_dip_ = std::clamp<int>(*corner, 1, 96);
+      ApplyPlayerBackdrop(window);
       UpdatePlayerRegion(window);
       ShowWindow(window, SW_SHOWNOACTIVATE);
       PaintPlayerOverlay(window);
     } else if (name == "playerEdge" && player_parent_ && call.arguments()) {
       const auto colors = std::get_if<std::vector<flutter::EncodableValue>>(call.arguments());
-      if (!colors || colors->size() != 2) {
+      if (!colors || (colors->size() != 2 && colors->size() != 3)) {
         result->Error("colors", "Expected [topLeft, bottomRight] ARGB values");
         return;
       }
-      const auto tl = std::get_if<int64_t>(&colors->front());
-      const auto br = std::get_if<int64_t>(&colors->back());
+      const auto tl = std::get_if<int64_t>(&(*colors)[0]);
+      const auto br = std::get_if<int64_t>(&(*colors)[1]);
       if (!tl || !br) {
         result->Error("colors", "Expected integer ARGB values");
         return;
       }
-      overlay_tl_ = static_cast<uint32_t>(*tl) & 0xffffff;
-      overlay_br_ = static_cast<uint32_t>(*br) & 0xffffff;
+      overlay_tl_ = static_cast<uint32_t>(*tl);
+      overlay_br_ = static_cast<uint32_t>(*br);
       overlay_colors_dirty_ = true;
+      if (colors->size() == 3) {
+        if (const auto dark = std::get_if<bool>(&(*colors)[2])) {
+          if (*dark != player_dark_) {
+            player_dark_ = *dark;
+            ApplyPlayerBackdrop(window);
+          }
+        }
+      }
       PaintPlayerOverlay(window);
     } else if (name == "allowDock" && player_parent_) {
       AllowSetForegroundWindow(player_parent_);
@@ -453,10 +508,15 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return message == WM_APPCOMMAND ? TRUE : 0;
   }
   if (player_parent_) {
+    if (message == WM_ERASEBKGND) return 1;
     if (message == WM_NCCALCSIZE) return 0;
     if (message == WM_NCHITTEST) return PlayerResizeEdge(hwnd, lparam);
-    if ((message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) && window_channel_) {
-      window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(message == WM_ENTERSIZEMOVE));
+    if (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) {
+      player_moving_ = (message == WM_ENTERSIZEMOVE);
+      ApplyPlayerBackdrop(hwnd);
+      if (window_channel_) {
+        window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(player_moving_));
+      }
     }
     if (message == WM_SIZE || message == WM_DPICHANGED) {
       UpdatePlayerRegion(hwnd);
@@ -467,7 +527,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (player_parent_ && message == WM_GETMINMAXINFO) {
     const auto dpi = GetDpiForWindow(hwnd);
     auto limits = reinterpret_cast<MINMAXINFO*>(lparam);
-    limits->ptMinTrackSize = {MulDiv(326, dpi, 96), MulDiv(216, dpi, 96)};
+    limits->ptMinTrackSize = {MulDiv(236, dpi, 96), MulDiv(88, dpi, 96)};
     return 0;
   }
   if (message == WM_NCCALCSIZE && wparam) {

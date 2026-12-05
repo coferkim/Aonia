@@ -1410,4 +1410,129 @@ void main() {
       expect(keyed('refresh-daily-songs'), findsNothing);
     },
   );
+
+  testWidgets(
+    'mobile full player keeps controls visible permanently while desktop auto-hides',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      late BuildContext host;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Builder(
+            builder: (context) {
+              host = context;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      unawaited(openFullPlayer(host, studio));
+      await tester.pumpAndSettle();
+
+      // Advance well past the desktop 1.5s auto-hide delay in portrait.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+      final portraitFade = tester.widget<AnimatedOpacity>(
+        find
+            .ancestor(
+              of: keyed('portrait-song-header'),
+              matching: find.byType(AnimatedOpacity),
+            )
+            .first,
+      );
+      expect(portraitFade.opacity, 1);
+
+      // Rotate to mobile landscape and verify controls still never auto-hide.
+      tester.view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+      final landscapeFade = tester.widget<AnimatedOpacity>(
+        find
+            .ancestor(
+              of: keyed('landscape-transport-rail'),
+              matching: find.byType(AnimatedOpacity),
+            )
+            .first,
+      );
+      expect(landscapeFade.opacity, 1);
+
+      await tester.tap(keyed('exit-fullscreen'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'mobile mini player gives song title generous space and desktop transport sits balanced',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final longTrack = StudioTrack.fromCloud(const {
+        'id': 9001,
+        'name': '给你呀（又名：for ya）',
+        'dt': 185000,
+        'ar': [
+          {'id': 1, 'name': '蒋小呢'},
+        ],
+      })!;
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await studio.play(longTrack, [longTrack]);
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Center(
+            child: SizedBox(
+              width: 358,
+              child: MiniPlayer(studio: studio, onOpen: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final titleFinder = find.descendant(
+        of: keyed('open-player'),
+        matching: find.text(longTrack.title),
+      );
+      expect(titleFinder, findsOneWidget);
+      // Title text must have generous horizontal width on a 390dp phone screen (358dp capsule).
+      final titleBox = tester.getRect(titleFinder);
+      expect(titleBox.width, greaterThanOrEqualTo(140));
+      expect(keyed('mini-play'), findsOneWidget);
+      expect(keyed('mini-queue'), findsOneWidget);
+      expect(keyed('mini-more'), findsOneWidget);
+      expect(keyed('mini-progress'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Switch to desktop wide layout and verify transport icons are nudged down cleanly.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Center(
+            child: SizedBox(
+              width: 860,
+              child: MiniPlayer(studio: studio, onOpen: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final miniRect = tester.getRect(keyed('mini-glass'));
+      final transportRect = tester.getRect(find.byType(TransportControls));
+      expect(transportRect.top - miniRect.top, greaterThanOrEqualTo(10));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
