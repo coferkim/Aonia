@@ -1,6 +1,7 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <timeapi.h>
 #include <charconv>
 
 #include "flutter_window.h"
@@ -54,6 +55,15 @@ class MainInstance {
   HANDLE mutex_ = nullptr;
   bool owns_ = false;
 };
+class HighResTimerGuard {
+ public:
+  HighResTimerGuard() : active_(timeBeginPeriod(1) == TIMERR_NOERROR) {}
+  ~HighResTimerGuard() {
+    if (active_) timeEndPeriod(1);
+  }
+ private:
+  bool active_;
+};
 }  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
@@ -83,6 +93,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  HighResTimerGuard high_res_timer;
 
   flutter::DartProject project(L"data");
 

@@ -94,7 +94,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
       ratio: (size) {
         final area =
             size + const Offset(glassCapturePad * 2, glassCapturePad * 2);
-        return math.min(ratio, math.sqrt(1000000 / (area.width * area.height)));
+        return math.min(ratio, math.sqrt(200000 / (area.width * area.height)));
       },
       isCurrent: () => mounted && !high && widget.scene == scene,
       pixels: pixels,

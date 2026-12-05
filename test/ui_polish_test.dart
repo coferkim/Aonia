@@ -808,6 +808,19 @@ void main() {
     expect(DisplayRefresh.optionsFor(144), [60, 90, 120, 144]);
     expect(DisplayRefresh.optionsFor(165), [60, 120, 144, 165]);
     expect(DisplayRefresh.optionsFor(240), [60, 120, 144, 240]);
+
+    // scheduleFrame pacer delays immediately back-to-back frames when capping,
+    // yields 0 delay when idle or at native max refresh rate.
+    final cap165 = FrameRatePacer()
+      ..displayHz = 165
+      ..targetHz = 60;
+    expect(cap165.isCapping, isTrue);
+    expect(cap165.delayMicros(1000, null), 0);
+    expect(cap165.delayMicros(10000, 8000), greaterThan(10000));
+    expect(cap165.delayMicros(50000, 10000), 0);
+    cap165.targetHz = 165;
+    expect(cap165.isCapping, isFalse);
+    expect(cap165.delayMicros(10000, 9500), 0);
   });
 
   test('Appearance persists refreshRate and defaults to 60Hz', () async {

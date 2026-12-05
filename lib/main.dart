@@ -72,6 +72,9 @@ class _AoniaAppState extends State<AoniaApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     unawaited(DisplayRefresh.instance.refreshCapabilities());
     unawaited(appearance.restore());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(DisplayRefresh.instance.refreshCapabilities());
+    });
     if (designPreview) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted ||

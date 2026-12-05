@@ -68,7 +68,7 @@ else()
   set(WEBVIEW2_ARCH "x64")
 endif()
 target_link_libraries(${BINARY_NAME} PRIVATE "${aonia_webview_sdk_SOURCE_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2LoaderStatic.lib" shlwapi.lib version.lib oleaut32.lib)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "crypt32.lib" "comctl32.lib" "shell32.lib" "gdiplus.lib" "ole32.lib" "uuid.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "crypt32.lib" "comctl32.lib" "shell32.lib" "gdiplus.lib" "ole32.lib" "uuid.lib" "winmm.lib")
 # 实时音效播放引擎：MediaFoundation + WASAPI
 target_link_libraries(${BINARY_NAME} PRIVATE "mfplat.lib" "mf.lib" "mfreadwrite.lib" "mfuuid.lib")
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)

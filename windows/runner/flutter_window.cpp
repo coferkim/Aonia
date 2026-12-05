@@ -296,6 +296,18 @@ bool FlutterWindow::OnCreate() {
         PlayerEdgeClass(), L"", WS_POPUP | WS_DISABLED, 0, 0, 0, 0,
         GetHandle(), nullptr, GetModuleHandle(nullptr), nullptr);
   }
+  display_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "aonia/display",
+      &flutter::StandardMethodCodec::GetInstance());
+  display_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "refreshRate") {
+      result->Success(flutter::EncodableValue(MonitorRefreshRate(GetHandle())));
+      return;
+    }
+    result->NotImplemented();
+  });
+  last_monitor_ = MonitorFromWindow(GetHandle(), MONITOR_DEFAULTTONEAREST);
+
   window_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "aonia/window",
       &flutter::StandardMethodCodec::GetInstance());
@@ -409,6 +421,8 @@ void FlutterWindow::OnDestroy() {
   recognition_channel_.reset();
   if (network_channel_) network_channel_->SetMethodCallHandler(nullptr);
   network_channel_.reset();
+  if (display_channel_) display_channel_->SetMethodCallHandler(nullptr);
+  display_channel_.reset();
   taskbar_player_.reset();
   account_channel_.reset();
   window_channel_.reset();
@@ -417,6 +431,13 @@ void FlutterWindow::OnDestroy() {
   }
 
   Win32Window::OnDestroy();
+}
+
+void FlutterWindow::NotifyDisplayRefresh(HWND window) {
+  if (!display_channel_) return;
+  display_channel_->InvokeMethod(
+      "displayChanged",
+      std::make_unique<flutter::EncodableValue>(MonitorRefreshRate(window)));
 }
 
 LRESULT
@@ -484,6 +505,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       if (flutter_controller_ && flutter_controller_->engine()) flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_DISPLAYCHANGE:
+      NotifyDisplayRefresh(hwnd);
+      break;
+    case WM_MOVE: {
+      const HMONITOR current = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      if (current && current != last_monitor_) {
+        last_monitor_ = current;
+        NotifyDisplayRefresh(hwnd);
+      }
+      break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

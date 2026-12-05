@@ -30,6 +30,7 @@ class FlutterWindow : public Win32Window {
   void UpdatePlayerRegion(HWND window);
   void PaintPlayerOverlay(HWND window);
   void TrackPlayerOverlay(HWND window);
+  void NotifyDisplayRefresh(HWND window);
 
   // The project to run.
   flutter::DartProject project_;
@@ -53,10 +54,12 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> account_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> recognition_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> network_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> display_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   std::unique_ptr<TaskbarPlayer> taskbar_player_;
   std::unique_ptr<TrayIcon> tray_;
   WINDOWPLACEMENT placement_{sizeof(WINDOWPLACEMENT)};
+  HMONITOR last_monitor_ = nullptr;
   bool fullscreen_ = false;
   LONG_PTR stored_style_ = 0;
 };
