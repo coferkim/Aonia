@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -23,24 +22,22 @@ import 'sheets.dart';
 import 'water_scene.dart';
 import 'window_chrome.dart';
 
-const _windowCorner = 44;
+const _windowCorner = 36;
 
-// Cached edge gradient colors + brightness handed to the native glass & AA overlay.
+// Cached edge gradient colors handed to the native anti-aliasing overlay.
 int _edgeTop = -1, _edgeBottom = -1;
-bool? _edgeDark;
 int _argb(Color c) =>
     (c.a * 255.0).round() << 24 |
     (c.r * 255.0).round() << 16 |
     (c.g * 255.0).round() << 8 |
     (c.b * 255.0).round();
 
-void _syncPlayerEdge(Color topLeft, Color bottomRight, bool dark) {
+void _syncPlayerEdge(Color topLeft, Color bottomRight) {
   final tl = _argb(topLeft), br = _argb(bottomRight);
-  if (tl == _edgeTop && br == _edgeBottom && _edgeDark == dark) return;
+  if (tl == _edgeTop && br == _edgeBottom) return;
   _edgeTop = tl;
   _edgeBottom = br;
-  _edgeDark = dark;
-  windowChannel.invokeMethod('playerEdge', [tl, br, dark]).ignore();
+  windowChannel.invokeMethod('playerEdge', [tl, br]).ignore();
 }
 
 class FloatingBridge {
@@ -281,7 +278,6 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
   FloatingState data = const FloatingState();
   StreamSubscription<PlayerPacket>? input;
   bool firstState = true, moving = false;
-  double cornerRadius = _windowCorner.toDouble();
 
   @override
   void initState() {
@@ -358,16 +354,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
       firstState = false;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
-        final nativeCorner = await windowChannel.invokeMethod<dynamic>(
-          'showPlayer',
-          _windowCorner,
-        );
-        if (mounted && nativeCorner is int && nativeCorner >= 0) {
-          final nextRadius = nativeCorner.toDouble();
-          if (nextRadius != cornerRadius) {
-            setState(() => cornerRadius = nextRadius);
-          }
-        }
+        await windowChannel.invokeMethod('showPlayer', _windowCorner);
         if (mounted) send({'type': 'ready'});
       });
     }
@@ -401,14 +388,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
     child: CupertinoApp(
       debugShowCheckedModeBanner: false,
       title: 'Aonia Player',
-      theme: CupertinoThemeData(
-        brightness: look.brightness,
-        scaffoldBackgroundColor: const Color(0x00000000),
-      ),
-      // Render directly via builder without CupertinoPageRoute so its default
-      // 0x18000000 barrier never paints a dark rectangle outside the capsule
-      // corners, while rebuilding reactively on every track/lyric/resize update.
-      builder: (context, _) => ThemeTypography(
+      builder: (context, child) => ThemeTypography(
         look,
         child: PlaybackShortcuts(
           toggle: () {
@@ -416,15 +396,16 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
             control('toggle');
             return true;
           },
-          child: FloatingStage(
-            data: data,
-            control: control,
-            dock: dock,
-            close: close,
-            moving: moving,
-            cornerRadius: cornerRadius,
-          ),
+          child: child!,
         ),
+      ),
+      theme: CupertinoThemeData(brightness: look.brightness),
+      home: FloatingStage(
+        data: data,
+        control: control,
+        dock: dock,
+        close: close,
+        moving: moving,
       ),
     ),
   );
@@ -438,13 +419,11 @@ class FloatingStage extends StatelessWidget {
     required this.dock,
     required this.close,
     this.moving = false,
-    this.cornerRadius = 44,
   });
   final FloatingState data;
   final void Function(String action, [int? index]) control;
   final VoidCallback dock, close;
   final bool moving;
-  final double cornerRadius;
   @override
   Widget build(BuildContext context) => Builder(
     builder: (context) {
@@ -477,162 +456,84 @@ class FloatingStage extends StatelessWidget {
           : backgroundUrl != null
           ? NetworkImage(backgroundUrl, headers: cloudImageHeaders)
           : null;
-      final rimTop = white.withValues(alpha: colors.dark ? .34 : .66);
-      final rimBottom = colors.surface.withValues(alpha: colors.dark ? .20 : .34);
-      _syncPlayerEdge(rimTop, rimBottom, colors.dark);
+      final edgeTop = Color.lerp(
+        colors.surface,
+        colors.accent,
+        colors.dark ? .15 : .07,
+      )!;
+      final edgeBottom = Color.lerp(colors.surface, colors.accent, .045)!;
+      _syncPlayerEdge(edgeTop, edgeBottom);
       final previous = data.previous ? () => control('previous') : null;
       final next = data.next ? () => control('next') : null;
       return DefaultTextStyle(
         style: type(16, color: colors.ink),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // Large liquid-glass corners; at minimum height (88dip) radius = 44dip
-            // so left and right ends form exact semicircles.
-            final dynamicRadius = math.min(
-              cornerRadius,
-              math.max(0.0, constraints.maxHeight / 2),
-            );
-            return ClipRRect(
-              key: const ValueKey('floating-glass-clip'),
-              borderRadius: BorderRadius.circular(dynamicRadius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [edgeTop, colors.paper, edgeBottom],
+                ),
+              ),
+              child: AlbumBackdrop(art: data.art, path: data.path, panel: true),
+            ),
+            LiquidSurface(
+              radius: _windowCorner.toDouble(),
+              panel: true,
+              windowFrame: true,
+              windowArtwork: source == null
+                  ? null
+                  : ResizeImage.resizeIfNeeded(144, null, source),
+              density: colors.dark ? .22 : .16,
+              diffusion: 0,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (!colors.high)
-                    Opacity(
-                      opacity: colors.dark ? .08 : .06,
-                      child: AlbumBackdrop(
-                        art: data.art,
-                        path: data.path,
-                        panel: true,
+                  PlayerAmbience(playing: data.playing && !moving),
+                  PlayerPresence(
+                    enabled: true,
+                    initiallyIdle: true,
+                    holdVisible: moving,
+                    builder: (context, idle) => FloatingLayout(
+                      idle: idle,
+                      nativeMoving: moving,
+                      trackId: data.track,
+                      title: data.title,
+                      artist: data.artist,
+                      cover: art(480),
+                      lines: data.lines,
+                      active: data.active,
+                      playing: data.playing,
+                      position: data.position,
+                      loaded: data.loaded,
+                      previous: previous,
+                      next: next,
+                      onSeek: (index) => control('seek', index),
+                      controls: (transport) => FloatingChrome(
+                        transport: transport,
+                        idle: idle,
+                        playing: data.playing,
+                        previous: previous,
+                        next: next,
+                        toggle: data.track.isEmpty
+                            ? null
+                            : () => control('toggle'),
+                        drag: () => windowChannel.invokeMethod('drag'),
+                        resize: () => windowChannel.invokeMethod('resize'),
+                        dock: dock,
+                        close: close,
                       ),
-                    ),
-                  LiquidSurface(
-                    radius: dynamicRadius,
-                    panel: true,
-                    windowFrame: true,
-                    windowArtwork: source == null
-                        ? null
-                        : ResizeImage.resizeIfNeeded(144, null, source),
-                    density: colors.dark ? .22 : .16,
-                    diffusion: 0,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (!colors.high)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      white.withValues(
-                                        alpha: colors.dark ? .12 : .24,
-                                      ),
-                                      white.withValues(alpha: 0),
-                                      white.withValues(alpha: 0),
-                                      colors.accent.withValues(
-                                        alpha: colors.dark ? .08 : .06,
-                                      ),
-                                    ],
-                                    stops: const [0, .28, .72, 1],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        Opacity(
-                          opacity: colors.dark ? .34 : .26,
-                          child: PlayerAmbience(
-                            playing: data.playing && !moving,
-                          ),
-                        ),
-                        PlayerPresence(
-                          enabled: true,
-                          initiallyIdle: true,
-                          holdVisible: moving,
-                          builder: (context, idle) => FloatingLayout(
-                            idle: idle,
-                            nativeMoving: moving,
-                            trackId: data.track,
-                            title: data.title,
-                            artist: data.artist,
-                            cover: art(480),
-                            lines: data.lines,
-                            active: data.active,
-                            playing: data.playing,
-                            position: data.position,
-                            loaded: data.loaded,
-                            previous: previous,
-                            next: next,
-                            onSeek: (index) => control('seek', index),
-                            controls: (transport) => FloatingChrome(
-                              transport: transport,
-                              idle: idle,
-                              playing: data.playing,
-                              previous: previous,
-                              next: next,
-                              toggle: data.track.isEmpty
-                                  ? null
-                                  : () => control('toggle'),
-                              drag: () => windowChannel.invokeMethod('drag'),
-                              resize: () =>
-                                  windowChannel.invokeMethod('resize'),
-                              dock: dock,
-                              close: close,
-                            ),
-                          ),
-                        ),
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: CustomPaint(
-                              painter: _LiquidWindowRim(dynamicRadius, colors),
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ],
               ),
-            );
-          },
+            ),
+          ],
         ),
       );
     },
   );
-}
-
-class _LiquidWindowRim extends CustomPainter {
-  const _LiquidWindowRim(this.radius, this.colors);
-  final double radius;
-  final StudioPalette colors;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final rect = Offset.zero & size;
-    final clamped = radius.clamp(0.0, size.shortestSide / 2);
-    final outer = RRect.fromRectAndRadius(
-      rect.deflate(.8),
-      Radius.circular((clamped - .8).clamp(0.0, size.shortestSide / 2)),
-    );
-    canvas.drawRRect(
-      outer,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = colors.high
-            ? colors.ink
-            : white.withValues(alpha: colors.dark ? .32 : .46),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_LiquidWindowRim old) =>
-      old.radius != radius ||
-      old.colors.dark != colors.dark ||
-      old.colors.high != colors.high;
 }

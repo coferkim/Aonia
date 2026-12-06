@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -14,7 +13,6 @@ import 'glass_popover.dart';
 import 'playlist_tools.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
-import 'share_song.dart';
 import 'sort_menu.dart';
 import 'social_widgets.dart';
 
@@ -109,12 +107,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     if (!selected.remove(id)) selected.add(id);
   });
 
-  Future<void> more(
-    Rect anchor,
-    SocialPlaylist list,
-    List<StudioTrack> songs,
-    String? uid,
-  ) async {
+  Future<void> more(Rect anchor, SocialPlaylist list, String? uid) async {
     final action = await glassPopover<String>(
       context,
       anchor,
@@ -124,18 +117,19 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
       builder: (context) => Column(
         children: [
           MenuLine(
-            '分享歌单',
-            CupertinoIcons.share,
-            () => Navigator.pop(context, 'share'),
-            compact: true,
-          ),
-          MenuLine(
             '批量编辑',
             CupertinoIcons.checkmark_alt_circle,
             () => Navigator.pop(context, 'edit'),
             compact: true,
           ),
-          if (list.deletableBy(uid))
+          if (list.isLocal)
+            MenuLine(
+              '重命名歌单',
+              CupertinoIcons.pencil,
+              () => Navigator.pop(context, 'rename'),
+              compact: true,
+            ),
+          if (list.isLocal || list.deletableBy(uid))
             MenuLine(
               '删除此歌单',
               CupertinoIcons.trash,
@@ -147,15 +141,8 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
       ),
     );
     if (!mounted) return;
-    if (action == 'share') {
-      await sharePlaylist(
-        context,
-        widget.studio,
-        list,
-        anchor: anchor,
-        tracks: songs,
-        onPublished: () => unawaited(refresh()),
-      );
+    if (action == 'rename' && list.isLocal) {
+      await renameLocalPlaylist(context, widget.studio, list, anchor);
       return;
     }
     if (action == 'edit') {
@@ -165,14 +152,17 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
         message = '';
       });
     }
-    if (action == 'delete' &&
-        uid != null &&
-        await deletePlaylist(context, widget.studio, list, uid) &&
-        mounted) {
-      if (widget.onBack != null) {
-        widget.onBack!();
-      } else {
-        Navigator.maybePop(context);
+    if (action == 'delete') {
+      final removed = list.isLocal
+          ? await deleteLocalPlaylist(context, widget.studio, list)
+          : uid != null &&
+                await deletePlaylist(context, widget.studio, list, uid);
+      if (removed && mounted) {
+        if (widget.onBack != null) {
+          widget.onBack!();
+        } else {
+          Navigator.maybePop(context);
+        }
       }
     }
   }
@@ -192,8 +182,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     });
     try {
       if (remove) {
-        if (uid == null ||
-            !list.writableBy(uid) ||
+        if ((!list.isLocal && (uid == null || !list.writableBy(uid))) ||
             !await confirmFeature(
               context,
               '从「${list.name}」移除 ${chosen.length} 首歌曲',
@@ -201,11 +190,24 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
             !mounted) {
           return;
         }
-        if (widget.studio.accountRevision != accountRevision) return;
-        await api.removeSongs(list, uid, chosen);
-        if (!mounted) return;
-        message = '已从歌单移除 ${chosen.length} 首';
-        widget.studio.refreshLibrary();
+        if (list.isLocal) {
+          final library = widget.studio.localLibrary;
+          if (library == null) return;
+          final pid = list.id.substring('local:playlist:'.length);
+          var removed = 0;
+          for (final song in chosen) {
+            if (await library.removeFromPlaylist(pid, song.id)) removed++;
+          }
+          if (!mounted) return;
+          message = '已从歌单移除 $removed 首';
+          widget.studio.localLibraryChanged();
+        } else {
+          if (widget.studio.accountRevision != accountRevision) return;
+          await api.removeSongs(list, uid!, chosen);
+          if (!mounted) return;
+          message = '已从歌单移除 ${chosen.length} 首';
+          widget.studio.refreshLibrary();
+        }
       } else {
         final folder = Platform.isAndroid
             ? null
@@ -251,20 +253,34 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
   Future<void> removeTrack(
     SocialPlaylist list,
     StudioTrack song,
-    String uid,
+    String? uid,
     int revision,
   ) async {
     final studio = widget.studio;
     if (!mounted ||
         busy ||
-        studio.accountRevision != revision ||
-        !list.writableBy(uid)) {
+        (!list.isLocal &&
+            (uid == null ||
+                studio.accountRevision != revision ||
+                !list.writableBy(uid)))) {
       return;
     }
     setState(() => busy = true);
     try {
       if (!await confirmFeature(context, '从「${list.name}」移除《${song.title}》') ||
           !mounted) {
+        return;
+      }
+      if (list.isLocal) {
+        final library = studio.localLibrary;
+        if (library == null) return;
+        if (await library.removeFromPlaylist(
+          list.id.substring('local:playlist:'.length),
+          song.id,
+        )) {
+          studio.localLibraryChanged();
+          studio.notifyUser('已从「${list.name}」移除《${song.title}》');
+        }
         return;
       }
       final viewer = await studio.viewer;
@@ -274,7 +290,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
           !list.writableBy(viewer?.id)) {
         return;
       }
-      await api.removeSongs(list, uid, [song]);
+      await api.removeSongs(list, uid!, [song]);
       if (studio.accountRevision != revision) return;
       studio.refreshLibrary();
       studio.notifyUser('已从「${list.name}」移除《${song.title}》');
@@ -356,7 +372,6 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                   [
                                     ?owner,
                                     '${list.count > 0 ? list.count : songs.length} 首',
-                                    if (list.isPrivate) '私密歌单',
                                   ].join('  ·  '),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -392,7 +407,6 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                             : () => more(
                                                 anchorRect(button),
                                                 list,
-                                                songs,
                                                 uid,
                                               ),
                                       ),
@@ -498,16 +512,21 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                       '已选 ${selected.length}',
                                       style: mono(13),
                                     ),
-                                    RoundTool(
-                                      key: const ValueKey('batch-download'),
-                                      label: '批量下载',
-                                      icon: CupertinoIcons.arrow_down_circle,
-                                      onTap: busy || selected.isEmpty
-                                          ? null
-                                          : () =>
-                                                batch(false, list, songs, uid),
-                                    ),
-                                    if (list.writableBy(uid))
+                                    if (!list.isLocal)
+                                      RoundTool(
+                                        key: const ValueKey('batch-download'),
+                                        label: '批量下载',
+                                        icon: CupertinoIcons.arrow_down_circle,
+                                        onTap: busy || selected.isEmpty
+                                            ? null
+                                            : () => batch(
+                                                false,
+                                                list,
+                                                songs,
+                                                uid,
+                                              ),
+                                      ),
+                                    if (list.isLocal || list.writableBy(uid))
                                       RoundTool(
                                         key: const ValueKey('batch-remove'),
                                         label: '从歌单移除所选歌曲',
@@ -579,10 +598,11 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                 playlist: queue,
                                 removal:
                                     !busy &&
-                                        uid != null &&
-                                        account.connectionState ==
-                                            ConnectionState.done &&
-                                        list.writableBy(uid)
+                                        (list.isLocal ||
+                                            (uid != null &&
+                                                account.connectionState ==
+                                                    ConnectionState.done &&
+                                                list.writableBy(uid)))
                                     ? (
                                         label: '从此歌单移除',
                                         run: () => removeTrack(

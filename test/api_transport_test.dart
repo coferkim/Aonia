@@ -136,17 +136,23 @@ void main() {
     }
   });
 
-  test('invalid route and unsupported mode reject before first request; verifier token is optional', () async {
+  test('invalid route, unsupported mode and missing verifier reject before the first request', () async {
     var requests = 0;
     final music = NeteaseMusic(
       offline: false,
-      httpClient: MockClient((request) async {
+      httpClient: MockClient((_) async {
         requests++;
-        expect(request.headers.containsKey('X-antiCheatToken'), isFalse);
-        return http.Response('{"code":200}', 200);
+        return http.Response('{}', 200);
       }),
     );
     addTearDown(music.close);
+    expect(
+      (await music.call(NeteaseEndpoint.likeV1, {
+        'id': 31,
+        'checkToken': false,
+      }))['status'],
+      403,
+    );
     expect(
       (await music.call(NeteaseEndpoint.api, {
         'uri': '/api/test',
@@ -161,16 +167,6 @@ void main() {
       400,
     );
     expect(requests, 0);
-    // Without a verifier token, checkToken endpoints still reach NetEase
-    // without attaching X-antiCheatToken (matching upstream behavior).
-    expect(
-      (await music.call(NeteaseEndpoint.likeV1, {
-        'id': 31,
-        'crypto': 'api',
-      }))['status'],
-      200,
-    );
-    expect(requests, 1);
     for (final uri in [
       'http://music.163.com/x',
       'https://music.163.com.example.com/',

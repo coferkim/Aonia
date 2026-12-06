@@ -193,20 +193,13 @@ Widget _trackSkeletonTile({
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: titleFactor,
-                child: SkeletonBone(
-                  height: compact ? 14 : 15,
-                  radius: 6,
-                ),
+                child: SkeletonBone(height: compact ? 14 : 15, radius: 6),
               ),
               const SizedBox(height: 7),
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: detailFactor,
-                child: const SkeletonBone(
-                  height: 11,
-                  radius: 5,
-                  opacity: .72,
-                ),
+                child: const SkeletonBone(height: 11, radius: 5, opacity: .72),
               ),
             ],
           ),
@@ -357,11 +350,13 @@ Widget _coverSkeletonGrid({required int rows, required bool caption}) =>
                               const SizedBox(height: 10),
                               FractionallySizedBox(
                                 alignment: Alignment.centerLeft,
-                                widthFactor:
-                                    const [.84, .68, .76, .62, .80][(row *
-                                                columns +
-                                            col) %
-                                        5],
+                                widthFactor: const [
+                                  .84,
+                                  .68,
+                                  .76,
+                                  .62,
+                                  .80,
+                                ][(row * columns + col) % 5],
                                 child: const SkeletonBone(
                                   height: 14,
                                   radius: 6,
@@ -371,11 +366,12 @@ Widget _coverSkeletonGrid({required int rows, required bool caption}) =>
                                 const SizedBox(height: 6),
                                 FractionallySizedBox(
                                   alignment: Alignment.centerLeft,
-                                  widthFactor:
-                                      const [.46, .38, .52, .42][(row *
-                                                  columns +
-                                              col) %
-                                          4],
+                                  widthFactor: const [
+                                    .46,
+                                    .38,
+                                    .52,
+                                    .42,
+                                  ][(row * columns + col) % 4],
                                   child: const SkeletonBone(
                                     height: 11,
                                     radius: 5,
@@ -436,8 +432,15 @@ class SidebarPlaylistsSkeleton extends StatelessWidget {
                 Expanded(
                   child: FractionallySizedBox(
                     alignment: Alignment.centerLeft,
-                    widthFactor: const [.74, .56, .82, .64, .48, .70, .60][i %
-                        7],
+                    widthFactor: const [
+                      .74,
+                      .56,
+                      .82,
+                      .64,
+                      .48,
+                      .70,
+                      .60,
+                    ][i % 7],
                     child: const SkeletonBone(height: 12, radius: 5),
                   ),
                 ),
@@ -519,10 +522,7 @@ class FmCardSkeleton extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AspectRatio(
-                    aspectRatio: 1,
-                    child: SkeletonBone(radius: 20),
-                  ),
+                  AspectRatio(aspectRatio: 1, child: SkeletonBone(radius: 20)),
                   SizedBox(height: 14),
                   FractionallySizedBox(
                     widthFactor: .72,
@@ -536,7 +536,12 @@ class FmCardSkeleton extends StatelessWidget {
                   SizedBox(height: 12),
                   Row(
                     children: [
-                      SkeletonBone(width: 64, height: 14, radius: 6, opacity: .7),
+                      SkeletonBone(
+                        width: 64,
+                        height: 14,
+                        radius: 6,
+                        opacity: .7,
+                      ),
                       Spacer(),
                       SkeletonBone(height: 36, circle: true),
                       SizedBox(width: 6),
@@ -653,7 +658,9 @@ class ConversationSkeleton extends StatelessWidget {
                     ? Alignment.centerLeft
                     : Alignment.centerRight,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: widths[i % widths.length]),
+                  constraints: BoxConstraints(
+                    maxWidth: widths[i % widths.length],
+                  ),
                   child: SkeletonBone(
                     width: double.infinity,
                     height: heights[i % heights.length],

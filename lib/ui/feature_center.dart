@@ -62,7 +62,8 @@ class _FeatureCenterState extends State<FeatureCenter> {
             padding: EdgeInsets.fromLTRB(side, 16, side, 10),
             sliver: SliverToBoxAdapter(
               child: SearchControl(
-                id: 'feature-search', hint: '搜索功能或接口路径',
+                id: 'feature-search',
+                hint: '搜索功能或接口路径',
                 onChanged: (value) => setState(() => query = value),
               ),
             ),

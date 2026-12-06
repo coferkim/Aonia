@@ -278,9 +278,8 @@ class _AccountAuthCardState extends State<AccountAuthCard>
             boxShadow: _image != null
                 ? [
                     BoxShadow(
-                      color: const Color(0xff0b0d14).withValues(
-                        alpha: colors.dark ? .30 : .08,
-                      ),
+                      color: const Color(0xff0b0d14)
+                          .withValues(alpha: colors.dark ? .30 : .08),
                       blurRadius: 18,
                       offset: const Offset(0, 6),
                     ),
@@ -482,9 +481,8 @@ class _AccountAuthCardState extends State<AccountAuthCard>
           border: Border.all(color: colors.high ? colors.line : colors.rule),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xff0b0d14).withValues(
-                alpha: colors.dark ? .26 : .07,
-              ),
+              color: const Color(0xff0b0d14)
+                  .withValues(alpha: colors.dark ? .26 : .07),
               blurRadius: 24,
               offset: const Offset(0, 10),
             ),
@@ -508,11 +506,7 @@ class _AccountAuthCardState extends State<AccountAuthCard>
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ModeSelector(
-                    const ['扫码登录', '短信登录'],
-                    _mode,
-                    _switchMode,
-                  ),
+                  ModeSelector(const ['扫码登录', '短信登录'], _mode, _switchMode),
                   const SizedBox(height: 20),
                   softSwap(
                     context,

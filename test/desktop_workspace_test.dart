@@ -132,7 +132,9 @@ void main() {
       expect(find.text('登录后查看私人 FM'), findsOneWidget);
       expect(find.text('个人心动'), findsWidgets);
       expect(keyed('nav-4'), findsOneWidget);
-      expect(keyed('nav-5'), findsNothing);
+      expect(keyed('nav-5'), findsOneWidget);
+      expect(keyed('nav-6'), findsOneWidget);
+      expect(keyed('nav-7'), findsNothing);
       await tapKey(tester, 'search');
       expect(keyed('search-input'), findsOneWidget);
       tester.view.physicalSize = const Size(390, 844);

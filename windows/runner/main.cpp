@@ -99,9 +99,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   if (player_parent) {
     project.set_dart_entrypoint("floatingMain");
-    // Skia's ANGLE swapchain preserves per-pixel DWM transparency on Windows;
-    // Impeller's OpenGLESSDF backend blanks transparent windows.
-    project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   } else {
     project.set_dart_entrypoint_arguments(std::move(arguments));
   }

@@ -130,8 +130,9 @@ class DisplayRefresh extends ChangeNotifier {
   int get targetHz => _targetHz;
   int get effectiveHz => _targetHz.clamp(60, _maxHz);
 
-  Duration get ambientInterval =>
-      Duration(microseconds: (1000000 / effectiveHz).round().clamp(4000, 16000));
+  Duration get ambientInterval => Duration(
+    microseconds: (1000000 / effectiveHz).round().clamp(4000, 16000),
+  );
 
   List<int> get options => optionsFor(_maxHz, hardwareModes: _hardwareModes);
 
@@ -139,9 +140,7 @@ class DisplayRefresh extends ChangeNotifier {
     final cap = maxHz < 60 ? 60 : maxHz;
     if (cap <= 60) return const [60];
     if (hardwareModes != null && hardwareModes.isNotEmpty) {
-      final valid = hardwareModes
-          .where((hz) => hz >= 60 && hz <= cap)
-          .toSet()
+      final valid = hardwareModes.where((hz) => hz >= 60 && hz <= cap).toSet()
         ..add(60)
         ..add(cap);
       final sorted = valid.toList()..sort();
@@ -239,13 +238,14 @@ class DisplayRefresh extends ChangeNotifier {
           if (maxVal is int && maxVal > 0) detectedMax = maxVal;
           final rawModes = raw['modes'];
           if (rawModes is List) {
-            final parsed = rawModes
-                .whereType<num>()
-                .map((value) => value.round())
-                .where((hz) => hz >= 60)
-                .toSet()
-                .toList()
-              ..sort();
+            final parsed =
+                rawModes
+                    .whereType<num>()
+                    .map((value) => value.round())
+                    .where((hz) => hz >= 60)
+                    .toSet()
+                    .toList()
+                  ..sort();
             if (parsed.isNotEmpty) modes = parsed;
           }
         }

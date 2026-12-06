@@ -244,10 +244,7 @@ class _ArtistPageState extends State<ArtistPage> {
           ),
         ),
       if (loadingAlbums)
-        TrackListSkeleton(
-          count: albums.isEmpty ? 5 : 2,
-          showActions: false,
-        )
+        TrackListSkeleton(count: albums.isEmpty ? 5 : 2, showActions: false)
       else if (albumError != null)
         SocialNotice(socialError(albumError), onAction: _albums)
       else if (albums.isEmpty && !moreAlbums)

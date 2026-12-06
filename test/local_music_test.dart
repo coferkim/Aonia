@@ -3,7 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aonia/api/netease.dart';
+import 'package:aonia/library/audio_tags.dart';
+import 'package:aonia/studio/playback_memory.dart';
+import 'package:aonia/studio/track.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gbk_codec/gbk_codec.dart';
 import 'package:http/testing.dart';
 
 void main() {
@@ -48,6 +52,24 @@ void main() {
     await root.delete(recursive: true);
     expect(networkCalls, 0);
   });
+
+  test(
+    'repairTagText restores GBK and UTF-8 mojibake without touching clean text',
+    () {
+      List<int> gbkBytes(String text) => [
+        for (final unit in gbk.encode(text))
+          if (unit < 0x80) unit else ...[unit >> 8, unit & 0xFF],
+      ];
+      final gbkGarbled = latin1.decode(gbkBytes('周杰伦'));
+      expect(repairTagText(gbkGarbled), '周杰伦');
+      final utf8Garbled = latin1.decode(utf8.encode('十一月的萧邦'));
+      expect(repairTagText(utf8Garbled), '十一月的萧邦');
+      expect(repairTagText('Jay Chou'), 'Jay Chou');
+      expect(repairTagText('Café'), 'Café');
+      expect(repairTagText('七里香'), '七里香');
+      expect(repairTagText(''), '');
+    },
+  );
 
   test('a fresh library works offline; imported media, lyrics and likes survive restarting and deleting the source', () async {
     expect((await client.searchSongs(''))['body']['result']['songCount'], 0);
@@ -391,4 +413,207 @@ void main() {
       503,
     );
   });
+
+  test('local playlists survive restarts and serve playlist routes', () async {
+    final library = client.library!;
+    final track = await library.importFile(wav, title: '潮汐');
+    final second = File.fromUri(root.uri.resolve('second.wav'));
+    await second.writeAsBytes([...await wav.readAsBytes(), 1]);
+    final other = await library.importFile(second);
+    final created = await library.createPlaylist('  通勤  ');
+    expect(created.name, '通勤');
+    expect(created.id, LocalMusicLibrary.playlistId(created.pid));
+    expect(await library.playlists(), hasLength(1));
+    expect(await library.addToPlaylist(created.pid, track.id), isTrue);
+    expect(await library.addToPlaylist(created.pid, track.id), isTrue);
+    expect(await library.addToPlaylist(created.pid, other.digest), isTrue);
+    expect(await library.playlistTracks(created.pid), hasLength(2));
+    expect(await library.addToPlaylist(created.pid, 'local:absent'), isFalse);
+    expect(await library.addToPlaylist('ffffffffffff', track.id), isFalse);
+    expect(await library.renamePlaylist(created.pid, ' 夜车 '), isTrue);
+    expect((await library.playlists()).single.name, '夜车');
+    final detail = await client.call(NeteaseEndpoint.playlistDetail, {
+      'id': created.id,
+    });
+    expect(detail['body']['playlist']['name'], '夜车');
+    expect(detail['body']['playlist']['trackCount'], 2);
+    expect(detail['body']['playlist']['tracks'].first['local'], true);
+    final paged = await client.call(NeteaseEndpoint.playlistTrackAll, {
+      'id': created.id,
+      'limit': 1,
+    });
+    expect(paged['body']['songs'], hasLength(1));
+    expect(
+      (await client.call(NeteaseEndpoint.playlistDetail, {
+        'id': 'local:playlist:ffffffffffff',
+      }))['status'],
+      404,
+    );
+    expect(await library.removeFromPlaylist(created.pid, other.id), isTrue);
+    expect(await library.removeFromPlaylist(created.pid, other.id), isFalse);
+    client.close();
+    client = open();
+    final reopened = client.library!;
+    expect((await reopened.playlists()).single.name, '夜车');
+    expect(await reopened.playlistTracks(created.pid), hasLength(1));
+    expect((await reopened.track(track.id))?.id, track.id);
+    expect(await reopened.track('local:absent'), isNull);
+    expect(await reopened.deletePlaylist(created.pid), isTrue);
+    expect(await reopened.deletePlaylist(created.pid), isFalse);
+    expect(await reopened.playlists(), isEmpty);
+  });
+
+  test('a corrupt playlists.json never damages the track library', () async {
+    final library = client.library!;
+    await library.importFile(wav);
+    await library.createPlaylist('坏');
+    final file = File.fromUri(home.uri.resolve('playlists.json'));
+    await file.writeAsString('{"schema":9}');
+    await expectLater(library.playlists(), throwsFormatException);
+    await expectLater(
+      client.call(NeteaseEndpoint.playlistDetail, {
+        'id': 'local:playlist:aaaaaaaaaaaa',
+      }),
+      throwsFormatException,
+    );
+    expect(await library.tracks(), hasLength(1));
+    await file.writeAsString(
+      '{"schema":1,"playlists":[{"pid":"zz","name":"x","digests":["z"],"createdAt":0}]}',
+    );
+    await expectLater(library.playlists(), throwsFormatException);
+    final danglingPid = 'a' * 12, missingDigest = 'b' * 64;
+    await file.writeAsString(
+      '{"schema":1,"playlists":[{"pid":"$danglingPid","name":"x","digests":["$missingDigest"],"createdAt":0}]}',
+    );
+    final stored = await library.playlists();
+    expect(stored.single.digests, hasLength(1));
+    expect(await library.playlistTracks(stored.single.pid), isEmpty);
+  });
+
+  test('playlist writes serialize with imports and favorites', () async {
+    final other = LocalMusicLibrary(home);
+    final second = File.fromUri(root.uri.resolve('second.wav'));
+    await second.writeAsBytes([...await wav.readAsBytes(), 1]);
+    final results = await Future.wait([
+      client.library!.importFile(wav),
+      other.createPlaylist('通勤'),
+      other.importFile(second),
+      other.createPlaylist('夜车'),
+    ]);
+    final tracks = results.whereType<LocalTrack>();
+    expect(tracks, hasLength(2));
+    final lists = await other.playlists();
+    expect(lists.map((list) => list.name).toSet(), {'通勤', '夜车'});
+    final first = tracks.first;
+    expect(await other.addToPlaylist(lists.first.pid, first.id), isTrue);
+    await Future.wait(tracks.map((track) => other.setFavorite(track.id, true)));
+    expect(await other.tracks(favoritesOnly: true), hasLength(2));
+    expect(await other.playlistTracks(lists.first.pid), hasLength(1));
+  });
+
+  test(
+    'scanDirectory imports a tree once, skips known files on rescan',
+    () async {
+      final music = Directory.fromUri(root.uri.resolve('media-scan/'));
+      await music.create();
+      final nested = Directory.fromUri(music.uri.resolve('专辑 A/'));
+      await nested.create();
+      final deep = Directory.fromUri(nested.uri.resolve('disc 2/'));
+      await deep.create();
+      final bytes = await wav.readAsBytes();
+      await File.fromUri(music.uri.resolve('a.wav')).writeAsBytes(bytes);
+      await File.fromUri(nested.uri.resolve('b.wav'))
+          .writeAsBytes([...bytes, 1]);
+      for (final (index, name) in const ['c.wav', 'd.wav', 'e.wav'].indexed) {
+        await File.fromUri(deep.uri.resolve(name))
+            .writeAsBytes([...bytes, index + 5]);
+      }
+      await File.fromUri(music.uri.resolve('notes.txt'))
+          .writeAsBytes([1, 2, 3]);
+      await File.fromUri(nested.uri.resolve('empty.mp3')).create();
+      final totals = <int>[];
+      // workers 少于文件数，验证哈希池任务续派协议覆盖全部目录
+      final first = await client.library!.scanDirectory(
+        music,
+        workers: 2,
+        onProgress: (done, total, _) => totals.add(total),
+      );
+      expect(first.added, 5);
+      expect(first.skipped, 1);
+      expect(totals.any((total) => total == 0), isTrue);
+      expect(
+        totals.where((total) => total > 0).every((total) => total == 6),
+        isTrue,
+      );
+      expect(await client.library!.tracks(), hasLength(5));
+      // 原地索引：播放地址指向原始文件，而不是复制到 media/ 的副本
+      final scanned = (await client.library!.tracks()).first;
+      final uri = await client.library!.audioUri(scanned);
+      expect(uri, isNotNull);
+      expect(uri!.toFilePath().toLowerCase(), contains('media-scan'));
+      // 旧版本遗留的 C 盘副本会被清理，源文件保持原盘不动
+      final copies = Directory.fromUri(home.uri.resolve('media/'));
+      await copies.create(recursive: true);
+      final copy = File.fromUri(
+        copies.uri.resolve('${scanned.digest}.${scanned.extension}'),
+      );
+      await copy.writeAsBytes([1, 2, 3]);
+      expect(await client.library!.pruneCopies(), 3);
+      expect(await copy.exists(), isFalse);
+      expect(await File.fromUri(Uri.file(scanned.source)).exists(), isTrue);
+      final second = await client.library!.scanDirectory(music);
+      expect((second.added, second.skipped), (0, 6));
+      expect(await client.library!.tracks(), hasLength(5));
+      // 修改一个文件后重扫：mtime/大小增量比对只处理变化的文件
+      await File.fromUri(music.uri.resolve('a.wav'))
+          .writeAsBytes([...bytes, 9]);
+      final third = await client.library!.scanDirectory(music, workers: 2);
+      expect((third.added, third.skipped), (1, 5));
+      expect(await client.library!.tracks(), hasLength(6));
+      final cancelled = await client.library!.scanDirectory(
+        music,
+        keepGoing: () => false,
+      );
+      expect((cancelled.added, cancelled.skipped), (0, 0));
+      expect(LocalMusicLibrary.supportsExtension('x.FLaC'), isTrue);
+      expect(LocalMusicLibrary.supportsExtension('no_dot_wav'), isFalse);
+    },
+  );
+
+  test(
+    'local songs round-trip through StudioTrack and playback memory',
+    () async {
+      final track = await client.library!.importFile(
+        wav,
+        title: '潮汐',
+        artist: 'Echo',
+        album: '湾',
+        duration: const Duration(seconds: 30),
+      );
+      final song = StudioTrack.fromCloud(track.song);
+      expect(song, isNotNull);
+      expect(song!.isLocal, isTrue);
+      expect(song.id, track.id);
+      expect(song.remoteId, track.id);
+      expect(song.title, '潮汐');
+      expect(
+        StudioTrack.fromCloud({'id': 'local:nothex', 'name': 'x'}),
+        isNull,
+      );
+      expect(StudioTrack.fromCloud({'id': track.id, 'name': '潮汐'}), isNotNull);
+      expect(StudioTrack.fromCloud({'id': 'cloud:123', 'name': 'x'}), isNull);
+      final memory = PlaybackMemory(root);
+      await memory.write(
+        [song],
+        song,
+        const Duration(seconds: 3),
+        QueueMode.sequential,
+        false,
+      );
+      final restored = await memory.read();
+      expect(restored?.queue.single.id, track.id);
+      expect(restored?.current?.isLocal, true);
+      expect(restored?.position, const Duration(seconds: 3));
+    },
+  );
 }

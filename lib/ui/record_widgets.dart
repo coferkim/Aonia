@@ -272,18 +272,19 @@ class TrackRow extends StatelessWidget {
                   ),
                 ),
               ),
-              RoundTool(
-                key: ValueKey('comments-${track.id}'),
-                label: '歌曲评论',
-                icon: CupertinoIcons.text_bubble,
-                iconSize: compactActions ? 16 : 18,
-                size: compactActions ? 34 : 42,
-                color: colors.muted,
-                onTap: () => openSocial(
-                  context,
-                  SongCommentsPage(studio: studio, song: track),
+              if (!track.isLocal)
+                RoundTool(
+                  key: ValueKey('comments-${track.id}'),
+                  label: '歌曲评论',
+                  icon: CupertinoIcons.text_bubble,
+                  iconSize: compactActions ? 16 : 18,
+                  size: compactActions ? 34 : 42,
+                  color: colors.muted,
+                  onTap: () => openSocial(
+                    context,
+                    SongCommentsPage(studio: studio, song: track),
+                  ),
                 ),
-              ),
               SizedBox(width: compactActions ? 4 : 8),
               ListenableBuilder(
                 listenable: studio,
@@ -445,8 +446,8 @@ class MiniPlayer extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = box.maxWidth >= 504;
-          final roomForNext = !wide && box.maxWidth >= 420;
-          final buttonSize = wide ? 36.0 : 34.0;
+          final tiny = box.maxWidth < 326;
+          final buttonSize = wide || tiny ? 36.0 : 40.0;
           Widget tool(
             String id,
             String label,
@@ -456,86 +457,60 @@ class MiniPlayer extends StatelessWidget {
             builder: (button) => RoundTool(
               key: ValueKey('mini-$id'),
               size: buttonSize,
-              iconSize: wide ? 18 : 17,
+              iconSize: 18,
               label: label,
               icon: icon,
               onTap: () => tap(context, anchorRect(button)),
             ),
           );
-          final disc = _SpinningDisc(
-            key: ValueKey(current.id),
-            studio: studio,
-            track: current,
-            size: wide ? 44 : 42,
-          );
-          final meta = box.maxWidth >= 204
-              ? Expanded(
-                  child: softSwap(
-                    context,
-                    alignment: Alignment.centerLeft,
-                    child: Column(
-                      key: ValueKey(current.id),
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          studio.trial
-                              ? '试听 · ${current.title}'
-                              : current.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type(
-                            wide ? 15 : 14.5,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        ArtistByline(
-                          current,
-                          studio,
-                          size: 12,
-                          flush: true,
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : null;
           final record = SpringTap(
             key: const ValueKey('open-player'),
             label: '展开播放器，${current.title}',
             onTap: onOpen,
             hint: false,
-            child: wide
-                ? Row(
-                    mainAxisSize: MainAxisSize.max,
-                    children: [
-                      CoverSwipe.forStudio(studio, child: disc),
-                      if (meta != null) ...[
-                        const SizedBox(width: 10),
-                        meta,
-                      ],
-                    ],
-                  )
-                : CoverSwipe.forStudio(
-                    studio,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.max,
-                      children: [
-                        disc,
-                        if (meta != null) ...[
-                          const SizedBox(width: 10),
-                          meta,
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
+              children: [
+                CoverSwipe.forStudio(
+                  studio,
+                  child: _SpinningDisc(
+                    key: ValueKey(current.id),
+                    studio: studio,
+                    track: current,
+                  ),
+                ),
+                if (box.maxWidth >= 244) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: softSwap(
+                      context,
+                      alignment: Alignment.centerLeft,
+                      child: Column(
+                        key: ValueKey(current.id),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            studio.trial
+                                ? '试听 · ${current.title}'
+                                : current.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(15, weight: FontWeight.w700),
+                          ),
+                          ArtistByline(current, studio, size: 12, flush: true),
                         ],
-                      ],
+                      ),
                     ),
                   ),
+                ],
+              ],
+            ),
           );
           final progress = PlayerProgress(
             key: ValueKey(current.id),
             studio: studio,
             compact: true,
-            slim: !wide,
             controlKey: 'mini-progress',
           );
           final queue = tool(
@@ -558,55 +533,26 @@ class MiniPlayer extends StatelessWidget {
             ),
           );
           return Padding(
-            padding: EdgeInsets.fromLTRB(
-              wide ? 18 : 10,
-              wide ? 6 : 7,
-              wide ? 16 : 10,
-              wide ? 4 : 2,
-            ),
+            padding: EdgeInsets.fromLTRB(wide ? 18 : 14, 6, wide ? 16 : 14, 4),
             child: !wide
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
+                        spacing: tiny ? 2 : 6,
                         children: [
                           Expanded(child: record),
-                          const SizedBox(width: 8),
-                          RoundTool(
-                            key: const ValueKey('mini-play'),
-                            label: studio.playing ? '暂停播放' : '继续播放',
-                            size: 36,
-                            iconSize: 18,
-                            fill: colors.accentWash,
-                            color: colors.lyricInk,
-                            icon: studio.playing
-                                ? CupertinoIcons.pause_fill
-                                : CupertinoIcons.play_fill,
-                            onTap: studio.togglePlayback,
+                          TransportControls(
+                            studio: studio,
+                            compact: true,
+                            dock: true,
+                            previous: !tiny,
                           ),
-                          if (roomForNext) ...[
-                            const SizedBox(width: 2),
-                            RoundTool(
-                              key: const ValueKey('mini-next'),
-                              label: '下一首',
-                              size: buttonSize,
-                              iconSize: 16,
-                              icon: CupertinoIcons.forward_end_fill,
-                              onTap: studio.canSkip(1)
-                                  ? () => studio.skip(1)
-                                  : null,
-                            ),
-                          ],
-                          const SizedBox(width: 4),
                           queue,
-                          const SizedBox(width: 2),
                           more,
                         ],
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: progress,
-                      ),
+                      progress,
                     ],
                   )
                 : Row(
@@ -617,7 +563,6 @@ class MiniPlayer extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const SizedBox(height: 5),
                             TransportControls(
                               studio: studio,
                               compact: true,
@@ -733,15 +678,9 @@ class TransportControls extends StatelessWidget {
 }
 
 class _SpinningDisc extends StatefulWidget {
-  const _SpinningDisc({
-    super.key,
-    required this.studio,
-    required this.track,
-    this.size = 44,
-  });
+  const _SpinningDisc({super.key, required this.studio, required this.track});
   final StudioController studio;
   final StudioTrack track;
-  final double size;
   @override
   State<_SpinningDisc> createState() => _SpinningDiscState();
 }
@@ -785,8 +724,8 @@ class _SpinningDiscState extends State<_SpinningDisc> {
           widget.track,
           backend: widget.studio.backend,
           online: true,
-          size: widget.size,
-          radius: widget.size / 2,
+          size: 44,
+          radius: 22,
         ),
       ),
       Container(

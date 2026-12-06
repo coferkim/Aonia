@@ -159,7 +159,7 @@ class _UpdateControls extends StatelessWidget {
         TransferPhase.verifying => '正在校验安装包…',
         TransferPhase.ready => '安装包已验证',
         TransferPhase.installing =>
-          transfer.platform?.isAndroid == true ? '等待系统安装确认' : '正在准备重启…',
+          transfer.platform == UpdatePlatform.android ? '等待系统安装确认' : '正在准备重启…',
         TransferPhase.handedOff => '安装已交由系统处理',
         TransferPhase.failed => transfer.error ?? '更新未完成，请重试',
       };
@@ -218,7 +218,7 @@ class _UpdateControls extends StatelessWidget {
               transfer.busy && phase != TransferPhase.installing
                   ? '取消下载'
                   : transfer.canInstall || phase == TransferPhase.installing
-                  ? (transfer.platform?.isWindows == true
+                  ? (transfer.platform == UpdatePlatform.windows
                         ? '安装并重启'
                         : '安装更新')
                   : phase == TransferPhase.failed

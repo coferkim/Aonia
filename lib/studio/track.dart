@@ -145,9 +145,12 @@ class StudioTrack {
   final CloudLyricSource? cloudLyricSource;
 
   String get credit => artist.isEmpty ? '未知艺术家' : artist;
-  String get remoteId => id.substring('cloud:'.length);
+  bool get isLocal => id.startsWith('local:');
+  String get remoteId =>
+      id.startsWith('cloud:') ? id.substring('cloud:'.length) : id;
   Map<String, dynamic> toRecord() => {
     'id': remoteId,
+    if (isLocal) 'local': true,
     'name': title,
     'dt': duration.inMilliseconds,
     'ar': credits.isEmpty
@@ -195,9 +198,15 @@ class StudioTrack {
 
   static StudioTrack? fromCloud(dynamic record) {
     if (record is! Map ||
-        !RegExp(r'^\d+$').hasMatch('${record['id']}') ||
         record['name'] is! String ||
         (record['name'] as String).trim().isEmpty) {
+      return null;
+    }
+    final rawId = '${record['id']}';
+    final isLocal = record['local'] == true || rawId.startsWith('local:');
+    if (isLocal
+        ? !RegExp(r'^local:[a-f0-9]{64}$').hasMatch(rawId)
+        : !RegExp(r'^\d+$').hasMatch(rawId)) {
       return null;
     }
     final artists = record['ar'] ?? record['artists'];
@@ -214,7 +223,7 @@ class StudioTrack {
         ? ArtistCredit.identifier(source['upload'])
         : null;
     return StudioTrack(
-      id: 'cloud:${record['id']}',
+      id: isLocal ? rawId : 'cloud:$rawId',
       title: record['name'],
       artist: credits.map((item) => item.name).join(' / '),
       credits: credits,

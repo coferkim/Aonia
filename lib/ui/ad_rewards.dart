@@ -7,15 +7,10 @@ import '../features/service.dart';
 import '../studio/controller.dart';
 import 'design.dart';
 import 'feature_layout.dart';
-import 'security_verify.dart';
 import 'social_widgets.dart';
 
 class FreeListenBanner extends StatefulWidget {
-  const FreeListenBanner({
-    super.key,
-    required this.studio,
-    required this.uid,
-  });
+  const FreeListenBanner({super.key, required this.studio, required this.uid});
   final StudioController studio;
   final String uid;
 
@@ -45,11 +40,7 @@ class _FreeListenBannerState extends State<FreeListenBanner> {
   Future<void> _open() async {
     await openSocial(
       context,
-      AdRewardPage(
-        studio: widget.studio,
-        uid: widget.uid,
-        onClaimed: _refresh,
-      ),
+      AdRewardPage(studio: widget.studio, uid: widget.uid, onClaimed: _refresh),
     );
     if (mounted) _refresh();
   }
@@ -98,17 +89,10 @@ class _FreeListenBannerState extends State<FreeListenBanner> {
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        '免费听歌时长',
-                        style: type(15, weight: FontWeight.w700),
-                      ),
+                      Text('免费听歌时长', style: type(15, weight: FontWeight.w700)),
                       if (loading)
                         const SkeletonShimmer(
-                          child: SkeletonBone(
-                            width: 64,
-                            height: 16,
-                            radius: 8,
-                          ),
+                          child: SkeletonBone(width: 64, height: 16, radius: 8),
                         )
                       else if (info != null)
                         Container(
@@ -229,7 +213,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
     }
   }
 
-  Future<void> _loadAd({bool initial = false, bool allowVerify = true}) async {
+  Future<void> _loadAd({bool initial = false}) async {
     _countdown?.cancel();
     if (!initial && mounted) {
       setState(() {
@@ -258,22 +242,6 @@ class _AdRewardPageState extends State<AdRewardPage> {
           setState(() => _secondsLeft--);
         }
       });
-    } on AdSecurityChallengeFailure catch (failure) {
-      if (allowVerify && mounted) {
-        setState(() => _loadingAd = false);
-        final verified = await presentSecurityVerification(
-          context,
-          widget.studio,
-          failure.challenge,
-        );
-        if (verified && mounted) {
-          await _loadAd(allowVerify: false);
-          return;
-        }
-      }
-      if (mounted) {
-        setState(() => _error = failure.message);
-      }
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -287,7 +255,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
     }
   }
 
-  Future<void> _claim({bool allowVerify = true}) async {
+  Future<void> _claim() async {
     final offer = _offer;
     final exposure = _exposureTime;
     if (offer == null || exposure == null || _claiming || _secondsLeft > 0) {
@@ -308,22 +276,6 @@ class _AdRewardPageState extends State<AdRewardPage> {
       widget.studio.notifyUser(message);
       widget.onClaimed?.call();
       await _loadStatus();
-    } on AdSecurityChallengeFailure catch (failure) {
-      if (allowVerify && mounted) {
-        setState(() => _claiming = false);
-        final verified = await presentSecurityVerification(
-          context,
-          widget.studio,
-          failure.challenge,
-        );
-        if (verified && mounted) {
-          await _claim(allowVerify: false);
-          return;
-        }
-      }
-      if (mounted) {
-        setState(() => _error = failure.message);
-      }
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -368,7 +320,9 @@ class _AdRewardPageState extends State<AdRewardPage> {
             decoration: BoxDecoration(
               color: colors.surface.withValues(alpha: colors.dark ? .72 : .88),
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: colors.high ? colors.line : colors.rule),
+              border: Border.all(
+                color: colors.high ? colors.line : colors.rule,
+              ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,7 +344,11 @@ class _AdRewardPageState extends State<AdRewardPage> {
                       const SizedBox(height: 4),
                       if (_loadingStatus && _status == null)
                         const SkeletonShimmer(
-                          child: SkeletonBone(width: 110, height: 18, radius: 6),
+                          child: SkeletonBone(
+                            width: 110,
+                            height: 18,
+                            radius: 6,
+                          ),
                         )
                       else
                         Wrap(
@@ -403,12 +361,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
                               key: const ValueKey('ad-remaining-label'),
                               style: type(18, weight: FontWeight.w700),
                             ),
-                            if (_status?.upperLimit == true)
-                              Text(
-                                '今日已达上限',
-                                style: type(12, color: colors.muted),
-                              )
-                            else if (_status?.remainingCount case final int left)
+                            if (_status?.remainingCount case final int left)
                               Text(
                                 '今日还可领 $left 次',
                                 style: type(12, color: colors.muted),
@@ -427,7 +380,9 @@ class _AdRewardPageState extends State<AdRewardPage> {
             decoration: BoxDecoration(
               color: colors.surface.withValues(alpha: colors.dark ? .76 : .92),
               borderRadius: BorderRadius.circular(26),
-              border: Border.all(color: colors.high ? colors.line : colors.rule),
+              border: Border.all(
+                color: colors.high ? colors.line : colors.rule,
+              ),
             ),
             child: softSwap(
               context,
@@ -622,10 +577,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
                         ),
                         if (_error != null) ...[
                           const SizedBox(height: 10),
-                          Text(
-                            _error!,
-                            style: type(13, color: colors.error),
-                          ),
+                          Text(_error!, style: type(13, color: colors.error)),
                         ],
                       ],
                     ),

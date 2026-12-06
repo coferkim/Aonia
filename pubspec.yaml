@@ -52,6 +52,7 @@ dependencies:
   audio_service: ^0.18.19
   aonia_android:
     path: packages/aonia_android
+  gbk_codec: ^0.4.0
 
 dev_dependencies:
   flutter_test:

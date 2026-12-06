@@ -13,7 +13,7 @@ export 'update_package.dart' show UpdatePlatform, DownloadRoute, TransferPhase;
 
 const appVersion = String.fromEnvironment(
   'FLUTTER_BUILD_NAME',
-  defaultValue: '1.6.2',
+  defaultValue: '1.6.0',
 );
 const releasesPage = 'https://github.com/coferkim/Aonia/releases/latest';
 final _latest = Uri.https(
@@ -76,15 +76,8 @@ class ReleaseSource {
   }
 
   Future<UpdateAsset> asset(String version, UpdatePlatform platform) async {
-    final candidates = [
-      platform,
-      if (platform.isAndroid && platform != UpdatePlatform.android)
-        UpdatePlatform.android,
-    ];
-    for (final candidate in candidates) {
-      final cached = _assets[candidate];
-      if (cached != null && cached.version == version) return cached;
-    }
+    final cached = _assets[platform];
+    if (cached != null && cached.version == version) return cached;
     if (StableVersion.parse(version)?.toString() != version) {
       throw const UpdateFailure('无效的更新版本');
     }
@@ -97,22 +90,20 @@ class ReleaseSource {
         .timeout(const Duration(seconds: 12));
     if (response.statusCode == 200) {
       final page = html.parse(utf8.decode(await _read(response)));
-      for (final candidate in candidates) {
-        final name = candidate.filename;
-        for (final row in page.querySelectorAll('li')) {
-          final link = row.querySelector('a[href]');
-          if (link?.attributes['href'] !=
-              '/coferkim/Aonia/releases/download/v$version/$name') {
-            continue;
-          }
-          final digest = row
-              .querySelector(
-                'clipboard-copy[aria-label="Copy to clipboard digest for $name"]',
-              )
-              ?.attributes['value'];
-          final entry = UpdateAsset.parse(candidate, version, digest);
-          if (entry != null) return _assets[candidate] = entry;
+      final name = platform.filename;
+      for (final row in page.querySelectorAll('li')) {
+        final link = row.querySelector('a[href]');
+        if (link?.attributes['href'] !=
+            '/coferkim/Aonia/releases/download/v$version/$name') {
+          continue;
         }
+        final digest = row
+            .querySelector(
+              'clipboard-copy[aria-label="Copy to clipboard digest for $name"]',
+            )
+            ?.attributes['value'];
+        final entry = UpdateAsset.parse(platform, version, digest);
+        if (entry != null) return _assets[platform] = entry;
       }
     } else {
       await response.stream.listen((_) {}).cancel();

@@ -25,6 +25,7 @@ import 'ui/playlist_tools.dart';
 import 'ui/room_destination.dart';
 import 'ui/sidebar_chrome.dart';
 import 'ui/listening_shelves_page.dart';
+import 'ui/local_music_page.dart';
 import 'ui/window_chrome.dart';
 import 'ui/floating_player.dart';
 import 'ui/playback_shortcuts.dart';
@@ -346,13 +347,13 @@ class _ListeningRoomState extends State<_ListeningRoom>
                     curve: cleanEase,
                     builder: (context, morph, _) {
                       final railWidth = sidebarWidth(size.width);
-                      final railHeight = (size.height * .34).clamp(
-                        164.0,
-                        222.0,
-                      );
                       final brandInCaption = BrandInCaption.of(context);
                       final brandSpace = brandInCaption ? 0.0 : 44.0;
                       final railTop = 73.0 + brandSpace;
+                      final railHeight = (size.height * .34).clamp(
+                        164.0,
+                        40.0 * RoomDestination.desktop.length + 42.0,
+                      );
                       final desktopItems = morph >= .5;
                       final destinations = desktopItems
                           ? RoomDestination.desktop
@@ -476,6 +477,25 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                                 ),
                                                               ),
                                                             ),
+                                                      showHeading:
+                                                          !desktopItems,
+                                                    ),
+                                                  RoomDestination.local =>
+                                                    LocalMusicPage(
+                                                      key: ValueKey(
+                                                        'local-${studio.accountRevision}',
+                                                      ),
+                                                      studio: studio,
+                                                      showHeading:
+                                                          !desktopItems,
+                                                    ),
+                                                  RoomDestination.localLiked =>
+                                                    LocalMusicPage(
+                                                      key: ValueKey(
+                                                        'local-liked-${studio.accountRevision}',
+                                                      ),
+                                                      studio: studio,
+                                                      favorites: true,
                                                       showHeading:
                                                           !desktopItems,
                                                     ),

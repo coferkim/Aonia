@@ -75,7 +75,8 @@ class _AmbientMotionState extends State<AmbientMotion>
         if (periodUs <= 0) return;
         final start = phase.value;
         _timer = Timer.periodic(step, (clock) {
-          phase.value = (start + clock.tick * step.inMicroseconds / periodUs) % 1.0;
+          phase.value =
+              (start + clock.tick * step.inMicroseconds / periodUs) % 1.0;
         });
       }
     } else {

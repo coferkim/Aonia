@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../library/fx_audio.dart';
+import '../library/local_music_library.dart';
 import '../library/local_player.dart';
 import '../features/social.dart';
 import 'accounts.dart';
@@ -98,7 +99,6 @@ class StudioController extends ChangeNotifier {
         speed: speed,
         fx: fxPreset,
         fxIntensity: fxIntensity,
-        volume: volume.value,
       );
     } on Exception {
       if (!_closed && notice != '播放记录未能保存') _say('播放记录未能保存');
@@ -151,6 +151,29 @@ class StudioController extends ChangeNotifier {
     if (_closed) return;
     _library = null;
     libraryRevision.value++;
+  }
+
+  /// 本机曲库；仅在底层为 NativeStudio 且已挂载时可用。
+  LocalMusicLibrary? get localLibrary =>
+      backend is NativeStudio ? (backend as NativeStudio).localLibrary : null;
+
+  /// 本地曲库或本地歌单集合发生变化后调用，复用云端歌单刷新信号。
+  void localLibraryChanged() {
+    unawaited(refreshLocalFavorites());
+    refreshLibrary();
+  }
+
+  Future<void> refreshLocalFavorites() async {
+    final library = localLibrary;
+    if (library == null || _closed) return;
+    try {
+      localFavoriteIds = {
+        for (final track in await library.tracks(favoritesOnly: true)) track.id,
+      };
+    } catch (_) {
+      return;
+    }
+    if (!_closed) _changed();
   }
 
   void refreshAccount({bool syncAccounts = true}) {
@@ -326,6 +349,7 @@ class StudioController extends ChangeNotifier {
       }
     }
   }
+
   Duration? _cachePosition;
   Duration _heard = Duration.zero;
   bool _cacheSeeking = false;
@@ -380,13 +404,11 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> _applyVolume() async {
-    var changed = false;
     while (!_closed && volume.value != _appliedVolume) {
       final target = volume.value;
       try {
         await backend.output.setVolume(target);
         _appliedVolume = target;
-        changed = true;
       } catch (_) {
         if (!_closed) {
           volume.value = _appliedVolume;
@@ -395,7 +417,6 @@ class StudioController extends ChangeNotifier {
         return;
       }
     }
-    if (changed && !_closed) unawaited(flush());
   }
 
   final timeline = ValueNotifier<Timeline>((
@@ -405,6 +426,7 @@ class StudioController extends ChangeNotifier {
   final _events = <StreamSubscription<dynamic>>[];
   List<StudioTrack> queue = [];
   Set<String> cloudFavoriteIds = {};
+  Set<String> localFavoriteIds = {};
   StudioTrack? current;
   PlaybackPhase phase = PlaybackPhase.stopped;
   bool ready = false, _closed = false;
@@ -465,7 +487,9 @@ class StudioController extends ChangeNotifier {
       rethrow;
     }
   });
-  bool liked(StudioTrack track) => cloudFavoriteIds.contains(track.id);
+  bool liked(StudioTrack track) =>
+      cloudFavoriteIds.contains(track.id) ||
+      localFavoriteIds.contains(track.id);
   int _likesRevision = 0, _likeEdits = 0;
   int get accountRevision => _likesRevision;
   Future<bool>? _likeSync;
@@ -552,13 +576,6 @@ class StudioController extends ChangeNotifier {
       if (fxPreset != 0 && backend.output is AudioFxOutput) {
         (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
       }
-      volume.value = state.volume;
-      if (state.volume != _appliedVolume) {
-        try {
-          await backend.output.setVolume(state.volume);
-          _appliedVolume = state.volume;
-        } catch (_) {}
-      }
       queue = List.unmodifiable(state.queue);
       current = state.current;
       if (current != null) {
@@ -573,6 +590,7 @@ class StudioController extends ChangeNotifier {
       unawaited(together.start());
     }
     unawaited(_syncLikes());
+    unawaited(refreshLocalFavorites());
     _prefetchSpatial();
     _changed();
   }
@@ -580,7 +598,26 @@ class StudioController extends ChangeNotifier {
   Future<void> toggleFavorite(StudioTrack track) {
     final revision = _likesRevision;
     return _writes = _writes.then((_) async {
-      if (_closed || revision != _likesRevision) return;
+      if (_closed) return;
+      if (track.isLocal) {
+        try {
+          final next = !liked(track);
+          await backend.favorite(track, next);
+          if (_closed) return;
+          if (next) {
+            localFavoriteIds.add(track.id);
+          } else {
+            localFavoriteIds.remove(track.id);
+          }
+          _changed();
+        } on StudioError catch (error) {
+          _say(error.message);
+        } catch (_) {
+          _say('未能保存收藏');
+        }
+        return;
+      }
+      if (revision != _likesRevision) return;
       try {
         if (!await _syncLikes()) throw const StudioError('未能读取喜欢列表，请重试');
         if (_closed || revision != _likesRevision) return;
@@ -997,13 +1034,14 @@ class StudioController extends ChangeNotifier {
     for (final subscription in _events) {
       unawaited(subscription.cancel());
     }
-    _shutdown = Future.wait<void>([
-      saved,
-      accountWrites,
-      _commands,
-      _writes,
-      ?_volumeWrite,
-    ]).then((_) async {
+    _shutdown =
+        Future.wait<void>([
+          saved,
+          accountWrites,
+          _commands,
+          _writes,
+          ?_volumeWrite,
+        ]).then((_) async {
           await _backgroundTasks;
           await recentHistory.settled;
           await backend.close();

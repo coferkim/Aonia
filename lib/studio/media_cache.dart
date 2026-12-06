@@ -45,11 +45,8 @@ class MediaCache {
     512 * mib,
     1024 * mib,
     2048 * mib,
-    3072 * mib,
-    4096 * mib,
-    5120 * mib,
   ];
-  static const defaultLimit = 2048 * mib;
+  static const defaultLimit = 512 * mib;
   static const _automaticFile = 32 * mib;
   static const _networkInterval = Duration(seconds: 3);
   static const _retryInterval = Duration(minutes: 2);

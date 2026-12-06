@@ -13,21 +13,14 @@ import '../studio/storage.dart';
 import 'windows_install.dart';
 
 enum UpdatePlatform {
-  androidArm64('Aonia-Android-arm64-v8a.apk', 'pending.apk'),
-  androidArm('Aonia-Android-armeabi-v7a.apk', 'pending.apk'),
   android('Aonia-Android.apk', 'pending.apk'),
   windows('Aonia-Windows-x64.zip', 'pending.zip'),
   windowsArm64('Aonia-Windows-arm64.zip', 'pending-arm64.zip');
 
   const UpdatePlatform(this.filename, this.cacheName);
   final String filename, cacheName;
-  bool get isAndroid =>
-      this == android || this == androidArm64 || this == androidArm;
-  bool get isWindows => this == windows || this == windowsArm64;
   static UpdatePlatform? get current => switch (Abi.current()) {
-    Abi.androidArm64 => androidArm64,
-    Abi.androidArm => androidArm,
-    Abi.androidX64 => android,
+    Abi.androidArm || Abi.androidArm64 || Abi.androidX64 => android,
     Abi.windowsX64 => windows,
     Abi.windowsArm64 => windowsArm64,
     _ => null,
@@ -40,7 +33,7 @@ enum DownloadRoute {
 
   const DownloadRoute(this.label);
   final String label;
-  static const mirrorHost = 'gh-proxy.com';
+  static const mirrorHost = 'gh-proxy.org';
   Uri resolve(Uri official) => this == DownloadRoute.official
       ? official
       : Uri.parse('https://$mirrorHost/$official');
@@ -98,9 +91,7 @@ Future<void> _apply(UpdateAsset asset, File file) async {
   switch (asset.platform) {
     case UpdatePlatform.windows || UpdatePlatform.windowsArm64:
       await applyWindowsUpdate(file, asset.version);
-    case UpdatePlatform.android ||
-        UpdatePlatform.androidArm64 ||
-        UpdatePlatform.androidArm:
+    case UpdatePlatform.android:
       await const MethodChannel('aonia/update')
           .invokeMethod<void>('install', {'version': asset.version});
   }

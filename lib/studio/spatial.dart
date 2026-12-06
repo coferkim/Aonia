@@ -65,13 +65,7 @@ class SpatialProcessor extends ChangeNotifier {
     if (!_tools()) return null;
     final target = _file(remoteId, level);
     if (await _valid(target)) return target;
-    return _enqueue(
-      remoteId,
-      level,
-      source,
-      url,
-      priority: true,
-    ).done.future;
+    return _enqueue(remoteId, level, source, url, priority: true).done.future;
   }
 
   /// 后台预补算：只入队，不等待。
@@ -163,7 +157,9 @@ class SpatialProcessor extends ChangeNotifier {
       String? input = await job.source();
       if (input == null) {
         final address = Uri.parse(await job.url());
-        temporary = File('${_cache.path}${Platform.pathSeparator}${job.key}.download');
+        temporary = File(
+          '${_cache.path}${Platform.pathSeparator}${job.key}.download',
+        );
         await _download(address, temporary);
         input = temporary.path;
       }

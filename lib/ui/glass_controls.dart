@@ -127,7 +127,8 @@ class _GlassInputState extends State<GlassInput> {
   @override
   void didUpdateWidget(GlassInput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.enabled != widget.enabled || oldWidget.focusNode != widget.focusNode) {
+    if (oldWidget.enabled != widget.enabled ||
+        oldWidget.focusNode != widget.focusNode) {
       focus.canRequestFocus = widget.enabled;
     }
   }

@@ -28,7 +28,6 @@ add_executable(${BINARY_NAME} WIN32
   "fx_player.cpp"
   "flutter_window.cpp"
   "recognition.cpp"
-  "verify_webview.cpp"
   "playback_capture.cpp"
   "media_session.cpp"
   "taskbar_player.cpp"

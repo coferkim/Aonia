@@ -64,9 +64,13 @@ class NativeStudio
     this.output, {
     this.online,
     this.memory,
+    LocalMusicLibrary? library,
     AlbumArtCache? albumArt,
     Future<bool> Function()? unmetered,
-  }) : _art = albumArt ?? AlbumArtCache(directory) {
+  }) : _art = albumArt ?? AlbumArtCache(directory),
+       localLibrary = library {
+    // 后台清理旧版本复制入库遗留的音频副本（源文件仍在时删副本），不阻塞启动
+    library?.pruneCopies();
     mediaCache = MediaCache(
       directory,
       (endpoint, parameters) => _cloud.call(endpoint, parameters),
@@ -79,6 +83,7 @@ class NativeStudio
   final AudioOutput output;
   final NeteaseMusic Function()? online;
   final PlaybackMemory? memory;
+  final LocalMusicLibrary? localLibrary;
   void Function()? onSignedOut;
   final AlbumArtCache _art;
   @override
@@ -90,6 +95,7 @@ class NativeStudio
       online?.call() ??
       NeteaseMusic(
         offline: false,
+        library: localLibrary,
         verification: (_) async => Zone.current[_verificationKey] as String?,
       );
 
@@ -125,6 +131,13 @@ class NativeStudio
 
   @override
   Future<void> favorite(StudioTrack track, bool liked) async {
+    if (track.isLocal) {
+      final library = localLibrary;
+      if (library == null || !await library.setFavorite(track.id, liked)) {
+        throw const StudioError('本地歌曲不存在');
+      }
+      return;
+    }
     final api = SocialApi(_cloud.call);
     try {
       final user = await api.me();
@@ -161,6 +174,21 @@ class NativeStudio
     String level, {
     bool requireMatch = false,
   }) async {
+    if (track.isLocal) {
+      final library = localLibrary;
+      Uri? uri;
+      if (library != null) {
+        final local = await library.track(track.id);
+        if (local != null) uri = await library.audioUri(local);
+      }
+      if (uri == null) throw const UnavailableTrack();
+      await output.playFile(File.fromUri(uri));
+      streamLevel = null;
+      trial = false;
+      trialDuration = null;
+      _streamTrack = _streamScope = null;
+      return;
+    }
     final processed = requireMatch ? null : await _spatialTrack(track, level);
     if (processed != null) {
       try {
@@ -230,6 +258,7 @@ class NativeStudio
     final processor = spatial;
     if (!processor.enabled) return;
     for (final track in tracks) {
+      if (track.isLocal) continue;
       processor.prefetch(
         remoteId: track.remoteId,
         level: level,
@@ -239,9 +268,7 @@ class NativeStudio
     }
   }
 
-  Future<
-    ({Uri url, String? level, bool preview, Duration? trialDuration})
-  >
+  Future<({Uri url, String? level, bool preview, Duration? trialDuration})>
   _playbackSource(StudioTrack track, String level) async {
     final entries = _body(
       await _cloud.playbackUrl(track.remoteId, level: level),
@@ -298,6 +325,12 @@ class NativeStudio
 
   @override
   Future<String> lyrics(StudioTrack track) async {
+    if (track.isLocal) {
+      final library = localLibrary;
+      return library == null
+          ? ''
+          : (await library.track(track.id))?.lyrics ?? '';
+    }
     final source = track.cloudLyricSource;
     if (source == null) {
       return _lyricText(_body(await _cloud.lyrics(track.remoteId)));
@@ -354,24 +387,34 @@ class NativeStudio
   }
 
   @override
-  Future<Uri?> artwork(StudioTrack track, {bool online = true}) => _art.resolve(
-    track.id,
-    track.art,
-    download: online,
-    missingUrl: () async {
-      final records = _body(
-        await _cloud.call(NeteaseEndpoint.songDetail, {'ids': track.remoteId}),
-      )['songs'];
-      return records is List
-          ? records
-                .map(StudioTrack.fromCloud)
-                .whereType<StudioTrack>()
-                .where((song) => song.id == track.id)
-                .firstOrNull
-                ?.art
-          : null;
-    },
-  );
+  Future<Uri?> artwork(StudioTrack track, {bool online = true}) async {
+    if (track.isLocal) {
+      final library = localLibrary;
+      return library == null
+          ? null
+          : await (await library.track(track.id))?.artwork();
+    }
+    return _art.resolve(
+      track.id,
+      track.art,
+      download: online,
+      missingUrl: () async {
+        final records = _body(
+          await _cloud.call(NeteaseEndpoint.songDetail, {
+            'ids': track.remoteId,
+          }),
+        )['songs'];
+        return records is List
+            ? records
+                  .map(StudioTrack.fromCloud)
+                  .whereType<StudioTrack>()
+                  .where((song) => song.id == track.id)
+                  .firstOrNull
+                  ?.art
+            : null;
+      },
+    );
+  }
 
   @override
   Future<void> close() async {
@@ -400,15 +443,14 @@ class UnavailableTrack extends StudioError {
 
 Future<NativeStudio> openStudio({Directory? storage}) async {
   final directory = storage ?? await getApplicationSupportDirectory();
-  // Windows 与 Android 优先走内嵌实时音效播放引擎，不可用时回退系统播放器
-  final AudioOutput output =
-      FfiAudioOutput.tryCreate() ??
-      await AndroidFxAudioOutput.tryCreate() ??
-      NativeAudioOutput();
   final studio = NativeStudio(
     directory,
-    output,
+    // Windows 走内嵌实时音效播放引擎，失败时回退系统播放器
+    FfiAudioOutput.tryCreate() ?? NativeAudioOutput(),
     memory: PlaybackMemory(directory),
+    library: LocalMusicLibrary(
+      Directory.fromUri(directory.absolute.uri.resolve('music/')),
+    ),
   );
   try {
     await studio.mediaCache.restoreLimit();

@@ -465,15 +465,6 @@ Future<Json> _adGet(ModuleContext context, Json query) async {
           reqId = whenFalsy(field(field(ad, "adExtMap"), "req_id"), () => "");
         }
       }
-      if (truth(whenTruthy(!truth(reqId), () => field(ad, "extJson")))) {
-        try {
-          dynamic ext = decodeWireJson(field(ad, "extJson"));
-          reqId = whenFalsy(
-            field(field(ext, "contextInfo"), "req_id"),
-            () => "",
-          );
-        } catch (_) {}
-      }
       if (truth(
         whenTruthy(
           !truth(reqId),
@@ -484,6 +475,15 @@ Future<Json> _adGet(ModuleContext context, Json query) async {
       }
       if (truth(whenTruthy(!truth(reqId), () => field(ad, "reqId")))) {
         reqId = field(ad, "reqId");
+      }
+      if (truth(whenTruthy(!truth(reqId), () => field(ad, "extJson")))) {
+        try {
+          dynamic ext = decodeWireJson(field(ad, "extJson"));
+          reqId = whenFalsy(
+            field(field(ext, "contextInfo"), "req_id"),
+            () => "",
+          );
+        } catch (_) {}
       }
     }
   } catch (_) {}

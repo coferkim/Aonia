@@ -349,9 +349,8 @@ class AccountManager extends ChangeNotifier {
     Membership? membership = knownMembership;
     if (fetchMembership && membership == null) {
       try {
-        membership = await SocialApi(
-          _studio.backend.runFeature,
-        ).membership(user.id);
+        membership = await SocialApi(_studio.backend.runFeature)
+            .membership(user.id);
       } catch (_) {}
     }
     if (_closed) return null;

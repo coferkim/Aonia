@@ -60,23 +60,13 @@ class NavLens extends CustomPainter {
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
         );
       }
-      // Subtle luminous glass outer halo around both the rail and active lens.
-      canvas.drawRRect(
-        capsule,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = rail ? 2.4 : 2.8
-          ..color = (colors.dark ? colors.accent : white).withValues(
-            alpha: colors.dark ? (rail ? .22 : .28) : (rail ? .48 : .58),
-          )
-          ..maskFilter = MaskFilter.blur(BlurStyle.outer, rail ? 9 : 11),
-      );
       canvas.restore();
     }
-    final fallbackFill = colors.surface.withValues(
-      alpha: colors.dark ? (rail ? .34 : .32) : (rail ? .14 : .22),
+    final fill = colors.surface.withValues(
+      alpha: colors.dark ? (rail ? .48 : .43) : (rail ? .46 : .58),
     );
     if (!colors.high && pixels != null && program != null) {
+      canvas.drawRRect(capsule, Paint()..color = fill);
       final sampleOrigin =
           origin ??
           (rail ? NavGeometry.rail(width) : frame.lens).topLeft +
@@ -98,11 +88,10 @@ class NavLens extends CustomPainter {
         Paint()
           ..color = colors.high
               ? (rail ? colors.surface : colors.accentWash)
-              : fallbackFill,
+              : fill,
       );
     }
     if (!colors.high) {
-      // Crystal-clear specular highlight & subtle bottom caustic glow (zero white wash).
       canvas.drawRRect(
         capsule,
         Paint()
@@ -111,24 +100,22 @@ class NavLens extends CustomPainter {
             end: Alignment.bottomRight,
             colors: [
               white.withValues(
-                alpha: (rail ? .14 : .24) + .08 * contact.clamp(0.0, 1.0),
+                alpha: (rail ? .085 : .20) + .07 * contact.clamp(0.0, 1.0),
               ),
-              white.withValues(alpha: 0),
-              white.withValues(alpha: 0),
-              (rail ? white : colors.accent).withValues(
-                alpha: rail ? (colors.dark ? .08 : .14) : .11,
+              white.withValues(alpha: .018),
+              (rail ? colors.ink : colors.accent).withValues(
+                alpha: rail ? .035 : .075,
               ),
             ],
-            stops: const [0, .28, .72, 1],
+            stops: const [0, .48, 1],
           ).createShader(rect),
       );
     }
-    // Prismatic liquid glass edge rim (specular + subtle cyan/rose dispersion).
     canvas.drawRRect(
       capsule,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = colors.high ? 1.7 : (rail ? 1.25 : 1.55)
+        ..strokeWidth = colors.high ? 1.7 : (rail ? 1 : 1.45)
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -138,16 +125,11 @@ class NavLens extends CustomPainter {
                   rail ? colors.ink : colors.accent,
                 ]
               : [
-                  white.withValues(alpha: colors.dark ? .52 : .94),
-                  const Color(0xff9be7ff).withValues(
-                    alpha: colors.dark ? (rail ? .26 : .34) : (rail ? .42 : .50),
-                  ),
-                  const Color(0xffffb3d9).withValues(
-                    alpha: colors.dark ? (rail ? .22 : .28) : (rail ? .34 : .42),
-                  ),
-                  white.withValues(alpha: colors.dark ? .36 : .78),
+                  white.withValues(alpha: colors.dark ? .44 : .90),
+                  white.withValues(alpha: rail ? .14 : .28),
+                  colors.ink.withValues(alpha: rail ? .08 : .12),
+                  white.withValues(alpha: colors.dark ? .22 : .64),
                 ],
-          stops: colors.high ? null : const [0, .34, .68, 1],
         ).createShader(rect),
     );
   }

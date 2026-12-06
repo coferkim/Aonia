@@ -135,16 +135,16 @@ class _ShelfTileState extends State<ShelfTile>
               duration: motionTime(context, 220),
               curve: cleanEase,
               tween: Tween(end: _hovered && !reduced ? 1 : 0),
-              builder: (_, lift, child) => Transform.scale(
-                scale: 1 + .042 * lift,
-                child: child,
-              ),
+              builder: (_, lift, child) =>
+                  Transform.scale(scale: 1 + .042 * lift, child: child),
               child: AnimatedContainer(
                 duration: motionTime(context, 220),
                 curve: cleanEase,
                 decoration: BoxDecoration(
                   color: _hovered
-                      ? colors.surface.withValues(alpha: colors.dark ? .80 : .94)
+                      ? colors.surface.withValues(
+                          alpha: colors.dark ? .80 : .94,
+                        )
                       : colors.surface.withValues(alpha: 0),
                   borderRadius: cardRadius,
                   border: Border.all(
@@ -267,11 +267,7 @@ class _ShelfTileState extends State<ShelfTile>
 }
 
 class _CoverGridCell extends StatefulWidget {
-  const _CoverGridCell({
-    super.key,
-    required this.pointer,
-    required this.child,
-  });
+  const _CoverGridCell({super.key, required this.pointer, required this.child});
   final ValueNotifier<Offset?> pointer;
   final Widget child;
 
@@ -322,7 +318,10 @@ class _CoverGridCellState extends State<_CoverGridCell>
       final box = context.findRenderObject() as RenderBox?;
       if (box != null && box.attached && box.hasSize) {
         final center = box.localToGlobal(box.size.center(Offset.zero));
-        final radius = math.max(1.0, math.max(box.size.width, box.size.height) * .55);
+        final radius = math.max(
+          1.0,
+          math.max(box.size.width, box.size.height) * .55,
+        );
         final u = (cursor.dx - center.dx) / radius;
         final v = (cursor.dy - center.dy) / radius;
         final d2 = u * u + v * v;

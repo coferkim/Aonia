@@ -658,16 +658,14 @@ class _TooltipOverlayState extends State<_TooltipOverlay>
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xff0b0d14).withValues(
-                            alpha: colors.dark ? .38 : .18,
-                          ),
+                          color: const Color(0xff0b0d14)
+                              .withValues(alpha: colors.dark ? .38 : .18),
                           blurRadius: 16,
                           offset: const Offset(0, 6),
                         ),
                         BoxShadow(
-                          color: const Color(0xff0b0d14).withValues(
-                            alpha: colors.dark ? .18 : .08,
-                          ),
+                          color: const Color(0xff0b0d14)
+                              .withValues(alpha: colors.dark ? .18 : .08),
                           blurRadius: 4,
                           offset: const Offset(0, 1),
                         ),

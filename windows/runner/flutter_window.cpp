@@ -1,7 +1,6 @@
 #include "flutter_window.h"
 #include "account_protection.h"
 #include "recognition.h"
-#include "verify_webview.h"
 
 #include <optional>
 #include <algorithm>
@@ -34,6 +33,19 @@ struct ParentWindow {
   HWND window;
 };
 
+const wchar_t* PlayerEdgeClass() {
+  static bool registered = false;
+  if (!registered) {
+    WNDCLASS edge{};
+    edge.lpfnWndProc = DefWindowProc;
+    edge.hInstance = GetModuleHandle(nullptr);
+    edge.lpszClassName = L"AoniaPlayerEdge";
+    RegisterClass(&edge);
+    registered = true;
+  }
+  return L"AoniaPlayerEdge";
+}
+
 BOOL CALLBACK FindParentWindow(HWND window, LPARAM data) {
   auto parent = reinterpret_cast<ParentWindow*>(data);
   DWORD pid = 0;
@@ -52,8 +64,8 @@ void PositionPlayer(HWND window, DWORD parent_pid) {
   RECT frame = area;
   if (parent.window && !IsIconic(parent.window)) GetWindowRect(parent.window, &frame);
   const auto dpi = GetDpiForWindow(parent.window ? parent.window : window);
-  const LONG width = std::min<LONG>(area.right - area.left, MulDiv(520, dpi, 96));
-  const LONG height = std::min<LONG>(area.bottom - area.top, MulDiv(192, dpi, 96));
+  const LONG width = std::min<LONG>(area.right - area.left, MulDiv(560, dpi, 96));
+  const LONG height = std::min<LONG>(area.bottom - area.top, MulDiv(212, dpi, 96));
   const LONG left = std::clamp((frame.left + frame.right - width) / 2, area.left, area.right - width);
   const LONG top = std::clamp((frame.top + frame.bottom - height) / 2, area.top, area.bottom - height);
   SetWindowPos(window, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE);
@@ -73,7 +85,6 @@ LRESULT PlayerResizeEdge(HWND window, LPARAM location) {
 
 LRESULT CALLBACK PlayerViewProc(HWND view, UINT message, WPARAM wparam, LPARAM lparam,
                                 UINT_PTR subclass, DWORD_PTR floating) {
-  if (floating && message == WM_ERASEBKGND) return 1;
   if (message == WM_NCHITTEST) {
     const HWND parent = GetParent(view);
     const LRESULT edge = PlayerResizeEdge(parent, lparam);
@@ -98,58 +109,6 @@ int MonitorRefreshRate(HWND window) {
   }
   return std::clamp<int>(static_cast<int>(mode.dmDisplayFrequency), 60, 480);
 }
-
-struct WindowAccentPolicy {
-  int accent_state;
-  int accent_flags;
-  uint32_t gradient_color;  // ABGR
-  int animation_id;
-};
-
-struct WindowCompositionAttribData {
-  int attrib;
-  PVOID data;
-  SIZE_T size;
-};
-
-using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
-
-// Configures true per-pixel alpha transparency for the floating player so
-// underlying windows/desktop content remains live and visible even when
-// unfocused, with Flutter painting arbitrary smooth pill corners up to
-// height / 2 (exact semicircles at minimum height).
-bool EnableTransparentGlassWindow(HWND window, bool dark) {
-  const MARGINS margins{-1, -1, -1, -1};
-  DwmExtendFrameIntoClientArea(window, &margins);
-
-  constexpr DWORD kUseImmersiveDarkMode = 20;
-  constexpr DWORD kWindowCornerPreference = 33;
-  constexpr DWORD kBorderColor = 34;
-  constexpr DWORD kSystemBackdropType = 38;
-  constexpr DWORD kCornerDoNotRound = 1;  // Let Flutter render large pill AA corners
-  constexpr DWORD kNoBorder = 0xfffffffe; // DWMWA_COLOR_NONE
-  constexpr DWORD kBackdropNone = 1;      // Avoid Win11 opaque inactive fallback
-
-  const BOOL dark_attr = dark ? TRUE : FALSE;
-  DwmSetWindowAttribute(window, kUseImmersiveDarkMode, &dark_attr, sizeof(dark_attr));
-  DwmSetWindowAttribute(window, kBorderColor, &kNoBorder, sizeof(kNoBorder));
-  DwmSetWindowAttribute(window, kWindowCornerPreference, &kCornerDoNotRound, sizeof(kCornerDoNotRound));
-  DwmSetWindowAttribute(window, kSystemBackdropType, &kBackdropNone, sizeof(kBackdropNone));
-
-  // Clear any legacy accent policy so DirectComposition premultiplied alpha
-  // composites cleanly over the real desktop at 165Hz without resize flicker.
-  static const auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
-      GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
-  if (set_wca) {
-    WindowAccentPolicy policy{};
-    policy.accent_state = 2;  // ACCENT_ENABLE_TRANSPARENTGRADIENT
-    policy.accent_flags = 2;
-    policy.gradient_color = 0x00000000;  // Fully transparent backing
-    WindowCompositionAttribData data{19, &policy, sizeof(policy)};
-    set_wca(window, &data);
-  }
-  return true;
-}
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_parent)
@@ -157,37 +116,134 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_p
 
 FlutterWindow::~FlutterWindow() {}
 
-void FlutterWindow::ApplyPlayerBackdrop(HWND window) {
-  if (!player_parent_) return;
-  player_native_backdrop_ = EnableTransparentGlassWindow(window, player_dark_);
-  player_native_corner_dip_ = 44;
-}
-
 void FlutterWindow::UpdatePlayerRegion(HWND window) {
-  if (!player_parent_ || IsIconic(window)) return;
+  if (!player_corner_dip_ || IsIconic(window)) return;
   RECT bounds{};
   if (!GetWindowRect(window, &bounds)) return;
-  const LONG width = bounds.right - bounds.left;
-  const LONG height = bounds.bottom - bounds.top;
+  const LONG width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
   if (width <= 0 || height <= 0) return;
-
-  const int raw_radius = IsZoomed(window)
-      ? 0
-      : MulDiv(player_native_corner_dip_, GetDpiForWindow(window), 96);
-  const int radius = std::min<int>(raw_radius, static_cast<int>(std::min(width, height) / 2));
+  const int radius = IsZoomed(window) ? 0 : MulDiv(player_corner_dip_, GetDpiForWindow(window), 96);
   if (region_size_.cx == width && region_size_.cy == height && region_radius_ == radius) return;
-
-  HRGN region = nullptr;
-  if (radius > 0) {
-    region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-    if (!region) return;
-  }
-  if (!SetWindowRgn(window, region, IsWindowVisible(window))) {
-    if (region) DeleteObject(region);
-    return;
-  }
+  // Inset the hard clip by one physical pixel so the overlay owns the outer
+  // boundary and can render it with per-pixel alpha anti-aliasing.
+  constexpr int inset = 1;
+  const auto region = radius
+      ? CreateRoundRectRgn(inset, inset, width + 1 - inset, height + 1 - inset,
+                           radius * 2, radius * 2)
+      : nullptr;
+  if (radius && !region) return;
   region_size_ = {width, height};
   region_radius_ = radius;
+  if (!SetWindowRgn(window, region, IsWindowVisible(window))) {
+    region_radius_ = -1;
+    if (region) DeleteObject(region);
+  }
+}
+
+// Repaints the anti-aliased corner overlay. The bitmap is regenerated only
+// when geometry or edge colors change; UpdateLayeredWindow also repositions
+// the window, so this single call keeps content and placement in sync.
+void FlutterWindow::PaintPlayerOverlay(HWND window) {
+  if (!overlay_ || !player_corner_dip_ || IsIconic(window)) return;
+  RECT bounds{};
+  if (!GetWindowRect(window, &bounds)) return;
+  const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+  if (width <= 0 || height <= 0) return;
+  const int radius = IsZoomed(window) ? 0 : MulDiv(player_corner_dip_, GetDpiForWindow(window), 96);
+  if (radius <= 0) {
+    overlay_radius_ = -1;
+    if (IsWindowVisible(overlay_)) ShowWindow(overlay_, SW_HIDE);
+    return;
+  }
+  if (overlay_size_.cx != width || overlay_size_.cy != height ||
+      overlay_radius_ != radius || overlay_colors_dirty_) {
+    overlay_size_ = {width, height};
+    overlay_radius_ = radius;
+    overlay_colors_dirty_ = false;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC target = CreateCompatibleDC(screen);
+    const auto bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap || !bits) {
+      DeleteDC(target);
+      ReleaseDC(nullptr, screen);
+      return;
+    }
+    const auto previous = static_cast<HBITMAP>(SelectObject(target, bitmap));
+    const auto pixels = static_cast<uint8_t*>(bits);
+    memset(pixels, 0, static_cast<size_t>(width) * height * 4);
+    constexpr double inset = 1.5;  // overlaps the 1px-inset region, avoiding gaps
+    const double span = width + height;
+    const auto inside = [&](double x, double y, double deflate, double r) {
+      const double rx = std::clamp(x, deflate + r, width - deflate - r);
+      const double ry = std::clamp(y, deflate + r, height - deflate - r);
+      const double dx = x - rx, dy = y - ry;
+      return dx * dx + dy * dy <= r * r;
+    };
+    const double outer = std::min<double>(radius, std::min(width, height) / 2.0);
+    const double inner = std::max(.5, outer - inset);
+    for (int y = 0; y < height; ++y) {
+      const auto row = pixels + y * width * 4;
+      const auto paint_edge = [&](int x) {
+        int covered = 0, hidden = 0;
+        for (int sy = 0; sy < 4; ++sy) {
+          for (int sx = 0; sx < 4; ++sx) {
+            const double px = x + (sx + .5) / 4.0, py = y + (sy + .5) / 4.0;
+            covered += inside(px, py, 0, outer) ? 1 : 0;
+            hidden += inside(px, py, inset, inner) ? 1 : 0;
+          }
+        }
+        const int alpha = (covered - hidden) * 255 / 16;
+        if (!alpha) return;
+        const double blend = (x + y) / span;
+        const auto tint = [&](uint32_t shift) {
+          const double lo = (overlay_tl_ >> shift) & 0xff,
+                       hi = (overlay_br_ >> shift) & 0xff;
+          return static_cast<uint8_t>((lo + (hi - lo) * blend) * alpha / 255);
+        };
+        row[x * 4] = tint(0);       // blue
+        row[x * 4 + 1] = tint(8);   // green
+        row[x * 4 + 2] = tint(16);  // red
+        row[x * 4 + 3] = static_cast<uint8_t>(alpha);
+      };
+      const int corner = static_cast<int>(outer + 1);
+      const int edge = y < 2 || y >= height - 2 ? width :
+          y < corner || y >= height - corner ? corner : 2;
+      for (int x = 0; x < edge; ++x) paint_edge(x);
+      for (int x = std::max(width - edge, edge); x < width; ++x) {
+        paint_edge(x);
+      }
+    }
+    POINT position{bounds.left, bounds.top};
+    SIZE canvas{width, height};
+    POINT origin{0, 0};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(overlay_, screen, &position, &canvas, target, &origin,
+                        0, &blend, ULW_ALPHA);
+    SelectObject(target, previous);
+    DeleteObject(bitmap);
+    DeleteDC(target);
+    ReleaseDC(nullptr, screen);
+    if (!IsWindowVisible(overlay_)) ShowWindow(overlay_, SW_SHOWNOACTIVATE);
+    return;
+  }
+  TrackPlayerOverlay(window);
+}
+
+// Repositions the overlay on top of the player without touching its bitmap.
+void FlutterWindow::TrackPlayerOverlay(HWND window) {
+  if (!overlay_ || overlay_radius_ < 0 || !IsWindowVisible(overlay_)) return;
+  RECT bounds{};
+  if (!GetWindowRect(window, &bounds)) return;
+  SetWindowPos(overlay_, nullptr, bounds.left, bounds.top, 0, 0,
+               SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
 }
 
 bool FlutterWindow::OnCreate() {
@@ -198,7 +254,12 @@ bool FlutterWindow::OnCreate() {
   SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   if (player_parent_) {
-    ApplyPlayerBackdrop(GetHandle());
+    const DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
+    DwmSetWindowAttribute(GetHandle(), DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    constexpr DWORD corner_preference_attribute = 33, border_color_attribute = 34;
+    constexpr DWORD do_not_round = 1, no_border_color = 0xfffffffe;
+    DwmSetWindowAttribute(GetHandle(), corner_preference_attribute, &do_not_round, sizeof(do_not_round));
+    DwmSetWindowAttribute(GetHandle(), border_color_attribute, &no_border_color, sizeof(no_border_color));
     PositionPlayer(GetHandle(), player_parent_);
   }
   RECT frame = GetClientArea();
@@ -217,7 +278,6 @@ bool FlutterWindow::OnCreate() {
     taskbar_player_ = std::make_unique<TaskbarPlayer>(GetHandle(), flutter_controller_->engine()->messenger());
     account_channel_ = AccountProtection(flutter_controller_->engine()->messenger());
     recognition_channel_ = RecognitionChannel(GetHandle(), flutter_controller_->engine()->messenger());
-    verify_channel_ = VerifyWebViewChannel(GetHandle(), flutter_controller_->engine()->messenger());
     network_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
         flutter_controller_->engine()->messenger(), "aonia/network", &flutter::StandardMethodCodec::GetInstance());
     network_channel_->SetMethodCallHandler([](const auto& call, auto result) {
@@ -228,6 +288,14 @@ bool FlutterWindow::OnCreate() {
   const HWND view = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(view);
   SetWindowSubclass(view, PlayerViewProc, 1, player_parent_ != 0);
+  if (player_parent_) {
+    // Owned top-level window: stays above the player, hides with it, and never
+    // appears in the taskbar or Alt+Tab. Layered for per-pixel alpha.
+    overlay_ = CreateWindowEx(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        PlayerEdgeClass(), L"", WS_POPUP | WS_DISABLED, 0, 0, 0, 0,
+        GetHandle(), nullptr, GetModuleHandle(nullptr), nullptr);
+  }
   display_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "aonia/display",
       &flutter::StandardMethodCodec::GetInstance());
@@ -262,25 +330,26 @@ bool FlutterWindow::OnCreate() {
         result->Error("corner", "Expected a corner radius in logical pixels");
         return;
       }
-      ApplyPlayerBackdrop(window);
+      player_corner_dip_ = std::clamp<int>(*corner, 1, 96);
       UpdatePlayerRegion(window);
       ShowWindow(window, SW_SHOWNOACTIVATE);
-      result->Success(flutter::EncodableValue(player_native_corner_dip_));
-      return;
+      PaintPlayerOverlay(window);
     } else if (name == "playerEdge" && player_parent_ && call.arguments()) {
       const auto colors = std::get_if<std::vector<flutter::EncodableValue>>(call.arguments());
-      if (!colors || (colors->size() != 2 && colors->size() != 3)) {
+      if (!colors || colors->size() != 2) {
         result->Error("colors", "Expected [topLeft, bottomRight] ARGB values");
         return;
       }
-      if (colors->size() == 3) {
-        if (const auto dark = std::get_if<bool>(&(*colors)[2])) {
-          if (*dark != player_dark_) {
-            player_dark_ = *dark;
-            ApplyPlayerBackdrop(window);
-          }
-        }
+      const auto tl = std::get_if<int64_t>(&colors->front());
+      const auto br = std::get_if<int64_t>(&colors->back());
+      if (!tl || !br) {
+        result->Error("colors", "Expected integer ARGB values");
+        return;
       }
+      overlay_tl_ = static_cast<uint32_t>(*tl) & 0xffffff;
+      overlay_br_ = static_cast<uint32_t>(*br) & 0xffffff;
+      overlay_colors_dirty_ = true;
+      PaintPlayerOverlay(window);
     } else if (name == "allowDock" && player_parent_) {
       AllowSetForegroundWindow(player_parent_);
     } else if (name == "raise") {
@@ -343,11 +412,13 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (overlay_) {
+    DestroyWindow(overlay_);
+    overlay_ = nullptr;
+  }
   tray_.reset();
   if (recognition_channel_) recognition_channel_->SetMethodCallHandler(nullptr);
   recognition_channel_.reset();
-  if (verify_channel_) verify_channel_->SetMethodCallHandler(nullptr);
-  verify_channel_.reset();
   if (network_channel_) network_channel_->SetMethodCallHandler(nullptr);
   network_channel_.reset();
   if (display_channel_) display_channel_->SetMethodCallHandler(nullptr);
@@ -382,28 +453,21 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return message == WM_APPCOMMAND ? TRUE : 0;
   }
   if (player_parent_) {
-    if (message == WM_ERASEBKGND) return 1;
     if (message == WM_NCCALCSIZE) return 0;
     if (message == WM_NCHITTEST) return PlayerResizeEdge(hwnd, lparam);
-    if (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) {
-      player_moving_ = (message == WM_ENTERSIZEMOVE);
-      if (window_channel_) {
-        window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(player_moving_));
-      }
+    if ((message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) && window_channel_) {
+      window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(message == WM_ENTERSIZEMOVE));
     }
     if (message == WM_SIZE || message == WM_DPICHANGED) {
       UpdatePlayerRegion(hwnd);
-      if (message == WM_SIZE) {
-        const LRESULT res = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-        if (flutter_controller_) flutter_controller_->ForceRedraw();
-        return res;
-      }
+      PaintPlayerOverlay(hwnd);
     }
+    if (message == WM_MOVE) TrackPlayerOverlay(hwnd);
   }
   if (player_parent_ && message == WM_GETMINMAXINFO) {
     const auto dpi = GetDpiForWindow(hwnd);
     auto limits = reinterpret_cast<MINMAXINFO*>(lparam);
-    limits->ptMinTrackSize = {MulDiv(236, dpi, 96), MulDiv(88, dpi, 96)};
+    limits->ptMinTrackSize = {MulDiv(326, dpi, 96), MulDiv(216, dpi, 96)};
     return 0;
   }
   if (message == WM_NCCALCSIZE && wparam) {

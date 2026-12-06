@@ -283,8 +283,7 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
                               _SavedAccountTile(
                                 account: saved[i],
                                 isActive: saved[i].id == active?.id,
-                                switching:
-                                    _accounts.switchingId == saved[i].id,
+                                switching: _accounts.switchingId == saved[i].id,
                                 busy: _accounts.busy,
                                 canSwitch: _accounts.canSwitch,
                                 onSwitch: () => _switchTo(saved[i]),
@@ -508,7 +507,9 @@ class _SavedAccountsStripState extends State<SavedAccountsStrip> {
               key: const ValueKey('guest-saved-accounts'),
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: colors.dark ? .72 : .88),
+                color: colors.surface.withValues(
+                  alpha: colors.dark ? .72 : .88,
+                ),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(
                   color: colors.high ? colors.line : colors.rule,
@@ -520,7 +521,11 @@ class _SavedAccountsStripState extends State<SavedAccountsStrip> {
                 children: [
                   Text(
                     '快捷登录已保存账号',
-                    style: type(13, color: colors.muted, weight: FontWeight.w600),
+                    style: type(
+                      13,
+                      color: colors.muted,
+                      weight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   for (var i = 0; i < candidates.length; i++) ...[
@@ -610,9 +615,8 @@ class _ActiveAccountHero extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xff0b0d14).withValues(
-              alpha: colors.dark ? .24 : .06,
-            ),
+            color: const Color(0xff0b0d14)
+                .withValues(alpha: colors.dark ? .24 : .06),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -808,10 +812,7 @@ class _SavedAccountTile extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    account.name,
-                    style: type(15, weight: FontWeight.w700),
-                  ),
+                  Text(account.name, style: type(15, weight: FontWeight.w700)),
                   if (account.vipLabel case final String badge)
                     _BadgePill(
                       badge,
