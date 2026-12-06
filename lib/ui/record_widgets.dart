@@ -15,6 +15,7 @@ import 'liquid_surface.dart';
 import 'sheets.dart';
 import 'glass_popover.dart';
 import 'full_player.dart';
+import 'mv_player.dart';
 import 'social_widgets.dart';
 import 'song_comments.dart';
 import 'water_scene.dart';
@@ -230,19 +231,40 @@ class TrackRow extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              AnimatedDefaultTextStyle(
-                                duration: motionTime(context, stateDuration),
-                                curve: stateEase,
-                                style: type(
-                                  compact ? 15 : 16,
-                                  color: active ? colors.lyricInk : colors.ink,
-                                  weight: FontWeight.w600,
-                                ),
-                                child: Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: AnimatedDefaultTextStyle(
+                                      duration: motionTime(
+                                        context,
+                                        stateDuration,
+                                      ),
+                                      curve: stateEase,
+                                      style: type(
+                                        compact ? 15 : 16,
+                                        color: active
+                                            ? colors.lyricInk
+                                            : colors.ink,
+                                        weight: FontWeight.w600,
+                                      ),
+                                      child: Text(
+                                        track.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                  if (track.hasMv) ...[
+                                    const SizedBox(width: 6),
+                                    MvBadge(
+                                      key: ValueKey('mv-${track.id}'),
+                                      track: track,
+                                      compact: compact,
+                                      onTap: () =>
+                                          openSongMv(context, studio, track),
+                                    ),
+                                  ],
+                                ],
                               ),
                               ArtistByline(
                                 track,
@@ -272,6 +294,18 @@ class TrackRow extends StatelessWidget {
                   ),
                 ),
               ),
+              if (!compactActions) ...[
+                RoundTool(
+                  key: ValueKey('play-next-${track.id}'),
+                  label: active ? '正在播放' : '下一首播放',
+                  icon: CupertinoIcons.text_insert,
+                  iconSize: 18,
+                  size: 42,
+                  color: colors.muted,
+                  onTap: active ? null : () => studio.playNext(track),
+                ),
+                const SizedBox(width: 8),
+              ],
               RoundTool(
                 key: ValueKey('comments-${track.id}'),
                 label: '歌曲评论',
@@ -478,16 +512,32 @@ class MiniPlayer extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          studio.trial
-                              ? '试听 · ${current.title}'
-                              : current.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type(
-                            wide ? 15 : 14.5,
-                            weight: FontWeight.w700,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                studio.trial
+                                    ? '试听 · ${current.title}'
+                                    : current.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(
+                                  wide ? 15 : 14.5,
+                                  weight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (wide && current.hasMv) ...[
+                              const SizedBox(width: 6),
+                              MvBadge(
+                                key: const ValueKey('mini-mv'),
+                                track: current,
+                                compact: true,
+                                onTap: () =>
+                                    openSongMv(context, studio, current),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 1),
                         ArtistByline(

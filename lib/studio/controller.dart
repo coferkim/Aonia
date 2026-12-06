@@ -8,6 +8,7 @@ import '../library/local_player.dart';
 import '../features/social.dart';
 import 'accounts.dart';
 import 'backend.dart';
+import 'lyrics.dart';
 import 'media_cache.dart';
 import 'playback_memory.dart';
 import 'recent_history.dart';
@@ -52,12 +53,46 @@ class StudioController extends ChangeNotifier {
   final StudioBackend backend;
   (String, CloudLyricSource?, int?)? _lyricKey;
   Future<String>? _lyrics;
+  bool lyricTranslation = true;
+  String? _translatedTrackId;
+  bool _hasLyricTranslation = false;
+  bool get hasLyricTranslation =>
+      current != null &&
+      _translatedTrackId == current!.id &&
+      _hasLyricTranslation;
+
+  void setLyricTranslation(bool value) {
+    if (lyricTranslation == value) return;
+    lyricTranslation = value;
+    _changed();
+    unawaited(flush());
+  }
+
+  void toggleLyricTranslation() => setLyricTranslation(!lyricTranslation);
+
   Future<String> lyricsFor(StudioTrack track, {bool retry = false}) {
     final source = track.cloudLyricSource;
     final key = (track.id, source, source == null ? null : accountRevision);
     if (_lyricKey != key || retry || _lyrics == null) {
       _lyricKey = key;
-      _lyrics = backend.lyrics(track);
+      if (track.id == current?.id && _hasLyricTranslation) {
+        _translatedTrackId = track.id;
+        _hasLyricTranslation = false;
+      }
+      final future = backend.lyrics(track);
+      _lyrics = future;
+      unawaited(
+        future.then((raw) {
+          if (_closed || _lyricKey != key) return;
+          final available = hasChineseTranslation(parseLyrics(raw));
+          final changed =
+              _translatedTrackId != track.id ||
+              _hasLyricTranslation != available;
+          _translatedTrackId = track.id;
+          _hasLyricTranslation = available;
+          if (changed && track.id == current?.id) _changed();
+        }, onError: (Object _) {}),
+      );
     }
     return _lyrics!;
   }
@@ -76,7 +111,10 @@ class StudioController extends ChangeNotifier {
   bool privateFm = false, _restored = false;
   int _source = 0, _checkpoint = -1;
   final _draw = math.Random();
-  final _bag = <String>[], _history = <String>[], _reserve = <StudioTrack>[];
+  final _bag = <String>[],
+      _history = <String>[],
+      _upNext = <String>[],
+      _reserve = <StudioTrack>[];
   Future<void> _fmFills = Future.value();
   Future<void> _backgroundTasks = Future.value();
   Future<void> _shutdown = Future.value();
@@ -99,6 +137,7 @@ class StudioController extends ChangeNotifier {
         fx: fxPreset,
         fxIntensity: fxIntensity,
         volume: volume.value,
+        lyricTranslation: lyricTranslation,
       );
     } on Exception {
       if (!_closed && notice != '播放记录未能保存') _say('播放记录未能保存');
@@ -549,6 +588,7 @@ class StudioController extends ChangeNotifier {
       privateFm = state.fm;
       fxPreset = state.fx;
       fxIntensity = state.fxIntensity;
+      lyricTranslation = state.lyricTranslation;
       if (fxPreset != 0 && backend.output is AudioFxOutput) {
         (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
       }
@@ -656,7 +696,9 @@ class StudioController extends ChangeNotifier {
         _reserve.clear();
         _bag.clear();
         _history.clear();
+        _upNext.clear();
       }
+      _upNext.remove(track.id);
       current = track;
       if (trial) {
         if (backend case NativeStudio(trialDuration: final duration?)) {
@@ -720,6 +762,7 @@ class StudioController extends ChangeNotifier {
     _bag.clear();
     _history.clear();
     _reserve.clear();
+    _upNext.clear();
     queue = List.unmodifiable(tracks);
     _prefetchSpatial();
   }
@@ -783,6 +826,92 @@ class StudioController extends ChangeNotifier {
     }
   });
 
+  List<StudioTrack> _queueWithInsertedNext(StudioTrack track) {
+    final active = current;
+    if (active == null || queue.isEmpty) return [track];
+    final nextQueue = [
+      for (final item in queue)
+        if (item.id != track.id) item,
+    ];
+    var index = nextQueue.indexWhere((item) => item.id == active.id);
+    if (index < 0) {
+      nextQueue.insert(0, active);
+      index = 0;
+    }
+    nextQueue.insert(index + 1, track);
+    return nextQueue;
+  }
+
+  /// Inserts [track] right after the currently playing track in [queue].
+  Future<void> playNext(StudioTrack track) {
+    return _command(() async {
+      final active = current;
+      if (active == null || queue.isEmpty) {
+        ++_source;
+        await _select(track, [track], fm: false);
+        return;
+      }
+      if (active.id == track.id) {
+        _say('这首歌正在播放');
+        return;
+      }
+      queue = List.unmodifiable(_queueWithInsertedNext(track));
+      _bag.remove(track.id);
+      _upNext.remove(track.id);
+      _upNext.add(track.id);
+      _prefetchSpatial();
+      _changed();
+      unawaited(flush());
+      _say('已添加到下一首播放');
+    });
+  }
+
+  /// Inserts [track] right after the currently playing track and immediately
+  /// switches playback to it, preserving the rest of the active queue.
+  Future<void> playInsertedNext(StudioTrack track) {
+    ++_source;
+    return _command(() async {
+      final active = current;
+      if (active == null || queue.isEmpty) {
+        await _select(track, [track], fm: false);
+        return;
+      }
+      if (active.id == track.id) {
+        if (_restored ||
+            phase == PlaybackPhase.completed ||
+            phase == PlaybackPhase.stopped) {
+          await _select(
+            track,
+            queue,
+            resumeAt: _restored ? timeline.value.position : null,
+          );
+        } else if (!playing) {
+          await backend.output.resume();
+          _onPhase(PlaybackPhase.playing);
+        }
+        return;
+      }
+      final nextQueue = _queueWithInsertedNext(track);
+      _bag.remove(track.id);
+      _upNext.remove(track.id);
+      if (mode == QueueMode.shuffle) {
+        _history.add(active.id);
+        if (_history.length > PlaybackMemory.limit) _history.removeAt(0);
+      }
+      final previousQueue = queue;
+      queue = List.unmodifiable(nextQueue);
+      try {
+        await _select(track, nextQueue);
+      } catch (_) {
+        if (!_closed && current?.id == active.id) {
+          queue = previousQueue;
+          _changed();
+        }
+        rethrow;
+      }
+    });
+  }
+
   Future<void> play(
     StudioTrack track,
     List<StudioTrack> context, {
@@ -826,6 +955,7 @@ class StudioController extends ChangeNotifier {
             queue = List.unmodifiable(context);
             _bag.clear();
             _history.clear();
+            _upNext.clear();
           }
         }
         if (track.cloudLyricSource != null &&
@@ -894,24 +1024,40 @@ class StudioController extends ChangeNotifier {
           _bag.add(previous);
           target = queue.indexWhere((item) => item.id == id);
         } else {
-          if (_bag.isEmpty) {
-            _bag.addAll(
-              (queue
-                  .map((item) => item.id)
-                  .where((id) => id != previous)
-                  .toSet()
-                  .toList()
-                ..shuffle(_draw)),
-            );
+          var picked = -1;
+          while (_upNext.isNotEmpty && picked < 0) {
+            final id = _upNext.removeLast();
+            if (id == previous) continue;
+            picked = queue.indexWhere((item) => item.id == id);
           }
-          if (_bag.isEmpty) return;
-          final id = _bag.removeLast();
-          target = queue.indexWhere((item) => item.id == id);
+          if (picked >= 0) {
+            target = picked;
+          } else {
+            if (_bag.isEmpty) {
+              _bag.addAll(
+                (queue
+                    .map((item) => item.id)
+                    .where((id) => id != previous)
+                    .toSet()
+                    .toList()
+                  ..shuffle(_draw)),
+              );
+            }
+            if (_bag.isEmpty) return;
+            final id = _bag.removeLast();
+            target = queue.indexWhere((item) => item.id == id);
+          }
           _history.add(previous);
           if (_history.length > PlaybackMemory.limit) _history.removeAt(0);
         }
       } else if (natural && mode == QueueMode.repeatOne) {
-        target = index;
+        var picked = -1;
+        while (_upNext.isNotEmpty && picked < 0) {
+          final id = _upNext.removeLast();
+          if (id == previous) continue;
+          picked = queue.indexWhere((item) => item.id == id);
+        }
+        target = picked >= 0 ? picked : index;
       } else {
         if (natural &&
             index + 1 == queue.length &&

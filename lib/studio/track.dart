@@ -135,15 +135,17 @@ class StudioTrack {
     this.album = '',
     this.duration = Duration.zero,
     this.art,
+    this.mvId,
     this.cloudLyricSource,
   });
   final String id, title, artist, album;
   final List<ArtistCredit> credits;
   final Duration duration;
 
-  final String? art;
+  final String? art, mvId;
   final CloudLyricSource? cloudLyricSource;
 
+  bool get hasMv => mvId != null;
   String get credit => artist.isEmpty ? '未知艺术家' : artist;
   String get remoteId => id.substring('cloud:'.length);
   Map<String, dynamic> toRecord() => {
@@ -156,6 +158,7 @@ class StudioTrack {
           ]
         : credits.map((item) => item.toRecord()).toList(),
     'al': {'name': album, 'picUrl': ?officialImage(art)},
+    'mv': ?mvId,
     if (cloudLyricSource case final source?)
       'cloudLyricSource': {
         'upload': source.uploadId,
@@ -222,6 +225,9 @@ class StudioTrack {
       duration: Duration(milliseconds: millis < 0 ? 0 : millis),
 
       art: _albumArt(record, album),
+      mvId:
+          ArtistCredit.identifier(record['mv']) ??
+          ArtistCredit.identifier(record['mvid']),
       cloudLyricSource: upload == null || upload != '${record['id']}'
           ? null
           : (

@@ -290,7 +290,7 @@ void main() {
     expect(glass.left, greaterThan(lyric.right));
     expect(current.hitTestable(), findsOneWidget);
     expect(find.text(words[1].text), findsOneWidget);
-    expect(tester.widget<Text>(current).style!.shadows, hasLength(1));
+    expect(tester.widget<Text>(current).style!.shadows, hasLength(2));
     expect(tester.takeException(), isNull);
   });
 

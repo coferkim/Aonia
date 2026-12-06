@@ -489,7 +489,11 @@ class FloatingLayout extends StatelessWidget {
                                         height: 1.26,
                                         weight: FontWeight.w700,
                                       ).copyWith(
-                                        shadows: lyricHalo(colors, lyricSize),
+                                        shadows: lyricHalo(
+                                          colors,
+                                          lyricSize,
+                                          compact: true,
+                                        ),
                                       ),
                                 ),
                               ),

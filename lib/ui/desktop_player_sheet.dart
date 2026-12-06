@@ -12,10 +12,12 @@ class _DesktopPlayerSheet extends StatelessWidget {
     required this.score,
     required this.progress,
     required this.transport,
+    this.toolsWidth = 138.0,
     this.resize,
   });
   final bool idle, resizing;
   final Widget cover, title, artist, header, tools, score, progress, transport;
+  final double toolsWidth;
   final Widget? resize;
 
   @override
@@ -67,7 +69,6 @@ class _DesktopPlayerSheet extends StatelessWidget {
       final art = Rect.fromLTWH(margin, recordTop, edge, edge);
       final metaLeft = spread ? margin : art.right + 12;
       final metaTop = spread ? art.bottom + 10 : art.top;
-      const toolsWidth = 138.0;
       final metaRight = spread
           ? margin +
                 math

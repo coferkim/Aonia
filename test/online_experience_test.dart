@@ -141,9 +141,9 @@ void main() {
       expect(find.text('动态详情'), findsOneWidget);
       expect(find.text('海盐：原回复'), findsOneWidget);
       await tapKey(tester, 'post-song-50');
-      await tester.tap(find.text('播放'));
       await tester.pumpAndSettle();
       expect(backend.played, ['cloud:101']);
+      await tapKey(tester, 'open-player');
       expect(keyed('sheet-volume-track'), findsNothing);
       await tapKey(tester, 'sheet-volume');
       final volume = keyed('sheet-volume-track');

@@ -86,6 +86,54 @@ class FxOutputFormat {
   bool floating_;
 };
 
+class FxPlaybackTimeline {
+ public:
+  static double ClampRate(double rate) {
+    if (!(rate >= 0.25)) return 1.0;
+    return rate > 4.0 ? 4.0 : rate;
+  }
+
+  void Reset(double position_ms = 0.0, double duration_ms = 0.0) {
+    position_ms_ = position_ms > 0.0 ? position_ms : 0.0;
+    duration_ms_ = duration_ms > 0.0 ? duration_ms : 0.0;
+    ClampPosition();
+  }
+
+  void SetDuration(double duration_ms) {
+    duration_ms_ = duration_ms > 0.0 ? duration_ms : 0.0;
+    ClampPosition();
+  }
+
+  void Seek(double position_ms) {
+    position_ms_ = position_ms > 0.0 ? position_ms : 0.0;
+    ClampPosition();
+  }
+
+  // Advances source-media playback time corresponding to |output_frames|
+  // rendered at |playback_rate| and |sample_rate|.
+  double Advance(UINT32 output_frames, double playback_rate,
+                 UINT32 sample_rate) {
+    if (output_frames == 0 || sample_rate == 0) return position_ms_;
+    const double source_frames =
+        static_cast<double>(output_frames) * ClampRate(playback_rate);
+    position_ms_ += source_frames / static_cast<double>(sample_rate) * 1000.0;
+    ClampPosition();
+    return position_ms_;
+  }
+
+  double position_ms() const { return position_ms_; }
+
+ private:
+  void ClampPosition() {
+    if (duration_ms_ > 0.0 && position_ms_ > duration_ms_) {
+      position_ms_ = duration_ms_;
+    }
+  }
+
+  double position_ms_ = 0.0;
+  double duration_ms_ = 0.0;
+};
+
 class FxRenderBuffer {
  public:
   FxRenderBuffer(IAudioRenderClient& render, FxOutputFormat format,

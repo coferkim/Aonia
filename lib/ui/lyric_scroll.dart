@@ -3,6 +3,9 @@ part of 'lyric_view.dart';
 typedef _LineSpec = ({
   double width,
   TextStyle style,
+  TextStyle translationStyle,
+  double translationGap,
+  bool showTranslation,
   TextScaler scaler,
   TextDirection direction,
   Locale? locale,
@@ -18,13 +21,24 @@ class _LineMap {
       locale: spec.locale,
       textHeightBehavior: spec.behavior,
     );
-    final repeated = <String, double>{};
+    final repeated = <(String, String?), double>{};
     try {
       for (final line in lines) {
-        final height = repeated.putIfAbsent(line.text, () {
+        final translation = spec.showTranslation ? line.translation : null;
+        final key = (line.text, translation);
+        final height = repeated.putIfAbsent(key, () {
           painter.text = TextSpan(style: spec.style, text: line.text);
           painter.layout(maxWidth: spec.width);
-          return painter.height.ceilToDouble() + 2 * spec.padding;
+          var total = painter.height.ceilToDouble();
+          if (translation != null && translation.isNotEmpty) {
+            painter.text = TextSpan(
+              style: spec.translationStyle,
+              text: translation,
+            );
+            painter.layout(maxWidth: spec.width);
+            total += spec.translationGap + painter.height.ceilToDouble();
+          }
+          return total + 2 * spec.padding;
         });
         starts.add(starts.last + height);
       }

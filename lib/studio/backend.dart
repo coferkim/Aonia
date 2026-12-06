@@ -346,11 +346,14 @@ class NativeStudio
       _ => '',
     };
     final standard = text(body['lrc'] ?? body['lyric']);
-    if (parseLyrics(standard).firstOrNull?.time != null) return standard;
     final wordTimed = text(body['yrc'] ?? body['klyric']);
-    return parseLyrics(wordTimed).firstOrNull?.time != null
+    final primary = parseLyrics(standard).firstOrNull?.time != null
+        ? standard
+        : parseLyrics(wordTimed).firstOrNull?.time != null
         ? wordTimed
         : standard;
+    final translation = text(body['tlyric']);
+    return encodeLyricSource(primary, translation);
   }
 
   @override

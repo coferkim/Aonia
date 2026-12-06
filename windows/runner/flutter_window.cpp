@@ -1,7 +1,9 @@
 #include "flutter_window.h"
 #include "account_protection.h"
+#include "mv_player.h"
 #include "recognition.h"
 #include "verify_webview.h"
+#include "window_maximize.h"
 
 #include <optional>
 #include <algorithm>
@@ -217,6 +219,7 @@ bool FlutterWindow::OnCreate() {
     taskbar_player_ = std::make_unique<TaskbarPlayer>(GetHandle(), flutter_controller_->engine()->messenger());
     account_channel_ = AccountProtection(flutter_controller_->engine()->messenger());
     recognition_channel_ = RecognitionChannel(GetHandle(), flutter_controller_->engine()->messenger());
+    mv_channel_ = MvPlayerChannel(GetHandle(), flutter_controller_->engine()->messenger());
     verify_channel_ = VerifyWebViewChannel(GetHandle(), flutter_controller_->engine()->messenger());
     network_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
         flutter_controller_->engine()->messenger(), "aonia/network", &flutter::StandardMethodCodec::GetInstance());
@@ -346,6 +349,8 @@ void FlutterWindow::OnDestroy() {
   tray_.reset();
   if (recognition_channel_) recognition_channel_->SetMethodCallHandler(nullptr);
   recognition_channel_.reset();
+  if (mv_channel_) mv_channel_->SetMethodCallHandler(nullptr);
+  mv_channel_.reset();
   if (verify_channel_) verify_channel_->SetMethodCallHandler(nullptr);
   verify_channel_.reset();
   if (network_channel_) network_channel_->SetMethodCallHandler(nullptr);
@@ -406,15 +411,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     limits->ptMinTrackSize = {MulDiv(236, dpi, 96), MulDiv(88, dpi, 96)};
     return 0;
   }
+  if (!player_parent_ && !fullscreen_ && message == WM_GETMINMAXINFO) {
+    DefWindowProc(hwnd, message, wparam, lparam);
+    auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+    const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(MONITORINFO)};
+    if (monitor && GetMonitorInfo(monitor, &mi)) {
+      const RECT work = aonia::MaximizedWorkArea(hwnd);
+      aonia::ApplyMaximizedMinMaxInfo(*limits, mi.rcMonitor, work);
+    }
+    return 0;
+  }
   if (message == WM_NCCALCSIZE && wparam) {
     if (fullscreen_) return 0;
     auto params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+    if (IsZoomed(hwnd)) {
+      params->rgrc[0] = aonia::MaximizedWorkAreaForRect(params->rgrc[0]);
+      return 0;
+    }
     const LONG top = params->rgrc[0].top;
     DefWindowProc(hwnd, message, wparam, lparam);
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const int resize_edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
-                            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-    params->rgrc[0].top = top + (IsZoomed(hwnd) ? resize_edge : 0);
+    params->rgrc[0].top = top;
     return 0;
   }
   if (message == WM_NCHITTEST && !fullscreen_ && !IsZoomed(hwnd)) {
@@ -438,6 +455,15 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SIZE:
+      if (!player_parent_ && !fullscreen_ &&
+          (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) {
+        constexpr DWORD corner_preference_attribute = 33;
+        const DWORD preference = (wparam == SIZE_MAXIMIZED) ? 1 : 0;
+        DwmSetWindowAttribute(hwnd, corner_preference_attribute, &preference,
+                              sizeof(preference));
+      }
+      break;
     case WM_FONTCHANGE:
       if (flutter_controller_ && flutter_controller_->engine()) flutter_controller_->engine()->ReloadSystemFonts();
       break;

@@ -18,6 +18,7 @@ import 'design.dart';
 import 'artist_page.dart';
 import 'glass_popover.dart';
 import 'lyric_view.dart';
+import 'mv_player.dart';
 import 'player_ambience.dart';
 import 'record_widgets.dart';
 import 'record_sleeve.dart';
@@ -175,6 +176,28 @@ class _FullPlayerState extends State<_FullPlayer> {
               const SizedBox(width: 10),
               Text('正在播放', style: type(15, color: colors.muted)),
               const Spacer(),
+              if (studio.hasLyricTranslation) ...[
+                LyricTranslateButton(
+                  key: const ValueKey('full-player-translate'),
+                  enabled: studio.lyricTranslation,
+                  size: compactChrome ? 38 : 44,
+                  fill: headingButtonFill,
+                  onTap: studio.toggleLyricTranslation,
+                ),
+                SizedBox(width: compactChrome ? 8 : 10),
+              ],
+              if (track.hasMv) ...[
+                RoundTool(
+                  key: const ValueKey('full-player-mv'),
+                  label: '观看 MV',
+                  icon: CupertinoIcons.play_rectangle,
+                  iconSize: compactChrome ? 20 : 22,
+                  size: compactChrome ? 38 : 44,
+                  fill: headingButtonFill,
+                  onTap: () => openSongMv(context, studio, track),
+                ),
+                SizedBox(width: compactChrome ? 8 : 10),
+              ],
               if (studio.supportsAudioFx) ...[
                 ListenableBuilder(
                   listenable: studio,

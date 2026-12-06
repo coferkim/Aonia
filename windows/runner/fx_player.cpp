@@ -174,6 +174,7 @@ struct FxPlayer {
     }
 
     // 时长（无法获知时保持 0）
+    aonia::FxPlaybackTimeline timeline;
     if (gen == generation.load()) {
       PROPVARIANT var;
       PropVariantInit(&var);
@@ -181,7 +182,10 @@ struct FxPlayer {
               static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
               MF_PD_DURATION, &var)) &&
           var.vt == VT_UI8) {
-        durationMs.store(static_cast<double>(var.uhVal.QuadPart) / 10000.0);
+        const double totalMs =
+            static_cast<double>(var.uhVal.QuadPart) / 10000.0;
+        durationMs.store(totalMs);
+        timeline.SetDuration(totalMs);
       }
       PropVariantClear(&var);
     }
@@ -210,14 +214,15 @@ struct FxPlayer {
       input.clear();
       cursor = 0.0;
       eof = false;
-      positionMs.store(target);
+      timeline.Seek(target);
+      positionMs.store(timeline.position_ms());
       engine.reset();
     };
 
+    double producedRate = 1.0;
     auto produce = [&](float* block, UINT32 want, UINT32& produced) -> HRESULT {
-      double step = rate.load();
-      if (!(step >= 0.25)) step = 1.0;
-      if (step > 4.0) step = 4.0;
+      const double step = aonia::FxPlaybackTimeline::ClampRate(rate.load());
+      producedRate = step;
 
       const bool direct = step == 1.0 && cursor == 0.0;
       // Include a lookahead frame for fractional playback rates.
@@ -299,10 +304,10 @@ struct FxPlayer {
 
     auto refill = [&](UINT32 padding) {
       UINT32 written = 0;
+      producedRate = 1.0;
       const HRESULT result = output.Refill(padding, produce, written);
       if (written != 0 && active()) {
-        positionMs.store(positionMs.load() +
-                         static_cast<double>(written) / mixRate * 1000.0);
+        positionMs.store(timeline.Advance(written, producedRate, mixRate));
       }
       return result;
     };

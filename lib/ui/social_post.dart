@@ -4,12 +4,12 @@ import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
-import 'artist_page.dart';
 import 'cloud_art.dart';
 import 'feature_layout.dart';
+import 'mv_player.dart';
 import 'record_widgets.dart';
-import 'sheets.dart';
 import 'song_comments.dart';
+import 'song_tools.dart';
 import 'social_widgets.dart';
 
 String socialDate(int timestamp) {
@@ -86,20 +86,58 @@ class PostRow extends StatelessWidget {
               if (post.song case final StudioTrack song)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: StudioRow(
-                    key: ValueKey('post-song-${post.id}'),
-                    title: song.title,
-                    detail: song.credit,
-                    leading: RecordArt(
-                      song,
-                      backend: studio.backend,
-                      online: true,
-                      size: 58,
-                    ),
-                    onTap: () => openSocial(
-                      context,
-                      _SharedSong(studio: studio, song: song),
-                    ),
+                  child: ListenableBuilder(
+                    listenable: studio,
+                    builder: (context, _) {
+                      final active = studio.current?.id == song.id;
+                      return GestureDetector(
+                        onSecondaryTapUp: (details) => songTools(
+                          context,
+                          studio,
+                          song,
+                          details.globalPosition & const Size(1, 1),
+                        ),
+                        onLongPressStart: (details) => songTools(
+                          context,
+                          studio,
+                          song,
+                          details.globalPosition & const Size(1, 1),
+                        ),
+                        child: StudioRow(
+                          key: ValueKey('post-song-${post.id}'),
+                          title: song.title,
+                          detail: song.credit,
+                          leading: RecordArt(
+                            song,
+                            backend: studio.backend,
+                            online: true,
+                            size: 58,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (song.hasMv) ...[
+                                MvBadge(
+                                  key: ValueKey('post-mv-${post.id}'),
+                                  track: song,
+                                  compact: true,
+                                  onTap: () => openSongMv(context, studio, song),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Icon(
+                                active && studio.playing
+                                    ? CupertinoIcons.waveform
+                                    : CupertinoIcons.play_fill,
+                                size: 16,
+                                color: colors.accent,
+                              ),
+                            ],
+                          ),
+                          onTap: () => studio.playInsertedNext(song),
+                        ),
+                      );
+                    },
                   ),
                 ),
               if (post.song == null && post.shared.isNotEmpty ||
@@ -275,6 +313,7 @@ class _EventPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '动态详情',
+    player: studio,
     child: CommentDiscussion.event(
       studio: studio,
       post: post,
@@ -286,88 +325,6 @@ class _EventPage extends StatelessWidget {
           SectionTitle('回复 · ${post.comments}'),
         ],
       ),
-    ),
-  );
-}
-
-class _SharedSong extends StatefulWidget {
-  const _SharedSong({required this.studio, required this.song});
-  final StudioController studio;
-  final StudioTrack song;
-  @override
-  State<_SharedSong> createState() => _SharedSongState();
-}
-
-class _SharedSongState extends State<_SharedSong> {
-  bool busy = false;
-  String? error;
-  Future<void> play() async {
-    final studio = widget.studio, song = widget.song;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    final notice = studio.noticeNumber;
-    await studio.play(song, [song]);
-    if (!mounted) return;
-    setState(() {
-      busy = false;
-      if (notice != studio.noticeNumber || studio.current?.id != song.id) {
-        error = studio.notice;
-      }
-    });
-    if (error == null && ModalRoute.isCurrentOf(context) == true) {
-      await openPlayer(context, studio);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FeatureFrame(
-    name: '分享的单曲',
-    child: ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Center(
-          child: RecordArt(
-            widget.song,
-            backend: widget.studio.backend,
-            online: true,
-            size: (MediaQuery.sizeOf(context).width - 64).clamp(80, 250),
-            radius: 28,
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          widget.song.title,
-          textAlign: TextAlign.center,
-          style: type(26, weight: FontWeight.w700),
-        ),
-        const SizedBox(height: 4),
-        Center(child: ArtistByline(widget.song, widget.studio, size: 15)),
-        const SizedBox(height: 22),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            ActionPill(
-              '播放',
-              primary: true,
-              icon: CupertinoIcons.play_fill,
-              onTap: busy ? null : play,
-            ),
-            ActionPill(
-              '歌曲评论',
-              icon: CupertinoIcons.chat_bubble,
-              onTap: () => openSocial(
-                context,
-                SongCommentsPage(studio: widget.studio, song: widget.song),
-              ),
-            ),
-          ],
-        ),
-        if (error != null) SocialNotice(error!),
-      ],
     ),
   );
 }

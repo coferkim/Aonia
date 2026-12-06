@@ -6,6 +6,7 @@ import '../studio/controller.dart';
 import 'design.dart';
 import 'glass_popover.dart';
 import 'record_widgets.dart';
+import 'song_tools.dart';
 
 Future<void> openQueuePopover(
   BuildContext button,
@@ -54,45 +55,55 @@ Future<void> openQueuePopover(
               itemBuilder: (_, index) {
                 final track = queue[index];
                 final current = track.id == studio.current?.id;
-                return MenuLine(
-                  track.title,
-                  current ? CupertinoIcons.waveform : CupertinoIcons.music_note,
-                  () {
-                    Navigator.pop(context);
-                    studio.play(track, queue);
-                  },
-                  key: ValueKey('queue-entry-${track.id}'),
-                  selected: current,
-                  compact: true,
-                  subtitle: track.credit.isEmpty ? null : track.credit,
-                  leading: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      RecordArt(
-                        track,
-                        backend: studio.backend,
-                        online: true,
-                        size: 36,
-                        radius: 9,
-                      ),
-                      if (current)
-                        Container(
-                          width: 36,
-                          height: 36,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: const Color(0x66000000),
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Icon(
-                            studio.playing
-                                ? CupertinoIcons.waveform
-                                : CupertinoIcons.play_fill,
-                            size: 16,
-                            color: white,
-                          ),
+                return GestureDetector(
+                  onSecondaryTapUp: (details) => songTools(
+                    context,
+                    studio,
+                    track,
+                    details.globalPosition & const Size(1, 1),
+                  ),
+                  child: MenuLine(
+                    track.title,
+                    current
+                        ? CupertinoIcons.waveform
+                        : CupertinoIcons.music_note,
+                    () {
+                      Navigator.pop(context);
+                      studio.play(track, queue);
+                    },
+                    key: ValueKey('queue-entry-${track.id}'),
+                    selected: current,
+                    compact: true,
+                    subtitle: track.credit.isEmpty ? null : track.credit,
+                    leading: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        RecordArt(
+                          track,
+                          backend: studio.backend,
+                          online: true,
+                          size: 36,
+                          radius: 9,
                         ),
-                    ],
+                        if (current)
+                          Container(
+                            width: 36,
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0x66000000),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(
+                              studio.playing
+                                  ? CupertinoIcons.waveform
+                                  : CupertinoIcons.play_fill,
+                              size: 16,
+                              color: white,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 );
               },

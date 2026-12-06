@@ -7,15 +7,14 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 
-import '../studio/audio_fx.dart';
 import '../studio/backend.dart';
 import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import '../studio/lyrics.dart';
 import 'album_backdrop.dart';
-import 'audio_fx.dart';
 import 'lyric_view.dart';
+import 'mv_player.dart';
 import 'search_history_view.dart';
 import 'design.dart';
 import 'cloud_pages.dart';
@@ -224,73 +223,98 @@ class _SheetHeader extends StatelessWidget {
     this.canFloat,
     this.scene, {
     this.queue,
+    this.showTranslate = false,
   });
   final String title;
   final StudioController studio;
   final Widget? handle;
-  final bool canFloat;
+  final bool canFloat, showTranslate;
   final WaterSceneLink? scene;
   final Widget? queue;
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      handle ?? const SizedBox(height: 10),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(22, 3, 14, 3),
-        child: Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: Text(title, style: type(21, weight: FontWeight.w700)),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final compact = showTranslate && bounds.maxWidth < 430;
+      final buttonSize = compact ? 38.0 : 44.0;
+      final gap = compact ? 5.0 : 8.0;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          handle ?? const SizedBox(height: 10),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 18 : 22,
+              3,
+              compact ? 12 : 14,
+              3,
             ),
-            if (studio.supportsAudioFx)
-              Builder(
-                builder: (button) => RoundTool(
-                  key: const ValueKey('sheet-audio-fx'),
-                  label: '音效：${audioFxLabel(studio.fxPreset)}',
-                  icon: CupertinoIcons.hifispeaker,
-                  selected: studio.fxPreset != 0,
-                  color: studio.fxPreset != 0 ? palette(context).accent : null,
-                  onTap: () => pickAudioFx(button, studio, anchorRect(button)),
+            child: Row(
+              spacing: gap,
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type(compact ? 19 : 21, weight: FontWeight.w700),
+                  ),
                 ),
-              ),
-            ?queue,
-            if (canFloat)
-              RoundTool(
-                key: const ValueKey('detach-player'),
-                label: '桌面悬浮窗',
-                icon: CupertinoIcons.rectangle_on_rectangle,
-                onTap: () async {
-                  final route = ModalRoute.of(context);
-                  if (await FloatingBridge.open(
-                        context,
-                        studio,
-                        scene: scene,
-                      ) &&
-                      context.mounted &&
-                      route?.isCurrent == true) {
-                    Navigator.pop(context);
-                  }
-                },
-              ),
-            RoundTool(
-              key: const ValueKey('sheet-fullscreen'),
-              label: '全屏播放',
-              icon: CupertinoIcons.fullscreen,
-              onTap: () => openFullPlayer(context, studio),
+                reveal(
+                  context,
+                  showTranslate
+                      ? LyricTranslateButton(
+                          key: const ValueKey('sheet-lyric-translate'),
+                          enabled: studio.lyricTranslation,
+                          size: buttonSize,
+                          onTap: studio.toggleLyricTranslation,
+                        )
+                      : null,
+                  axis: Axis.horizontal,
+                ),
+                ?queue,
+                if (canFloat)
+                  RoundTool(
+                    key: const ValueKey('detach-player'),
+                    label: '桌面悬浮窗',
+                    icon: CupertinoIcons.rectangle_on_rectangle,
+                    size: buttonSize,
+                    iconSize: compact ? 19 : 21,
+                    onTap: () async {
+                      final route = ModalRoute.of(context);
+                      if (await FloatingBridge.open(
+                            context,
+                            studio,
+                            scene: scene,
+                          ) &&
+                          context.mounted &&
+                          route?.isCurrent == true) {
+                        Navigator.pop(context);
+                      }
+                    },
+                  ),
+                RoundTool(
+                  key: const ValueKey('sheet-fullscreen'),
+                  label: '全屏播放',
+                  icon: CupertinoIcons.fullscreen,
+                  size: buttonSize,
+                  iconSize: compact ? 19 : 21,
+                  onTap: () => openFullPlayer(context, studio),
+                ),
+                RoundTool(
+                  key: const ValueKey('close-sheet'),
+                  label: '关闭',
+                  icon: CupertinoIcons.xmark,
+                  size: buttonSize,
+                  iconSize: compact ? 19 : 21,
+                  fill: palette(context).fill,
+                  onTap: () => Navigator.of(context).pop(),
+                ),
+              ],
             ),
-            RoundTool(
-              key: const ValueKey('close-sheet'),
-              label: '关闭',
-              icon: CupertinoIcons.xmark,
-              fill: palette(context).fill,
-              onTap: () => Navigator.of(context).pop(),
-            ),
-          ],
-        ),
-      ),
-    ],
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -906,6 +930,15 @@ class _PlayerSheetState extends State<PlayerSheet> {
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
             children: [
+              if (track.hasMv)
+                RoundTool(
+                  key: const ValueKey('player-mv'),
+                  label: '观看 MV',
+                  icon: CupertinoIcons.play_rectangle,
+                  size: 40,
+                  color: palette(context).accent,
+                  onTap: () => openSongMv(context, studio, track),
+                ),
               reveal(
                 context,
                 RoundTool(
@@ -983,6 +1016,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
             widget.handle,
             widget.canFloat,
             widget.scene,
+            showTranslate: (!touch || mode == 1) && studio.hasLyricTranslation,
             queue: !touch
                 ? Builder(
                     builder: (button) => RoundTool(
@@ -1078,6 +1112,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                         ),
                         header: header,
                         tools: tools,
+                        toolsWidth: track.hasMv ? 186.0 : 138.0,
                         score: TrackLyrics(
                           key: ValueKey(track.id),
                           studio: studio,

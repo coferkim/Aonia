@@ -9,17 +9,21 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
-class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
+class AoniaAndroidPlugin : FlutterPlugin, ActivityAware, EventChannel.StreamHandler {
     private lateinit var context: Context
     private lateinit var routes: EventChannel
     private lateinit var account: MethodChannel
     private lateinit var network: MethodChannel
     private lateinit var fxChannel: MethodChannel
     private lateinit var fxEvents: EventChannel
+    private lateinit var mvChannel: MethodChannel
     private var fxPlayer: AndroidFxPlayer? = null
+    private var mvPlayer: AndroidMvPlayer? = null
     private var receiver: BroadcastReceiver? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -33,6 +37,10 @@ class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
         fxChannel.setMethodCallHandler(player)
         fxEvents = EventChannel(binding.binaryMessenger, "aonia/fx-player-events")
         fxEvents.setStreamHandler(player)
+        val mv = AndroidMvPlayer()
+        mvPlayer = mv
+        mvChannel = MethodChannel(binding.binaryMessenger, "aonia/mv-player")
+        mvChannel.setMethodCallHandler(mv)
         network = MethodChannel(binding.binaryMessenger, "aonia/network")
         network.setMethodCallHandler { call, result ->
             if (call.method != "unmetered") {
@@ -71,7 +79,26 @@ class AoniaAndroidPlugin : FlutterPlugin, EventChannel.StreamHandler {
         network.setMethodCallHandler(null)
         fxChannel.setMethodCallHandler(null)
         fxEvents.setStreamHandler(null)
+        mvChannel.setMethodCallHandler(null)
         fxPlayer?.release()
         fxPlayer = null
+        mvPlayer?.release()
+        mvPlayer = null
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        mvPlayer?.setActivity(binding.activity)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        mvPlayer?.setActivity(null)
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        mvPlayer?.setActivity(binding.activity)
+    }
+
+    override fun onDetachedFromActivity() {
+        mvPlayer?.setActivity(null)
     }
 }

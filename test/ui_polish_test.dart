@@ -1811,7 +1811,7 @@ void main() {
       expect(MediaCache.defaultLimit, 2048 * MediaCache.mib);
       expect(MediaCache.limits.last, 5120 * MediaCache.mib);
 
-      // PlayerSheet places sheet-audio-fx in the top-right header row next to close-sheet.
+      // PlayerSheet omits sheet-audio-fx from the top-right header row.
       final fxBackend = _FxTestStudio();
       final fxStudio = StudioController(fxBackend);
       addTearDown(fxStudio.dispose);
@@ -1828,10 +1828,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final fxRect = tester.getRect(keyed('sheet-audio-fx'));
-      final closeRect = tester.getRect(keyed('close-sheet'));
-      expect((fxRect.center.dy - closeRect.center.dy).abs(), lessThan(4));
-      expect(fxRect.right, lessThan(closeRect.left));
+      expect(keyed('sheet-audio-fx'), findsNothing);
+      expect(keyed('close-sheet'), findsOneWidget);
     },
   );
 
@@ -2055,7 +2053,7 @@ void main() {
   );
 
   testWidgets(
-    'lyric halo is subtle, active-only and disabled at high contrast',
+    'active lyric keeps multi-layer accent glow and disables it at high contrast',
     (tester) async {
       const active = '此刻正在发光的歌词', next = '下一句歌词';
       TextStyle styleOf(String line) => tester
@@ -2091,15 +2089,20 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final style = styleOf(active);
-        final shadows = style.shadows!;
-        expect(styleOf(next).shadows, isEmpty);
+        final shadows = styleOf(active).shadows!;
+        expect(styleOf(next).shadows!.every((s) => s.color.a == 0), isTrue);
+        expect(shadows, hasLength(3));
         if (high) {
-          expect(shadows, isEmpty);
+          expect(shadows.every((s) => s.color.a == 0), isTrue);
         } else {
-          expect(shadows, hasLength(1));
-          expect(shadows.single.color.a, inExclusiveRange(0, .30));
-          expect(shadows.single.blurRadius, lessThan(style.fontSize! / 3));
+          expect(
+            shadows.map((s) => s.blurRadius).toList(),
+            [8.0, 20.0, 38.0],
+          );
+          expect(shadows.first.color.a, greaterThan(.5));
+          expect(shadows.first.color.a, greaterThan(shadows[1].color.a));
+          expect(shadows[1].color.a, greaterThan(shadows[2].color.a));
+          expect(shadows.last.color.a, greaterThan(.2));
         }
       }
     },

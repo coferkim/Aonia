@@ -14,6 +14,7 @@ import 'social_post.dart';
 import 'social_compose.dart';
 import '../studio/track.dart';
 import 'glass_popover.dart';
+import 'song_tools.dart';
 import 'social_widgets.dart';
 import 'together_page.dart';
 
@@ -597,30 +598,48 @@ class _ConversationPageState extends State<ConversationPage> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         if (message.song case final song?)
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxWidth: 284,
-                                            ),
-                                            child: StudioRow(
-                                              key: ValueKey(
-                                                'message-song-${message.id}',
+                                          GestureDetector(
+                                            onSecondaryTapUp: (details) =>
+                                                songTools(
+                                                  context,
+                                                  widget.studio,
+                                                  song,
+                                                  details.globalPosition &
+                                                      const Size(1, 1),
+                                                ),
+                                            onLongPressStart: (details) =>
+                                                songTools(
+                                                  context,
+                                                  widget.studio,
+                                                  song,
+                                                  details.globalPosition &
+                                                      const Size(1, 1),
+                                                ),
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 284,
                                               ),
-                                              title: song.title,
-                                              detail: song.credit,
-                                              leading: SocialImage(
-                                                song.art,
-                                                size: 44,
-                                                radius: 11,
-                                                person: false,
-                                              ),
-                                              trailing: Icon(
-                                                CupertinoIcons.play_fill,
-                                                size: 15,
-                                                color: palette(context).accent,
-                                              ),
-                                              onTap: () => widget.studio.play(
-                                                song,
-                                                [song],
+                                              child: StudioRow(
+                                                key: ValueKey(
+                                                  'message-song-${message.id}',
+                                                ),
+                                                title: song.title,
+                                                detail: song.credit,
+                                                leading: SocialImage(
+                                                  song.art,
+                                                  size: 44,
+                                                  radius: 11,
+                                                  person: false,
+                                                ),
+                                                trailing: Icon(
+                                                  CupertinoIcons.play_fill,
+                                                  size: 15,
+                                                  color: palette(
+                                                    context,
+                                                  ).accent,
+                                                ),
+                                                onTap: () => widget.studio
+                                                    .playInsertedNext(song),
                                               ),
                                             ),
                                           ),

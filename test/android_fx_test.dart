@@ -162,10 +162,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(fxOutput.fxCalls.last, (1, 0.7));
 
-      // 2. PlayerSheet shows sheet-audio-fx button on mobile.
+      // 2. PlayerSheet keeps the top-right header uncluttered without sheet-audio-fx.
       await tapKey(tester, 'open-player');
       expect(find.byType(PlayerSheet), findsOneWidget);
-      expect(keyed('sheet-audio-fx'), findsOneWidget);
+      expect(keyed('sheet-audio-fx'), findsNothing);
 
       // 3. Fullscreen player shows audio-fx button on mobile.
       await tapKey(tester, 'sheet-fullscreen');

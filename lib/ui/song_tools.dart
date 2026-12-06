@@ -10,6 +10,7 @@ import '../studio/stream_options.dart';
 import '../studio/track.dart';
 import 'audio_fx.dart';
 import 'glass_popover.dart';
+import 'mv_player.dart';
 import 'playlist_tools.dart';
 import 'social_widgets.dart';
 import 'song_wiki_page.dart';
@@ -31,7 +32,7 @@ Future<void> songTools(
     anchor,
     title: track.title,
     width: 244,
-    maxHeight: 390,
+    maxHeight: 468,
     compact: true,
     builder: (context) => Column(
       children: [
@@ -40,6 +41,20 @@ Future<void> songTools(
             '全屏播放',
             CupertinoIcons.fullscreen,
             () => Navigator.pop(context, 'fullscreen'),
+            compact: true,
+          ),
+        if (track.id != studio.current?.id)
+          MenuLine(
+            '下一首播放',
+            CupertinoIcons.text_insert,
+            () => Navigator.pop(context, 'play_next'),
+            compact: true,
+          ),
+        if (track.hasMv)
+          MenuLine(
+            '观看 MV',
+            CupertinoIcons.play_rectangle,
+            () => Navigator.pop(context, 'mv'),
             compact: true,
           ),
         if (playbackOptions) ...[
@@ -119,6 +134,10 @@ Future<void> songTools(
         await removal?.run();
       case 'fullscreen':
         fullscreen?.call();
+      case 'play_next':
+        await studio.playNext(track);
+      case 'mv':
+        await openSongMv(context, studio, track);
       case 'fx':
         await pickAudioFx(context, studio, anchor);
       case 'quality':

@@ -29,14 +29,123 @@ enum LyricDensity {
   final double fontSize, leading, padding;
 }
 
-List<Shadow> lyricHalo(StudioPalette colors, double fontSize) => colors.high
-    ? const []
-    : [
-        Shadow(
-          color: colors.lyricInk.withValues(alpha: colors.dark ? .26 : .16),
-          blurRadius: fontSize * .28,
+List<Shadow> lyricHalo(
+  StudioPalette colors,
+  double fontSize, {
+  bool active = true,
+  bool compact = false,
+}) {
+  final on = active && !colors.high;
+  if (compact) {
+    return on
+        ? [
+            Shadow(
+              color: colors.accent.withValues(alpha: colors.dark ? .70 : .52),
+              blurRadius: 8,
+            ),
+            Shadow(
+              color: colors.accent.withValues(alpha: colors.dark ? .46 : .34),
+              blurRadius: 20,
+            ),
+          ]
+        : const [];
+  }
+  return [
+    Shadow(
+      color: colors.accent.withValues(
+        alpha: on ? (colors.dark ? .76 : .58) : 0,
+      ),
+      blurRadius: 8,
+    ),
+    Shadow(
+      color: colors.accent.withValues(
+        alpha: on ? (colors.dark ? .54 : .40) : 0,
+      ),
+      blurRadius: 20,
+    ),
+    Shadow(
+      color: colors.accent.withValues(
+        alpha: on ? (colors.dark ? .34 : .24) : 0,
+      ),
+      blurRadius: 38,
+    ),
+  ];
+}
+
+List<Shadow> lyricTranslationHalo(StudioPalette colors, {bool active = true}) {
+  final on = active && !colors.high;
+  return [
+    Shadow(
+      color: colors.accent.withValues(
+        alpha: on ? (colors.dark ? .30 : .20) : 0,
+      ),
+      blurRadius: 12,
+    ),
+  ];
+}
+
+/// Compact circular toggle button (`译`) placed in the player's top-right header
+/// for foreign-language songs that provide Chinese lyric translations.
+class LyricTranslateButton extends StatelessWidget {
+  const LyricTranslateButton({
+    super.key,
+    required this.enabled,
+    required this.onTap,
+    this.size = 44,
+    this.fill,
+  });
+
+  final bool enabled;
+  final VoidCallback onTap;
+  final double size;
+  final Color? fill;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final activeFill = colors.high
+        ? colors.ink
+        : colors.accent.withValues(alpha: colors.dark ? .22 : .14);
+    final borderColor = enabled
+        ? (colors.high
+              ? colors.ink
+              : colors.accent.withValues(alpha: colors.dark ? .52 : .42))
+        : (colors.high
+              ? colors.line
+              : colors.ink.withValues(alpha: colors.dark ? .20 : .15));
+    final glyphColor = enabled
+        ? (colors.high ? colors.paper : colors.lyricInk)
+        : colors.ink;
+    final glyphSize = size <= 38 ? 13.5 : 14.5;
+    return SpringTap(
+      label: enabled ? '关闭歌词中翻' : '开启歌词中翻',
+      selected: enabled,
+      radius: size / 2,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: motionTime(context, stateDuration),
+        curve: stateEase,
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: enabled ? activeFill : (fill ?? const Color(0x00000000)),
+          shape: BoxShape.circle,
+          border: Border.all(color: borderColor, width: 1.15),
         ),
-      ];
+        child: Text(
+          '译',
+          style: type(
+            glyphSize,
+            color: glyphColor,
+            weight: enabled ? FontWeight.w700 : FontWeight.w600,
+            height: 1,
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class LyricView extends StatefulWidget {
   const LyricView({
@@ -58,6 +167,7 @@ class LyricView extends StatefulWidget {
 class _LyricViewState extends State<LyricView> {
   int active = -1;
   bool playing = false;
+  bool showTranslation = true;
   @override
   void initState() {
     super.initState();
@@ -65,6 +175,7 @@ class _LyricViewState extends State<LyricView> {
     widget.studio.addListener(sync);
     active = activeLyric(widget.lines, widget.studio.timeline.value.position);
     playing = widget.studio.playing;
+    showTranslation = widget.studio.lyricTranslation;
   }
 
   void sync() {
@@ -73,10 +184,14 @@ class _LyricViewState extends State<LyricView> {
       widget.studio.timeline.value.position,
     );
     final nowPlaying = widget.studio.playing;
-    if (next != active || nowPlaying != playing) {
+    final nowTranslate = widget.studio.lyricTranslation;
+    if (next != active ||
+        nowPlaying != playing ||
+        nowTranslate != showTranslation) {
       setState(() {
         active = next;
         playing = nowPlaying;
+        showTranslation = nowTranslate;
       });
     }
   }
@@ -92,6 +207,7 @@ class _LyricViewState extends State<LyricView> {
     }
     active = activeLyric(widget.lines, widget.studio.timeline.value.position);
     playing = widget.studio.playing;
+    showTranslation = widget.studio.lyricTranslation;
   }
 
   @override
@@ -109,6 +225,7 @@ class _LyricViewState extends State<LyricView> {
     density: widget.density,
     centered: widget.centered,
     playing: playing,
+    showTranslation: showTranslation,
     onSeek: (index) => widget.studio.seek(widget.lines[index].time!),
   );
 }
@@ -123,12 +240,13 @@ class SyncedLyrics extends StatefulWidget {
     this.textHitOnly = false,
     this.centered = false,
     this.playing = false,
+    this.showTranslation = true,
   });
   final List<LyricLine> lines;
   final int active;
   final ValueChanged<int>? onSeek;
   final LyricDensity density;
-  final bool textHitOnly, centered, playing;
+  final bool textHitOnly, centered, playing, showTranslation;
   @override
   State<SyncedLyrics> createState() => _SyncedLyricsState();
 }
@@ -207,14 +325,30 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     final colors = palette(context);
     final density = widget.density;
     final compact = density == LyricDensity.compact;
+    final bilingual =
+        widget.showTranslation && hasChineseTranslation(widget.lines);
     final emphasisInk = Color.lerp(
       colors.lyricInk,
       colors.ink,
       colors.dark ? .10 : .19,
     )!;
-    final halo = lyricHalo(colors, density.fontSize);
+    final activeTranslationInk = colors.high
+        ? colors.ink
+        : Color.lerp(
+            colors.ink,
+            colors.lyricInk,
+            colors.dark ? .34 : .28,
+          )!.withValues(alpha: colors.dark ? .84 : .78);
+    final inactiveTranslationInk = colors.high
+        ? colors.muted
+        : colors.muted.withValues(alpha: colors.dark ? .72 : .76);
+    final activeHalo = lyricHalo(colors, density.fontSize, active: true);
+    final inactiveHalo = lyricHalo(colors, density.fontSize, active: false);
+    final activeTransHalo = lyricTranslationHalo(colors, active: true);
+    final inactiveTransHalo = lyricTranslationHalo(colors, active: false);
     final inset = compact ? 2.0 : 10.0, textInset = compact ? 7.0 : 5.0;
     final defaults = DefaultTextStyle.of(context);
+    final boldText = MediaQuery.boldTextOf(context);
     final style = defaults.style
         .merge(
           type(
@@ -223,11 +357,26 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
             weight: FontWeight.w600,
           ),
         )
+        .merge(boldText ? const TextStyle(fontWeight: FontWeight.bold) : null);
+    final translationFontSize = (density.fontSize * 0.62).roundToDouble();
+    final translationStyle = defaults.style
         .merge(
-          MediaQuery.boldTextOf(context)
-              ? const TextStyle(fontWeight: FontWeight.bold)
-              : null,
+          type(
+            translationFontSize,
+            height: 1.35,
+            weight: FontWeight.w500,
+          ),
+        )
+        .merge(
+          boldText ? const TextStyle(fontWeight: FontWeight.w600) : null,
         );
+    final translationGap = compact
+        ? 3.5
+        : density == LyricDensity.spacious
+        ? 7.5
+        : 5.5;
+    final verticalPadding =
+        density.padding + (bilingual ? (compact ? 2.5 : 4.0) : 0.0);
     final scaler = MediaQuery.textScalerOf(context),
         direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
@@ -241,11 +390,14 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
         final spec = (
           width: width,
           style: style,
+          translationStyle: translationStyle,
+          translationGap: translationGap,
+          showTranslation: bilingual,
           scaler: scaler,
           direction: direction,
           locale: locale,
           behavior: textHeightBehavior,
-          padding: density.padding,
+          padding: verticalPadding,
         );
         final changed =
             geometry?.lines != widget.lines || geometry?.spec != spec;
@@ -286,6 +438,52 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
               if (canSeek) widget.onSeek!(index);
             }
 
+            final translation = bilingual ? line.translation : null;
+            final align =
+                widget.centered ? TextAlign.center : TextAlign.start;
+            final lineBlock = translation == null || translation.isEmpty
+                ? Text(
+                    line.text,
+                    maxLines: null,
+                    softWrap: true,
+                    textAlign: align,
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: widget.centered
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        line.text,
+                        maxLines: null,
+                        softWrap: true,
+                        textAlign: align,
+                      ),
+                      SizedBox(height: translationGap),
+                      AnimatedDefaultTextStyle(
+                        duration: motionTime(context, 220),
+                        curve: stateEase,
+                        style: translationStyle.copyWith(
+                          color: selected
+                              ? activeTranslationInk
+                              : inactiveTranslationInk,
+                          fontWeight: selected
+                              ? (boldText ? FontWeight.w700 : FontWeight.w500)
+                              : (boldText ? FontWeight.w500 : FontWeight.w400),
+                          shadows: selected
+                              ? activeTransHalo
+                              : inactiveTransHalo,
+                        ),
+                        child: Text(
+                          translation,
+                          maxLines: null,
+                          softWrap: true,
+                          textAlign: align,
+                        ),
+                      ),
+                    ],
+                  );
             final words = TweenAnimationBuilder<double>(
               tween: Tween(end: distance),
               curve: cleanEase,
@@ -302,17 +500,12 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                   ),
                 );
               },
-              child: Text(
-                line.text,
-                maxLines: null,
-                softWrap: true,
-                textAlign: widget.centered ? TextAlign.center : TextAlign.start,
-              ),
+              child: lineBlock,
             );
             final text = Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: textInset,
-                vertical: density.padding,
+                vertical: verticalPadding,
               ),
               child: TweenAnimationBuilder<double>(
                 duration: motionTime(context, 240),
@@ -341,7 +534,7 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                   curve: stateEase,
                   style: style.copyWith(
                     color: selected ? emphasisInk : colors.muted,
-                    shadows: selected ? halo : const [],
+                    shadows: selected ? activeHalo : inactiveHalo,
                   ),
                   child: widget.textHitOnly
                       ? Align(

@@ -159,11 +159,60 @@ void TestRefill(DWORD rate) {
         "a short decoder tail should be submitted without padding");
 }
 
+void TestPlaybackTimeline() {
+  using aonia::FxPlaybackTimeline;
+  constexpr double kEps = 1e-6;
+  auto nearlyEqual = [](double a, double b) { return std::fabs(a - b) < kEps; };
+
+  FxPlaybackTimeline timeline;
+  timeline.Reset(0.0, 200000.0);
+
+  // 10s of wall-clock output at 2.0x speed advances source timeline by 20s.
+  for (int i = 0; i < 1000; ++i) {
+    timeline.Advance(480, 2.0, 48000);
+  }
+  Check(nearlyEqual(timeline.position_ms(), 20000.0),
+        "2.0x playback did not advance timeline at 2x speed");
+
+  // 20s of wall-clock output at 0.75x speed advances source timeline by 15s.
+  for (int i = 0; i < 2000; ++i) {
+    timeline.Advance(480, 0.75, 48000);
+  }
+  Check(nearlyEqual(timeline.position_ms(), 35000.0),
+        "0.75x playback did not advance timeline at 0.75x speed");
+
+  // 192 kHz at 1.5x speed: 1920 frames (10ms wall) => 15ms source time.
+  timeline.Advance(1920, 1.5, 192000);
+  Check(nearlyEqual(timeline.position_ms(), 35015.0),
+        "192kHz 1.5x playback advance mismatch");
+
+  // Seek resets position accurately and clamps to duration.
+  timeline.Seek(199990.0);
+  Check(nearlyEqual(timeline.position_ms(), 199990.0),
+        "seek position mismatch");
+  timeline.Advance(480, 2.0, 48000);
+  Check(nearlyEqual(timeline.position_ms(), 200000.0),
+        "timeline was not clamped to track duration");
+
+  // Invalid / out-of-range rates clamp safely.
+  Check(nearlyEqual(FxPlaybackTimeline::ClampRate(0.0), 1.0),
+        "0 rate fallback");
+  Check(nearlyEqual(FxPlaybackTimeline::ClampRate(-2.0), 1.0),
+        "negative rate fallback");
+  Check(nearlyEqual(FxPlaybackTimeline::ClampRate(
+                        std::numeric_limits<double>::quiet_NaN()),
+                    1.0),
+        "NaN rate fallback");
+  Check(nearlyEqual(FxPlaybackTimeline::ClampRate(8.0), 4.0),
+        "upper rate clamp");
+}
+
 }  // namespace
 
 int main() {
   TestEncoding();
   TestRefill(48000);
   TestRefill(192000);
+  TestPlaybackTimeline();
   return EXIT_SUCCESS;
 }
