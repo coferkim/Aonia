@@ -328,7 +328,7 @@ class _OpticalEdge extends CustomPainter {
       final band = Path()
         ..fillType = PathFillType.evenOdd
         ..addRRect(shape)
-        ..addRRect(shape.deflate(panel ? 14 : 9));
+        ..addRRect(shape.deflate(windowFrame ? 22 : panel ? 14 : 9));
       canvas.drawPath(band, Paint()..shader = program);
     }
     if (windowFrame) return;

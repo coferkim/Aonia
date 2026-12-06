@@ -38,13 +38,13 @@ class _FloatingFrame {
         : _Composition.sleeve;
 
     if (micro) {
-      final margin = (width * .042).clamp(12.0, 22.0);
+      final margin = (width * .058).clamp(16.0, 26.0);
       final padY = (height * .12).clamp(10.0, 18.0);
       final space = math.max(20.0, height - padY * 2);
-      final edge = math.min(space, (height * .68).clamp(44.0, 88.0));
-      final coverGap = (width * .048).clamp(14.0, 24.0);
+      final edge = math.min(space, (height * .66).clamp(44.0, 84.0));
+      final coverGap = (width * .050).clamp(14.0, 24.0);
       final left = margin + edge + coverGap;
-      final right = math.max(left + 16.0, width - margin);
+      final right = math.max(left + 16.0, width - math.max(margin, 22.0));
       cover = Rect.fromLTWH(margin, padY + (space - edge) / 2, edge, edge);
       final metaH = math.min(space * .36, scale.scale(20.0));
       final songGap = (space * .14).clamp(7.0, 12.0);
@@ -263,14 +263,19 @@ class FloatingLayout extends StatelessWidget {
               trackId: trackId,
               previous: _remote(previous),
               next: _remote(next),
-              child: RecordSleeve(
-                key: ValueKey(trackId),
-                coverKey: const ValueKey('floating-cover'),
-                cover: cover,
-                playing: playing,
-                position: position,
-                vinyl: sleeve || wide,
-              ),
+              child: micro
+                  ? ClipOval(
+                      key: const ValueKey('floating-cover'),
+                      child: cover,
+                    )
+                  : RecordSleeve(
+                      key: ValueKey(trackId),
+                      coverKey: const ValueKey('floating-cover'),
+                      cover: cover,
+                      playing: playing,
+                      position: position,
+                      vinyl: sleeve || wide,
+                    ),
             ),
           ),
           cell(
@@ -429,6 +434,23 @@ class FloatingLayout extends StatelessWidget {
                                     color: colors.lyricInk,
                                     height: 1.26,
                                     weight: FontWeight.w700,
+                                  ).copyWith(
+                                    shadows: colors.high
+                                        ? null
+                                        : [
+                                            Shadow(
+                                              color: colors.accent.withValues(
+                                                alpha: colors.dark ? .70 : .52,
+                                              ),
+                                              blurRadius: 8,
+                                            ),
+                                            Shadow(
+                                              color: colors.accent.withValues(
+                                                alpha: colors.dark ? .46 : .34,
+                                              ),
+                                              blurRadius: 20,
+                                            ),
+                                          ],
                                   ),
                                 ),
                               ),

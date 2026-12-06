@@ -104,6 +104,26 @@ void main() {
     await store.store.settled;
   });
 
+  test('restart restores last saved volume even with an empty queue', () async {
+    final dir = await Directory.systemTemp.createTemp('aonia-volume-memory-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = PlaybackMemory(dir);
+    final first = StudioController(TestStudio(), memory: store);
+    await first.initialize();
+    await first.setVolume(0.35);
+    await first.flush();
+    first.dispose();
+    await store.store.settled;
+
+    final speaker = TestStudio();
+    final second = StudioController(speaker, memory: store);
+    await second.initialize();
+    expect(second.volume.value, closeTo(0.35, 0.001));
+    expect(speaker.output.calls, contains('volume:0.35'));
+    second.dispose();
+    await store.store.settled;
+  });
+
   test('repeat one, list loop, shuffle bag and previous history', () async {
     final backend = TestStudio();
     final studio = StudioController(backend);

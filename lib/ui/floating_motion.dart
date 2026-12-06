@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/physics.dart';
 
@@ -140,8 +142,8 @@ class FloatingChrome extends StatelessWidget {
                         ),
                       ),
                       Positioned(
-                        right: micro ? 10 : 15,
-                        top: micro ? 5 : 6,
+                        right: micro ? 18 : 22,
+                        top: micro ? 7 : 10,
                         child: movement(
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -167,8 +169,8 @@ class FloatingChrome extends StatelessWidget {
                         ),
                       ),
                       Positioned(
-                        left: micro ? 4 : 8,
-                        bottom: micro ? 2 : 6,
+                        left: micro ? 14 : 16,
+                        bottom: micro ? 6 : 10,
                         child: movement(
                           PlayerGrip(resize: true, onStart: (_) => resize()),
                           const Offset(-6, 7),
@@ -182,34 +184,62 @@ class FloatingChrome extends StatelessWidget {
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              Container(
-                                key: const ValueKey('float-transport-glass'),
-                                width:
-                                    40 + pillSpan * amount.clamp(-.08, 1.08),
-                                height:
-                                    pillBaseHeight + pillDeltaHeight * visible,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(25),
-                                  color: colors.surface.withValues(
-                                    alpha: colors.high
-                                        ? 1
-                                        : colors.dark
-                                        ? .74
-                                        : .62,
-                                  ),
-                                  border: Border.all(
-                                    color: white.withValues(
-                                      alpha: colors.dark ? .24 : .64,
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(25),
+                                child: BackdropFilter(
+                                  filter: colors.high
+                                      ? ui.ImageFilter.blur()
+                                      : ui.ImageFilter.blur(
+                                          sigmaX: 18,
+                                          sigmaY: 18,
+                                        ),
+                                  child: Container(
+                                    key: const ValueKey('float-transport-glass'),
+                                    width:
+                                        40 +
+                                        pillSpan * amount.clamp(-.08, 1.08),
+                                    height:
+                                        pillBaseHeight +
+                                        pillDeltaHeight * visible,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(25),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [
+                                          colors.surface.withValues(
+                                            alpha: colors.high
+                                                ? 1
+                                                : colors.dark
+                                                ? .58
+                                                : .66,
+                                          ),
+                                          colors.surface.withValues(
+                                            alpha: colors.high
+                                                ? 1
+                                                : colors.dark
+                                                ? .44
+                                                : .48,
+                                          ),
+                                        ],
+                                      ),
+                                      border: Border.all(
+                                        color: white.withValues(
+                                          alpha: colors.dark ? .28 : .78,
+                                        ),
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: const Color(0xff161a21)
+                                              .withValues(
+                                                alpha: .16 * visible,
+                                              ),
+                                          blurRadius: 14,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(0xff161a21)
-                                          .withValues(alpha: .16 * visible),
-                                      blurRadius: 14,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
                                 ),
                               ),
                               Row(

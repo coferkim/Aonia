@@ -65,6 +65,13 @@ extension PlaylistLibrary on SocialApi {
     });
   }
 
+  Future<void> publishList(SocialPlaylist list, String uid) async {
+    if (!list.writableBy(uid) || socialId(list.id) == null) {
+      throw const FeatureFailure('只有歌单创建者可以公开此私密歌单');
+    }
+    await _body(NeteaseEndpoint.playlistPrivacy, {'id': list.id});
+  }
+
   Future<void> deleteList(SocialPlaylist list, String uid) async {
     if (!list.deletableBy(uid)) throw const FeatureFailure('不能删除此歌单');
     await _body(NeteaseEndpoint.playlistDelete, {'id': list.id});

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:aonia/studio/lyrics.dart';
 import 'package:aonia/ui/design.dart';
@@ -8,6 +9,7 @@ import 'package:aonia/ui/floating_wire.dart';
 import 'package:aonia/ui/liquid_surface.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const words = [
@@ -357,36 +359,100 @@ void main() {
     },
   );
 
-  testWidgets('FloatingStage uses translucent liquid glass window frame', (
+  testWidgets('FloatingStage uses translucent liquid glass window frame and semicircle corners at min height', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      CupertinoApp(
-        home: Center(
-          child: SizedBox(
-            width: 520,
-            height: 192,
-            child: FloatingStage(
-              data: const FloatingState(
-                track: 'cloud:1',
-                title: '蝶恋',
-                artist: '梶',
-                lines: words,
-                active: 0,
-                loaded: true,
-              ),
-              control: (action, [index]) {},
-              dock: () {},
-              close: () {},
+    Widget buildStage(Size size) => CupertinoApp(
+      home: Center(
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: FloatingStage(
+            data: const FloatingState(
+              track: 'cloud:1',
+              title: '蝶恋',
+              artist: '梶',
+              lines: words,
+              active: 0,
+              loaded: true,
             ),
+            control: (action, [index]) {},
+            dock: () {},
+            close: () {},
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildStage(const Size(520, 192)));
+    await tester.pumpAndSettle();
+    final glass = tester.widget<LiquidSurface>(find.byType(LiquidSurface));
+    expect(glass.windowFrame, isTrue);
+    expect(glass.density, lessThanOrEqualTo(.22));
+    expect(glass.radius, 44);
+    expect(tester.takeException(), isNull);
+
+    // At minimum height (88dip), radius equals height / 2 (44dip) forming exact semicircles.
+    await tester.pumpWidget(buildStage(const Size(236, 88)));
+    await tester.pumpAndSettle();
+    final clip = tester.widget<ClipRRect>(keyed('floating-glass-clip'));
+    expect(clip.borderRadius, BorderRadius.circular(44));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FloatingPlayerApp root preserves per-pixel alpha outside capsule and translucent glass inside', (
+    tester,
+  ) async {
+    final boundaryKey = GlobalKey();
+    tester.view.physicalSize = const Size(520, 192);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundaryKey,
+        child: CupertinoApp(
+          debugShowCheckedModeBanner: false,
+          theme: const CupertinoThemeData(
+            brightness: Brightness.light,
+            scaffoldBackgroundColor: Color(0x00000000),
+          ),
+          builder: (context, _) => FloatingStage(
+            data: const FloatingState(
+              track: 'cloud:1',
+              title: '蝶恋',
+              artist: '梶',
+              lines: words,
+              active: 0,
+              loaded: true,
+            ),
+            control: (action, [index]) {},
+            dock: () {},
+            close: () {},
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    final glass = tester.widget<LiquidSurface>(find.byType(LiquidSurface));
-    expect(glass.windowFrame, isTrue);
-    expect(glass.density, lessThanOrEqualTo(.30));
-    expect(tester.takeException(), isNull);
+
+    final boundary =
+        boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final bytes = await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 1.0);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    });
+    expect(bytes, isNotNull);
+    int alphaAt(int x, int y) => bytes![(y * 520 + x) * 4 + 3];
+    // Outside the 44px corner arc must be completely transparent (alpha == 0).
+    expect(alphaAt(2, 2), 0);
+    expect(alphaAt(517, 2), 0);
+    expect(alphaAt(2, 189), 0);
+    expect(alphaAt(517, 189), 0);
+    // Inside the glass panel (open background area) must stay genuinely translucent.
+    expect(alphaAt(450, 145), inInclusiveRange(12, 110));
+    // Cover art region must render visible opaque content.
+    expect(alphaAt(70, 96), greaterThan(200));
   });
 }

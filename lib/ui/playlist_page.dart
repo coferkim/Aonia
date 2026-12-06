@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -13,6 +14,7 @@ import 'glass_popover.dart';
 import 'playlist_tools.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
+import 'share_song.dart';
 import 'sort_menu.dart';
 import 'social_widgets.dart';
 
@@ -107,7 +109,12 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     if (!selected.remove(id)) selected.add(id);
   });
 
-  Future<void> more(Rect anchor, SocialPlaylist list, String? uid) async {
+  Future<void> more(
+    Rect anchor,
+    SocialPlaylist list,
+    List<StudioTrack> songs,
+    String? uid,
+  ) async {
     final action = await glassPopover<String>(
       context,
       anchor,
@@ -116,6 +123,12 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
       compact: true,
       builder: (context) => Column(
         children: [
+          MenuLine(
+            '分享歌单',
+            CupertinoIcons.share,
+            () => Navigator.pop(context, 'share'),
+            compact: true,
+          ),
           MenuLine(
             '批量编辑',
             CupertinoIcons.checkmark_alt_circle,
@@ -134,6 +147,17 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
       ),
     );
     if (!mounted) return;
+    if (action == 'share') {
+      await sharePlaylist(
+        context,
+        widget.studio,
+        list,
+        anchor: anchor,
+        tracks: songs,
+        onPublished: () => unawaited(refresh()),
+      );
+      return;
+    }
     if (action == 'edit') {
       setState(() {
         editing = true;
@@ -332,6 +356,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                   [
                                     ?owner,
                                     '${list.count > 0 ? list.count : songs.length} 首',
+                                    if (list.isPrivate) '私密歌单',
                                   ].join('  ·  '),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -367,6 +392,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                             : () => more(
                                                 anchorRect(button),
                                                 list,
+                                                songs,
                                                 uid,
                                               ),
                                       ),

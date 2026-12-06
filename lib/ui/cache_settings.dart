@@ -97,6 +97,8 @@ class _CacheSettingsState extends State<CacheSettings> {
             title: '已占用空间',
             detail: bytes == null
                 ? (result.hasError ? '无法读取' : '正在读取…')
+                : bytes >= 1024 * MediaCache.mib
+                ? '${(bytes / (1024 * MediaCache.mib)).toStringAsFixed(2)} GB'
                 : '${(bytes / MediaCache.mib).toStringAsFixed(bytes == 0 ? 0 : 1)} MB',
           );
         },

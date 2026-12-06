@@ -7,6 +7,7 @@ import '../features/service.dart';
 import '../studio/controller.dart';
 import 'design.dart';
 import 'feature_layout.dart';
+import 'security_verify.dart';
 import 'social_widgets.dart';
 
 class FreeListenBanner extends StatefulWidget {
@@ -228,7 +229,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
     }
   }
 
-  Future<void> _loadAd({bool initial = false}) async {
+  Future<void> _loadAd({bool initial = false, bool allowVerify = true}) async {
     _countdown?.cancel();
     if (!initial && mounted) {
       setState(() {
@@ -257,6 +258,22 @@ class _AdRewardPageState extends State<AdRewardPage> {
           setState(() => _secondsLeft--);
         }
       });
+    } on AdSecurityChallengeFailure catch (failure) {
+      if (allowVerify && mounted) {
+        setState(() => _loadingAd = false);
+        final verified = await presentSecurityVerification(
+          context,
+          widget.studio,
+          failure.challenge,
+        );
+        if (verified && mounted) {
+          await _loadAd(allowVerify: false);
+          return;
+        }
+      }
+      if (mounted) {
+        setState(() => _error = failure.message);
+      }
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -270,7 +287,7 @@ class _AdRewardPageState extends State<AdRewardPage> {
     }
   }
 
-  Future<void> _claim() async {
+  Future<void> _claim({bool allowVerify = true}) async {
     final offer = _offer;
     final exposure = _exposureTime;
     if (offer == null || exposure == null || _claiming || _secondsLeft > 0) {
@@ -291,6 +308,22 @@ class _AdRewardPageState extends State<AdRewardPage> {
       widget.studio.notifyUser(message);
       widget.onClaimed?.call();
       await _loadStatus();
+    } on AdSecurityChallengeFailure catch (failure) {
+      if (allowVerify && mounted) {
+        setState(() => _claiming = false);
+        final verified = await presentSecurityVerification(
+          context,
+          widget.studio,
+          failure.challenge,
+        );
+        if (verified && mounted) {
+          await _claim(allowVerify: false);
+          return;
+        }
+      }
+      if (mounted) {
+        setState(() => _error = failure.message);
+      }
     } catch (failure) {
       if (mounted) {
         setState(() {
@@ -370,7 +403,12 @@ class _AdRewardPageState extends State<AdRewardPage> {
                               key: const ValueKey('ad-remaining-label'),
                               style: type(18, weight: FontWeight.w700),
                             ),
-                            if (_status?.remainingCount case final int left)
+                            if (_status?.upperLimit == true)
+                              Text(
+                                '今日已达上限',
+                                style: type(12, color: colors.muted),
+                              )
+                            else if (_status?.remainingCount case final int left)
                               Text(
                                 '今日还可领 $left 次',
                                 style: type(12, color: colors.muted),

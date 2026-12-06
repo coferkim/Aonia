@@ -244,6 +244,17 @@ class _SheetHeader extends StatelessWidget {
             Expanded(
               child: Text(title, style: type(21, weight: FontWeight.w700)),
             ),
+            if (studio.supportsAudioFx)
+              Builder(
+                builder: (button) => RoundTool(
+                  key: const ValueKey('sheet-audio-fx'),
+                  label: '音效：${audioFxLabel(studio.fxPreset)}',
+                  icon: CupertinoIcons.hifispeaker,
+                  selected: studio.fxPreset != 0,
+                  color: studio.fxPreset != 0 ? palette(context).accent : null,
+                  onTap: () => pickAudioFx(button, studio, anchorRect(button)),
+                ),
+              ),
             ?queue,
             if (canFloat)
               RoundTool(
@@ -895,20 +906,6 @@ class _PlayerSheetState extends State<PlayerSheet> {
             mainAxisSize: MainAxisSize.min,
             spacing: 8,
             children: [
-              if (studio.supportsAudioFx)
-                Builder(
-                  builder: (button) => RoundTool(
-                    key: const ValueKey('sheet-audio-fx'),
-                    label: '音效：${audioFxLabel(studio.fxPreset)}',
-                    icon: CupertinoIcons.hifispeaker,
-                    size: 40,
-                    selected: studio.fxPreset != 0,
-                    color: studio.fxPreset != 0
-                        ? palette(context).accent
-                        : palette(context).muted,
-                    onTap: () => pickAudioFx(button, studio, anchorRect(button)),
-                  ),
-                ),
               reveal(
                 context,
                 RoundTool(

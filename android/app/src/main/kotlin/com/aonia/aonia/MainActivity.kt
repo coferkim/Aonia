@@ -15,6 +15,8 @@ class MainActivity : AudioServiceActivity() {
     private val updates by lazy { AndroidUpdate(this) }
     private val recognitionDelegate = lazy { Recognition(this) }
     private val recognition by recognitionDelegate
+    private val securityVerifyDelegate = lazy { SecurityVerify(this) }
+    private val securityVerify by securityVerifyDelegate
     private val activityChannels = mutableListOf<MethodChannel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +73,26 @@ class MainActivity : AudioServiceActivity() {
         channel("update").setMethodCallHandler { call, result ->
             if (call.method == "install") updates.install(call.argument<String>("version").orEmpty(), result)
             else result.notImplemented()
+        }
+        channel("security-verify").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "open" -> {
+                    val url = call.argument<String>("url").orEmpty()
+                    val title = call.argument<String>("title").orEmpty()
+                    val rawCookies = call.argument<Map<*, *>>("cookies").orEmpty()
+                    val cookies = buildMap {
+                        for ((k, v) in rawCookies) {
+                            if (k is String && v is String && k.isNotBlank()) put(k, v)
+                        }
+                    }
+                    securityVerify.open(url, title, cookies, result)
+                }
+                "close" -> {
+                    securityVerify.dismiss(completed = false)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
         }
         channel("display").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -136,6 +158,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         if (recognitionDelegate.isInitialized()) recognition.cancel()
+        if (securityVerifyDelegate.isInitialized()) securityVerify.dismiss(completed = false)
         activityChannels.forEach { it.setMethodCallHandler(null) }
         activityChannels.clear()
         super.cleanUpFlutterEngine(flutterEngine)

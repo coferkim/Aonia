@@ -334,15 +334,27 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                     shadows: [
                       Shadow(
                         color: colors.accent.withValues(
-                          alpha: selected && !colors.high ? .25 : 0,
+                          alpha: selected && !colors.high
+                              ? (colors.dark ? .76 : .58)
+                              : 0,
                         ),
-                        blurRadius: 7,
+                        blurRadius: 8,
                       ),
                       Shadow(
                         color: colors.accent.withValues(
-                          alpha: selected && !colors.high ? .21 : 0,
+                          alpha: selected && !colors.high
+                              ? (colors.dark ? .54 : .40)
+                              : 0,
                         ),
-                        blurRadius: 19,
+                        blurRadius: 20,
+                      ),
+                      Shadow(
+                        color: colors.accent.withValues(
+                          alpha: selected && !colors.high
+                              ? (colors.dark ? .34 : .24)
+                              : 0,
+                        ),
+                        blurRadius: 38,
                       ),
                     ],
                   ),

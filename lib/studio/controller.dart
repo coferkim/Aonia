@@ -98,6 +98,7 @@ class StudioController extends ChangeNotifier {
         speed: speed,
         fx: fxPreset,
         fxIntensity: fxIntensity,
+        volume: volume.value,
       );
     } on Exception {
       if (!_closed && notice != '播放记录未能保存') _say('播放记录未能保存');
@@ -379,11 +380,13 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> _applyVolume() async {
+    var changed = false;
     while (!_closed && volume.value != _appliedVolume) {
       final target = volume.value;
       try {
         await backend.output.setVolume(target);
         _appliedVolume = target;
+        changed = true;
       } catch (_) {
         if (!_closed) {
           volume.value = _appliedVolume;
@@ -392,6 +395,7 @@ class StudioController extends ChangeNotifier {
         return;
       }
     }
+    if (changed && !_closed) unawaited(flush());
   }
 
   final timeline = ValueNotifier<Timeline>((
@@ -547,6 +551,13 @@ class StudioController extends ChangeNotifier {
       fxIntensity = state.fxIntensity;
       if (fxPreset != 0 && backend.output is AudioFxOutput) {
         (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
+      }
+      volume.value = state.volume;
+      if (state.volume != _appliedVolume) {
+        try {
+          await backend.output.setVolume(state.volume);
+          _appliedVolume = state.volume;
+        } catch (_) {}
       }
       queue = List.unmodifiable(state.queue);
       current = state.current;

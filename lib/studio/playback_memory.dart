@@ -32,6 +32,7 @@ class PlaybackMemory {
       double speed,
       int fx,
       double fxIntensity,
+      double volume,
     })?
   >
   read() async {
@@ -79,6 +80,7 @@ class PlaybackMemory {
         fx: (int.tryParse('${record['fx']}') ?? 0).clamp(0, 7),
         fxIntensity: (double.tryParse('${record['fxIntensity']}') ?? 1)
             .clamp(0.0, 1.0),
+        volume: (double.tryParse('${record['volume']}') ?? 1).clamp(0.0, 1.0),
       );
     } on FormatException {
       return null;
@@ -97,6 +99,7 @@ class PlaybackMemory {
     double speed = 1,
     int fx = 0,
     double fxIntensity = 1,
+    double volume = 1,
   }) {
     final index = queue.indexWhere((track) => track.id == current?.id);
     final start = (index - limit ~/ 2).clamp(
@@ -115,6 +118,7 @@ class PlaybackMemory {
           'speed': speed,
           'fx': fx,
           'fxIntensity': fxIntensity,
+          'volume': volume.clamp(0.0, 1.0),
           'tracks': queue
               .skip(start)
               .take(limit)

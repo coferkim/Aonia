@@ -43,6 +43,13 @@ void main() {
   }
 
   test('Windows x64 and ARM64 use distinct release assets and caches', () {
+    expect(DownloadRoute.mirrorHost, 'gh-proxy.com');
+    expect(
+      DownloadRoute.mirror
+          .resolve(Uri.parse('https://github.com/coferkim/Aonia/releases/download/v2.1.0/Aonia-Android.apk'))
+          .toString(),
+      'https://gh-proxy.com/https://github.com/coferkim/Aonia/releases/download/v2.1.0/Aonia-Android.apk',
+    );
     expect(
       UpdateAsset.official(version, UpdatePlatform.windows).pathSegments.last,
       'Aonia-Windows-x64.zip',
@@ -58,6 +65,68 @@ void main() {
       UpdatePlatform.windowsArm64.cacheName,
       isNot(UpdatePlatform.windows.cacheName),
     );
+  });
+
+  test('Android ABIs prefer architecture-matched APKs and fall back to universal APK', () async {
+    expect(
+      UpdateAsset.official(version, UpdatePlatform.androidArm64).pathSegments.last,
+      'Aonia-Android-arm64-v8a.apk',
+    );
+    expect(
+      UpdateAsset.official(version, UpdatePlatform.androidArm).pathSegments.last,
+      'Aonia-Android-armeabi-v7a.apk',
+    );
+    expect(
+      UpdateAsset.official(version, UpdatePlatform.android).pathSegments.last,
+      'Aonia-Android.apk',
+    );
+
+    final v8Digest = 'sha256:${'a' * 64}';
+    final universalDigest = 'sha256:${'b' * 64}';
+    final splitClient = MockClient((request) async {
+      if (request.url.path == '/repos/coferkim/Aonia/releases/latest') {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v$version',
+            'prerelease': false,
+            'draft': false,
+            'assets': [
+              {
+                'name': 'Aonia-Android-arm64-v8a.apk',
+                'state': 'uploaded',
+                'browser_download_url': UpdateAsset.official(
+                  version,
+                  UpdatePlatform.androidArm64,
+                ).toString(),
+                'digest': v8Digest,
+                'size': 21000000,
+              },
+              {
+                'name': 'Aonia-Android.apk',
+                'state': 'uploaded',
+                'browser_download_url': UpdateAsset.official(
+                  version,
+                  UpdatePlatform.android,
+                ).toString(),
+                'digest': universalDigest,
+                'size': 62000000,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+    final source = ReleaseSource(splitClient);
+    await source.latest();
+    final arm64Asset = await source.asset(version, UpdatePlatform.androidArm64);
+    expect(arm64Asset.platform, UpdatePlatform.androidArm64);
+    expect(arm64Asset.size, 21000000);
+    // armv7a wasn't in the mock release, so it gracefully falls back to universal.
+    final fallbackAsset = await source.asset(version, UpdatePlatform.androidArm);
+    expect(fallbackAsset.platform, UpdatePlatform.android);
+    expect(fallbackAsset.size, 62000000);
   });
 
   test('an anonymous mirror download uses the official digest and can retry system confirmation without fetching again', () async {

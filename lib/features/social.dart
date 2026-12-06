@@ -78,11 +78,14 @@ class SocialPlaylist {
     this.owner,
     this.ownerName,
     this.special = 0,
+    this.privacy = 0,
   });
   final String id, name;
   final String? owner;
   final String? ownerName;
   final int special;
+  final int privacy;
+  bool get isPrivate => privacy != 0;
   bool writableBy(String? uid) => uid != null && owner == uid;
   bool deletableBy(String? uid) => writableBy(uid) && special == 0;
   final String? cover;
@@ -113,6 +116,7 @@ class SocialPlaylist {
             item['creatorName'],
       ),
       special: _integer(item['specialType']),
+      privacy: _integer(item['privacy']),
     );
   }
 }
@@ -693,6 +697,37 @@ class SocialApi {
       'user_ids': peer,
       'id': song.remoteId,
       'msg': text.trim(),
+    });
+  }
+
+  Future<void> sendPlaylist(
+    String peer,
+    SocialPlaylist playlist, {
+    String text = '',
+  }) async {
+    if (socialId(peer) == null || socialId(playlist.id) == null) {
+      throw const FeatureFailure('歌单或收件人无效');
+    }
+    final note = text.trim();
+    await _body(NeteaseEndpoint.sendPlaylist, {
+      'user_ids': peer,
+      'playlist': playlist.id,
+      'msg': note.isEmpty ? '分享歌单「${playlist.name}」' : note,
+    });
+  }
+
+  Future<void> sharePlaylist(
+    SocialPlaylist playlist, {
+    String text = '',
+  }) async {
+    if (socialId(playlist.id) == null) {
+      throw const FeatureFailure('歌单无效');
+    }
+    final note = text.trim();
+    await _body(NeteaseEndpoint.shareResource, {
+      'type': 'playlist',
+      'id': playlist.id,
+      'msg': note.isEmpty ? '分享歌单「${playlist.name}」' : note,
     });
   }
 }

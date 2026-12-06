@@ -303,10 +303,9 @@ class DirectTransport {
     final tokenVersion = options['checkToken'];
     if (tokenVersion == 'v2' || tokenVersion == 'v3') {
       final token = await verification?.call(tokenVersion as String);
-      if (token == null || token.isEmpty) {
-        throw const MusicFailure(403, '此操作需要完成网易云安全验证');
+      if (token != null && token.isNotEmpty) {
+        headers['X-antiCheatToken'] = token;
       }
-      headers['X-antiCheatToken'] = token;
     }
     String host, actualPath;
     Json payload = {};

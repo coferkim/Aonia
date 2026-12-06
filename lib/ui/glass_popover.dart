@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'design.dart';
 import 'liquid_surface.dart';
+import 'water_scene.dart';
 
 Rect anchorRect(BuildContext context) {
   final box = context.findRenderObject()! as RenderBox;
@@ -22,6 +23,7 @@ Future<T?> glassPopover<T>(
   bool scrollContent = true,
 }) {
   final navigator = Navigator.of(context),
+      sourceScene = SceneScope.maybeOf(context),
       overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
   final rect = overlay.globalToLocal(anchor.topLeft) & anchor.size;
   return navigator.push(
@@ -72,7 +74,10 @@ Future<T?> glassPopover<T>(
                     child: LiquidSurface(
                       key: const ValueKey('glass-popover-card'),
                       radius: compact ? 22 : 26,
-                      density: .95,
+                      scene: sourceScene,
+                      diffusion: 28,
+                      density: palette(context).dark ? .60 : .64,
+                      elevation: 1.15,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           maxHeight: math.min(
