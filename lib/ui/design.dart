@@ -127,6 +127,43 @@ double pageInset(double width) => width < 600 ? 16 : 32;
 double dockClearance(bool hasPlayer) => hasPlayer ? 180 : 108;
 double detailClearance(bool hasPlayer) => hasPlayer ? 116 : 32;
 
+({int columns, double gap}) coverGridLayout(double width, TextScaler scale) {
+  int fit(CoverTileLayout tile, double minimum, double gap) {
+    final titleWidth = scale.scale(tile.titleSize) * 6 + tile.padding.horizontal;
+    return ((width + gap) / (math.max(minimum, titleWidth) + gap)).floor();
+  }
+
+  const regularGap = 16.0, compactGap = 10.0;
+  final regular = fit(CoverTileLayout.regular, 152, regularGap);
+  if (regular >= 3) {
+    return (columns: regular.clamp(3, 7), gap: regularGap);
+  }
+  return (
+    columns: fit(CoverTileLayout.compact, 88, compactGap).clamp(1, 3),
+    gap: compactGap,
+  );
+}
+
+enum CoverTileLayout {
+  compact(EdgeInsets.fromLTRB(4, 4, 4, 8), 11, 6, 13),
+  regular(EdgeInsets.fromLTRB(10, 10, 10, 12), 16, 10, 15);
+
+  const CoverTileLayout(
+    this.padding,
+    this.artRadius,
+    this.titleGap,
+    this.titleSize,
+  );
+  final EdgeInsets padding;
+  final double artRadius, titleGap, titleSize;
+
+  static CoverTileLayout forWidth(double width) =>
+      width < 152 ? compact : regular;
+
+  double titleHeight(TextScaler scale) =>
+      (scale.scale(titleSize) * 1.25).ceilToDouble() * 2;
+}
+
 TextStyle type(
   double size, {
   Color? color,

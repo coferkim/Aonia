@@ -8,8 +8,6 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <ks.h>
-#include <ksmedia.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -27,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "fx_render_buffer.h"
 #include "portable_audio_fx/00_Common_公共DSP组件/audio_engine.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -37,16 +36,7 @@ constexpr int kStateStopped = 0;
 constexpr int kStatePlaying = 1;
 constexpr int kStatePaused = 2;
 constexpr int kStateCompleted = 3;
-constexpr UINT32 kMaxBlockFrames = 1024;
-
-bool IsFloatFormat(const WAVEFORMATEX* f) {
-  if (f->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
-  if (f->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-    const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(f);
-    return IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
-  }
-  return false;
-}
+constexpr UINT32 kStereoFrameBytes = 2 * sizeof(float);
 
 struct FxPlayer {
   std::mutex apiMutex;
@@ -92,8 +82,11 @@ struct FxPlayer {
   }
 
   void Worker(std::wstring source, long long gen) {
-    const bool comInit =
-        SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr)) {
+      ReportOpen(gen, static_cast<int>(hr), kStateStopped);
+      return;
+    }
     static std::once_flag mfOnce;
     std::call_once(mfOnce, [] { MFStartup(MF_VERSION); });
 
@@ -101,25 +94,31 @@ struct FxPlayer {
     ComPtr<IAudioClient> client;
     ComPtr<IAudioRenderClient> render;
     HANDLE event = nullptr;
-    WAVEFORMATEX* mix = nullptr;
+    std::optional<aonia::FxOutputFormat> format;
     UINT32 bufferFrames = 0;
-    double mixRate = 48000.0;
-    UINT32 mixChannels = 2;
-    bool mixFloat = true;
+    UINT32 mixRate = 0;
 
-    auto fail = [&](int code) {
-      if (mix) CoTaskMemFree(mix);
+    auto active = [&] {
+      return !stopFlag.load() && gen == generation.load();
+    };
+    auto cleanup = [&] {
+      render.Reset();
+      client.Reset();
+      reader.Reset();
       if (event) CloseHandle(event);
-      ReportOpen(gen, code, kStateStopped);
-      if (comInit) CoUninitialize();
-      return;
+      CoUninitialize();
+    };
+    auto fail = [&](HRESULT code) {
+      cleanup();
+      ReportOpen(gen, static_cast<int>(code), kStateStopped);
     };
 
     // ---- WASAPI 输出设备 ----
     {
       ComPtr<IMMDeviceEnumerator> enumerator;
       ComPtr<IMMDevice> device;
-      HRESULT hr = CoCreateInstance(
+      WAVEFORMATEX* mix = nullptr;
+      hr = CoCreateInstance(
           __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
           IID_PPV_ARGS(&enumerator));
       if (SUCCEEDED(hr))
@@ -129,13 +128,14 @@ struct FxPlayer {
                               reinterpret_cast<void**>(client.GetAddressOf()));
       if (SUCCEEDED(hr)) hr = client->GetMixFormat(&mix);
       if (SUCCEEDED(hr)) {
-        mixRate = static_cast<double>(mix->nSamplesPerSec);
-        mixChannels = mix->nChannels;
-        mixFloat = IsFloatFormat(mix);
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, mix,
-                                nullptr);
+        mixRate = mix->nSamplesPerSec;
+        format = aonia::FxOutputFormat::FromWave(*mix);
+        hr = format ? client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                         AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                         0, 0, mix, nullptr)
+                    : AUDCLNT_E_UNSUPPORTED_FORMAT;
       }
+      CoTaskMemFree(mix);
       if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&render));
       if (SUCCEEDED(hr)) hr = client->GetBufferSize(&bufferFrames);
       if (SUCCEEDED(hr)) {
@@ -143,53 +143,47 @@ struct FxPlayer {
         if (!event) hr = E_OUTOFMEMORY;
       }
       if (SUCCEEDED(hr)) hr = client->SetEventHandle(event);
-      if (FAILED(hr)) {
-        fail(static_cast<int>(hr));
-        return;
-      }
+    }
+    if (FAILED(hr)) {
+      fail(hr);
+      return;
     }
 
     // ---- MediaFoundation 解码源 ----
-    {
-      HRESULT hr =
-          MFCreateSourceReaderFromURL(source.c_str(), nullptr, &reader);
-      if (FAILED(hr)) {
-        fail(static_cast<int>(hr));
-        return;
-      }
+    hr = MFCreateSourceReaderFromURL(source.c_str(), nullptr, &reader);
+    if (SUCCEEDED(hr)) {
       ComPtr<IMFMediaType> out;
       hr = MFCreateMediaType(&out);
       if (SUCCEEDED(hr)) {
         out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         out->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
         out->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
-        out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,
-                       static_cast<UINT32>(mixRate));
-        out->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 8);
+        out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, mixRate);
+        out->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, kStereoFrameBytes);
         out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-                       static_cast<UINT32>(mixRate) * 8);
+                       mixRate * kStereoFrameBytes);
         out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
         hr = reader->SetCurrentMediaType(
             static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr,
             out.Get());
       }
-      if (FAILED(hr)) {
-        fail(static_cast<int>(hr));
-        return;
-      }
+    }
+    if (FAILED(hr)) {
+      fail(hr);
+      return;
+    }
 
-      // 时长（无法获知时保持 0）
-      if (gen == generation.load()) {
-        PROPVARIANT var;
-        PropVariantInit(&var);
-        if (SUCCEEDED(reader->GetPresentationAttribute(
-                static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
-                MF_PD_DURATION, &var)) &&
-            var.vt == VT_UI8) {
-          durationMs.store(static_cast<double>(var.uhVal.QuadPart) / 10000.0);
-        }
-        PropVariantClear(&var);
+    // 时长（无法获知时保持 0）
+    if (gen == generation.load()) {
+      PROPVARIANT var;
+      PropVariantInit(&var);
+      if (SUCCEEDED(reader->GetPresentationAttribute(
+              static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
+              MF_PD_DURATION, &var)) &&
+          var.vt == VT_UI8) {
+        durationMs.store(static_cast<double>(var.uhVal.QuadPart) / 10000.0);
       }
+      PropVariantClear(&var);
     }
 
     engine.init(mixRate);
@@ -197,193 +191,156 @@ struct FxPlayer {
                      static_cast<float>(pendingIntensity.load()));
     engine.reset();
 
-    if (FAILED(client->Start())) {
-      fail(-100);
-      return;
-    }
-    positionMs.store(0.0);
-    ReportOpen(gen, 0, kStatePlaying);
-
     // ---- 渲染主循环 ----
+    aonia::FxRenderBuffer output(*render.Get(), *format, bufferFrames);
     std::vector<float> input;   // 交织立体声 float，已解码待消费
-    size_t inputFrames = 0;     // input 中的帧数
+    input.reserve(static_cast<size_t>(bufferFrames) * 2);
     double cursor = 0.0;        // 消费游标（帧）
     bool eof = false;
-    std::vector<float> block;
-
-    auto compact = [&]() {
-      const size_t cut = static_cast<size_t>(std::floor(cursor));
-      if (cut == 0) return;
-      if (cut >= inputFrames) {
-        input.clear();
-        inputFrames = 0;
-        cursor = 0.0;
-        return;
-      }
-      std::memmove(input.data(), input.data() + cut * 2,
-                   (inputFrames - cut) * 2 * sizeof(float));
-      inputFrames -= cut;
-      input.resize(inputFrames * 2);
-      cursor -= static_cast<double>(cut);
-    };
 
     auto doSeek = [&]() {
+      const double target = seekMs.load();
       PROPVARIANT pv;
       PropVariantInit(&pv);
       pv.vt = VT_I8;
       pv.hVal.QuadPart =
-          static_cast<LONGLONG>(seekMs.load() * 10000.0);  // 100ns 单位
+          static_cast<LONGLONG>(target * 10000.0);  // 100ns 单位
       reader->SetCurrentPosition(GUID_NULL, pv);
       PropVariantClear(&pv);
       input.clear();
-      inputFrames = 0;
       cursor = 0.0;
       eof = false;
-      positionMs.store(seekMs.load());
+      positionMs.store(target);
       engine.reset();
     };
 
-    while (!stopFlag.load()) {
-      if (gen != generation.load()) break;
-      if (resetPending.exchange(false)) engine.reset();
-      if (seekPending.exchange(false)) doSeek();
-      const DWORD wait = WaitForSingleObject(event, 100);
-      if (stopFlag.load()) break;
-      if (state.load() == kStatePaused) continue;
-      if (wait == WAIT_TIMEOUT) continue;
-
-      UINT32 padding = 0;
-      if (FAILED(client->GetCurrentPadding(&padding))) break;
-      const UINT32 capacity = bufferFrames > padding ? bufferFrames - padding : 0;
-      if (capacity == 0) continue;
-      const UINT32 want = (std::min)(capacity, kMaxBlockFrames);
+    auto produce = [&](float* block, UINT32 want, UINT32& produced) -> HRESULT {
       double step = rate.load();
       if (!(step >= 0.25)) step = 1.0;
       if (step > 4.0) step = 4.0;
 
-      // 预取解码数据
-      const size_t needFrames =
-          static_cast<size_t>(static_cast<double>(want) * step) + 8;
-      while (!eof && inputFrames - static_cast<size_t>(cursor) < needFrames) {
+      const bool direct = step == 1.0 && cursor == 0.0;
+      // Include a lookahead frame for fractional playback rates.
+      const size_t needFrames = direct ? want : (std::max)(
+          static_cast<size_t>(cursor + (want - 1) * step) + 2,
+          static_cast<size_t>(cursor + want * step));
+      while (!eof && input.size() / 2 < needFrames) {
+        if (!active()) return E_ABORT;
         DWORD flags = 0;
         ComPtr<IMFSample> sample;
-        const HRESULT hr = reader->ReadSample(
+        HRESULT result = reader->ReadSample(
             static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
             nullptr, &flags, nullptr, &sample);
-        if (FAILED(hr)) {
-          eof = true;
-          break;
-        }
+        if (FAILED(result)) return result;
+        if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) eof = true;
+        if (!sample) continue;
+
         ComPtr<IMFMediaBuffer> buffer;
-        if (sample && SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer)) &&
-            buffer) {
-          BYTE* data = nullptr;
-          DWORD length = 0;
-          if (SUCCEEDED(buffer->Lock(&data, nullptr, &length)) && data) {
-            const size_t frames = length / 8;  // float32 立体声
-            const float* src = reinterpret_cast<const float*>(data);
-            input.insert(input.end(), src, src + frames * 2);
-            inputFrames += frames;
-            buffer->Unlock();
-          }
+        result = sample->ConvertToContiguousBuffer(&buffer);
+        if (FAILED(result)) return result;
+        BYTE* data = nullptr;
+        DWORD length = 0;
+        result = buffer->Lock(&data, nullptr, &length);
+        if (FAILED(result)) return result;
+        if (length % kStereoFrameBytes != 0 || (length && !data)) {
+          buffer->Unlock();
+          return MF_E_INVALIDMEDIATYPE;
         }
+        if (length != 0) {
+          const size_t offset = input.size();
+          input.resize(offset + length / sizeof(float));
+          std::memcpy(input.data() + offset, data, length);
+        }
+        buffer->Unlock();
       }
+      if (!active()) return E_ABORT;
 
       // 变速重采样（线性插值）
-      block.assign(static_cast<size_t>(want) * 2, 0.0f);
-      UINT32 produced = 0;
-      bool drained = false;
-      for (UINT32 i = 0; i < want; ++i) {
-        const double pos = cursor + static_cast<double>(i) * step;
-        const size_t i0 = static_cast<size_t>(pos);
-        if (i0 + 1 >= inputFrames) {
-          if (eof) {
-            produced = i + 1;  // 尾部补零
-            drained = true;
-            break;
-          }
-          produced = i;
-          break;
+      const size_t inputFrames = input.size() / 2;
+      if (direct) {
+        produced = static_cast<UINT32>((std::min)(inputFrames, size_t{want}));
+        if (produced != 0)
+          std::memcpy(block, input.data(), size_t{produced} * kStereoFrameBytes);
+      } else {
+        for (; produced < want; ++produced) {
+          const double pos = cursor + produced * step;
+          const size_t i0 = static_cast<size_t>(pos);
+          if (i0 >= inputFrames) break;
+          const size_t i1 = (std::min)(i0 + 1, inputFrames - 1);
+          const double frac = pos - static_cast<double>(i0);
+          const float l0 = input[i0 * 2], l1 = input[i1 * 2];
+          const float r0 = input[i0 * 2 + 1], r1 = input[i1 * 2 + 1];
+          block[produced * 2] = static_cast<float>(l0 + (l1 - l0) * frac);
+          block[produced * 2 + 1] = static_cast<float>(r0 + (r1 - r0) * frac);
         }
-        const double frac = pos - static_cast<double>(i0);
-        const float l0 = input[i0 * 2], l1 = input[i0 * 2 + 2];
-        const float r0 = input[i0 * 2 + 1], r1 = input[i0 * 2 + 3];
-        block[i * 2] = static_cast<float>(l0 + (l1 - l0) * frac);
-        block[i * 2 + 1] = static_cast<float>(r0 + (r1 - r0) * frac);
-        produced = i + 1;
       }
-      cursor += static_cast<double>(produced) * step;
-      compact();
-
-      if (produced == 0) {
-        if (eof && inputFrames == 0) {
-          state.store(kStateCompleted);
-          break;
+      cursor += produced * step;
+      const size_t consumed = (std::min)(static_cast<size_t>(cursor), inputFrames);
+      if (consumed != 0) {
+        const size_t remaining = inputFrames - consumed;
+        if (remaining != 0) {
+          std::memmove(input.data(), input.data() + consumed * 2,
+                       remaining * kStereoFrameBytes);
         }
-        continue;
+        input.resize(remaining * 2);
+        cursor = cursor - static_cast<double>(consumed);
       }
 
       // 实时音效处理 + 音量
-      engine.process(block.data(), static_cast<int>(produced));
+      engine.process(block, static_cast<int>(produced));
       const double gain = volume.load();
       if (gain != 1.0) {
-        for (float& sample : block)
-          sample = static_cast<float>(static_cast<double>(sample) * gain);
+        for (size_t i = 0; i < static_cast<size_t>(produced) * 2; ++i)
+          block[i] = static_cast<float>(block[i] * gain);
       }
+      return S_OK;
+    };
 
-      // 写入输出缓冲（声道扩展 / 位深转换）
-      BYTE* data = nullptr;
-      if (FAILED(render->GetBuffer(produced, &data))) break;
-      if (mixFloat) {
-        float* dst = reinterpret_cast<float*>(data);
-        if (mixChannels == 2) {
-          std::memcpy(dst, block.data(),
-                      static_cast<size_t>(produced) * 2 * sizeof(float));
-        } else {
-          for (UINT32 f = 0; f < produced; ++f) {
-            const float l = block[f * 2], r = block[f * 2 + 1];
-            dst[f * mixChannels + 0] = l;
-            dst[f * mixChannels + 1] = r;
-            for (UINT32 ch = 2; ch < mixChannels; ++ch)
-              dst[f * mixChannels + ch] = (l + r) * 0.5f;
-          }
-        }
-      } else {
-        INT16* dst = reinterpret_cast<INT16*>(data);
-        auto clamp16 = [](float v) -> INT16 {
-          const float s = v * 32767.0f;
-          if (s > 32767.0f) return 32767;
-          if (s < -32768.0f) return -32768;
-          return static_cast<INT16>(s);
-        };
-        for (UINT32 f = 0; f < produced; ++f) {
-          const INT16 l = clamp16(block[f * 2]);
-          const INT16 r = clamp16(block[f * 2 + 1]);
-          dst[f * mixChannels + 0] = l;
-          dst[f * mixChannels + 1] = r;
-          for (UINT32 ch = 2; ch < mixChannels; ++ch)
-            dst[f * mixChannels + ch] = static_cast<INT16>(
-                (static_cast<int>(l) + static_cast<int>(r)) / 2);
-        }
-      }
-      render->ReleaseBuffer(produced, 0);
-      if (gen == generation.load())
+    auto refill = [&](UINT32 padding) {
+      UINT32 written = 0;
+      const HRESULT result = output.Refill(padding, produce, written);
+      if (written != 0 && active()) {
         positionMs.store(positionMs.load() +
-                         static_cast<double>(produced) / mixRate * 1000.0);
+                         static_cast<double>(written) / mixRate * 1000.0);
+      }
+      return result;
+    };
 
-      if (drained && eof) {
-        state.store(kStateCompleted);
+    // Prime the stream before the device asks for its first packet.
+    hr = refill(0);
+    if (SUCCEEDED(hr)) hr = active() ? client->Start() : E_ABORT;
+    if (FAILED(hr)) {
+      fail(hr);
+      return;
+    }
+    ReportOpen(gen, 0, kStatePlaying);
+
+    bool completed = false;
+    while (active()) {
+      if (resetPending.exchange(false)) engine.reset();
+      if (seekPending.exchange(false)) doSeek();
+      const DWORD wait = WaitForSingleObject(event, 100);
+      if (!active()) break;
+      if (wait == WAIT_TIMEOUT) continue;
+      if (wait != WAIT_OBJECT_0) break;
+      if (state.load() == kStatePaused || seekPending.load()) continue;
+
+      UINT32 padding = 0;
+      if (FAILED(client->GetCurrentPadding(&padding))) break;
+      if (eof && input.empty()) {
+        if (padding == 0) {
+          completed = true;
+          break;
+        }
+      } else if (FAILED(refill(padding))) {
         break;
       }
     }
 
-    if (gen == generation.load() && state.load() != kStateCompleted)
-      state.store(kStateStopped);
     client->Stop();
-    if (mix) CoTaskMemFree(mix);
-    if (event) CloseHandle(event);
-    if (comInit) CoUninitialize();
+    if (active()) state.store(completed ? kStateCompleted : kStateStopped);
+    cleanup();
   }
 };
 

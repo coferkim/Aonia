@@ -294,7 +294,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                               track: track,
                             );
                             if (vinylActive) {
-                              return _DesktopVinylStage(
+                              return _VinylStage(
                                 studio: studio,
                                 track: track,
                                 lyrics: lyrics,
@@ -638,9 +638,9 @@ class _VinylLayer extends StatelessWidget {
   }
 }
 
-/// 桌面全屏：歌词在唱片左侧留白区内对齐排布，避免与右侧黑胶重叠或偏移。
-class _DesktopVinylStage extends StatelessWidget {
-  const _DesktopVinylStage({
+/// 歌词在唱片左侧留白区内对齐排布，避免与右侧黑胶重叠或偏移。
+class _VinylStage extends StatelessWidget {
+  const _VinylStage({
     required this.studio,
     required this.track,
     required this.lyrics,
@@ -735,33 +735,29 @@ class _DesktopVinylStage extends StatelessWidget {
             ),
           ),
         ),
-        _fade(
-          context,
-          Padding(
-            padding: compact
-                ? const EdgeInsets.fromLTRB(20, 0, 20, 4)
-                : const EdgeInsets.fromLTRB(42, 0, 42, 8),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: compact ? 520 : 680),
-                child: Column(
-                  children: [
-                    PlayerProgress(
-                      key: ValueKey(track.id),
-                      studio: studio,
-                      compact: compact,
-                      controlKey: 'full-progress',
-                    ),
-                    TransportControls(
-                      studio: studio,
-                      fullscreen: !compact,
-                    ),
-                  ],
+        // Compact landscape uses the shared bottom rail in _FullPlayer.
+        if (!compact)
+          _fade(
+            context,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(42, 0, 42, 8),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Column(
+                    children: [
+                      PlayerProgress(
+                        key: ValueKey(track.id),
+                        studio: studio,
+                        controlKey: 'full-progress',
+                      ),
+                      TransportControls(studio: studio, fullscreen: true),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

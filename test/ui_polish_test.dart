@@ -18,6 +18,7 @@ import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/appearance_page.dart';
 import 'package:aonia/ui/artist_page.dart';
 import 'package:aonia/ui/cloud_pages.dart';
+import 'package:aonia/ui/cover_shelf.dart';
 import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/feature_account.dart';
 import 'package:aonia/ui/full_player.dart';
@@ -328,7 +329,7 @@ void main() {
   );
 
   testWidgets(
-    'pure black and pure white swatches are selectable in appearance settings',
+    'new theme colors and both monochrome presets are selectable in settings',
     (tester) async {
       final appearance = Appearance();
       addTearDown(appearance.dispose);
@@ -340,8 +341,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(StudioTint.values, hasLength(18));
       expect(find.text('纯黑'), findsOneWidget);
       expect(find.text('纯白'), findsOneWidget);
+
+      appearance.setRgb(0x2075e2);
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('tint-cobalt'));
+      await tester.pumpAndSettle();
+      expect(appearance.tint, StudioTint.cobalt);
+      expect(appearance.rgb, isNull);
+      expect(appearance.accent(false), StudioTint.cobalt.light);
+      expect(appearance.accent(true), StudioTint.cobalt.dark);
 
       await tester.tap(keyed('tint-pureBlack'));
       await tester.pumpAndSettle();
@@ -407,6 +418,8 @@ void main() {
 
         final disc = tester.getRect(keyed('full-vinyl-disc'));
         final lyrics = tester.getRect(keyed('lyrics-lines'));
+        expect(keyed('full-progress'), findsOneWidget);
+        expect(find.byType(TransportControls), findsOneWidget);
         expect(
           lyrics.right,
           lessThan(disc.left - 24),
@@ -696,45 +709,57 @@ void main() {
   );
 
   testWidgets(
-    'square playlist tiles reveal hover card, shimmer and inward neighbor tilt on mouse hover',
+    'playlist hover plays a single sheen sweep, settles without replay and retains inward neighbor tilt',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      final backend = TestStudio()
-        ..featureCall = (endpoint, args) async {
-          if (endpoint == NeteaseEndpoint.personalized) {
-            return {
-              'status': 200,
-              'body': {
-                'code': 200,
-                'result': [
-                  {'id': 56, 'name': '晚间选集', 'trackCount': 3},
-                  {'id': 57, 'name': '清晨微风', 'trackCount': 5},
-                  {'id': 58, 'name': '霓虹漫游', 'trackCount': 8},
-                ],
-              },
-            };
-          }
-          return fixtureDiscovery(endpoint, args);
-        };
-      await launch(
-        tester,
-        backend,
-        size: const Size(1140, 720),
-        isolateHome: false,
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.all(32),
+                  sliver: CoverGrid(
+                    count: 3,
+                    item: (_, index) => ShelfTile(
+                      key: ValueKey('cover-$index'),
+                      name: ['晚间选集', '清晨微风', '霓虹漫游'][index],
+                      image: null,
+                      onOpen: () {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
-
-      final first = keyed('recommended-list-56');
-      final firstCell = keyed('cover-cell-0-0');
-      final neighborCell = keyed('cover-cell-0-1');
-      await tester.ensureVisible(first);
       await tester.pumpAndSettle();
 
-      final sheenFinder = find.descendant(
+      final first = keyed('cover-0');
+      final firstCell = keyed('cover-cell-0-0');
+      final neighborCell = keyed('cover-cell-0-1');
+
+      final card = find.descendant(
+        of: first,
+        matching: keyed('shelf-hover-card'),
+      );
+      final sheen = find.descendant(
         of: first,
         matching: keyed('shelf-hover-sheen'),
       );
-      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 0);
+      final beam = find.descendant(
+        of: first,
+        matching: keyed('shelf-hover-sheen-beam'),
+      );
+      BoxDecoration cardBg() =>
+          tester.widget<AnimatedContainer>(card).decoration! as BoxDecoration;
+      BoxDecoration cardBorder() =>
+          tester.widget<AnimatedContainer>(card).foregroundDecoration!
+              as BoxDecoration;
+      expect(tester.widget<AnimatedOpacity>(sheen).opacity, 0);
+      expect(beam, findsNothing);
+      expect(cardBg().color!.a, 0);
+      expect(cardBorder().border!.top.color.a, 0);
 
       Transform cellTransform(Finder cell) => tester.widget<Transform>(
         find.descendant(of: cell, matching: find.byType(Transform)).first,
@@ -748,37 +773,65 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
 
-      // 1. Hovering off-center on the first card tilts BOTH the hovered card
-      // itself and its neighbor smoothly toward the cursor.
+      // 1. Hovering off-center on the first card reveals the hover card, plays
+      // a single sheen pass, and tilts both the hovered card and its neighbor.
       final firstRect = tester.getRect(first);
       final neighborRect = tester.getRect(neighborCell);
-      await mouse.moveTo(firstRect.center + Offset(firstRect.width * .28, 0));
+      final hoverPoint = firstRect.center + Offset(firstRect.width * .28, 0);
+      await mouse.moveTo(hoverPoint);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 280));
-      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 1);
-      expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.03));
-      expect(
-        cellTransform(neighborCell).transform.entry(0, 2),
-        greaterThan(.04),
-      );
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(tester.widget<AnimatedOpacity>(sheen).opacity, 1);
+      expect(beam, findsOneWidget);
+      expect(cardBg().color!.a, greaterThan(0));
+      expect(cardBorder().border!.top.color.a, greaterThan(0));
 
-      // 2. Moving into the empty gap between the two cards (neither selected)
-      // still tilts both cards toward the mouse.
+      // While the pointer stays on the cover, the single sheen pass finishes
+      // and clears instead of looping endlessly.
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 16),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
+      );
+      expect(beam, findsNothing);
+      expect(cardBg().color!.a, greaterThan(0));
+      expect(cardBorder().border!.top.color.a, greaterThan(0));
+      expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.03));
+      expect(cellTransform(neighborCell).transform.entry(0, 2), greaterThan(.04));
+      final restingMatrix = cellTransform(firstCell).transform.storage.toList();
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(beam, findsNothing);
+      expect(cellTransform(firstCell).transform.storage, restingMatrix);
+
+      // 2. Moving into the empty gap between the two cards hides the hover card
+      // and sheen while still tilting both cards toward the mouse.
       final gapPoint = Offset(
         (firstRect.right + neighborRect.left) / 2,
         firstRect.center.dy,
       );
       await mouse.moveTo(gapPoint);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 280));
-      expect(tester.widget<AnimatedOpacity>(sheenFinder).opacity, 0);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedOpacity>(sheen).opacity, 0);
+      expect(beam, findsNothing);
+      expect(cardBg().color!.a, 0);
+      expect(cardBorder().border!.top.color.a, 0);
       expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.05));
       expect(
         cellTransform(neighborCell).transform.entry(0, 2),
         greaterThan(.05),
       );
 
-      // 3. Exiting the playlist area smoothly resets all cards to flat.
+      // 3. Re-entering the cover plays a fresh single sweep and settles again.
+      await mouse.moveTo(hoverPoint);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(beam, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(beam, findsNothing);
+      expect(tester.hasRunningAnimations, isFalse);
+
+      // 4. Exiting the playlist area smoothly resets all cards to flat.
       await mouse.moveTo(Offset.zero);
       await tester.pumpAndSettle();
       expect(cellTransform(firstCell).transform.entry(0, 2), closeTo(0, 1e-3));
@@ -787,6 +840,88 @@ void main() {
         closeTo(0, 1e-3),
       );
       await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'playlist covers and their placeholders share responsive columns',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final (width, scale, columns) in const [
+        (280.0, 1.0, 2),
+        (320.0, 1.0, 3),
+        (390.0, 1.0, 3),
+        (390.0, 1.5, 2),
+        (520.0, 1.5, 3),
+        (768.0, 1.0, 4),
+        (1440.0, 1.0, 7),
+      ]) {
+        tester.view.physicalSize = Size(width, 900);
+        Future<void> show(Widget sliver) => tester.pumpWidget(
+          CupertinoApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations: true,
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: child!,
+            ),
+            home: CupertinoPageScaffold(
+              child: CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(horizontal: pageInset(width)),
+                    sliver: sliver,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await show(const SliverToBoxAdapter(child: CoverGridSkeleton(rows: 1)));
+        await tester.pumpAndSettle();
+        final bones = find.descendant(
+          of: find.byType(CoverGridSkeleton),
+          matching: find.byType(AspectRatio),
+        );
+        expect(bones, findsNWidgets(columns));
+        final firstRow = [
+          for (var index = 0; index < columns; index++)
+            tester.getRect(bones.at(index)),
+        ];
+
+        var selected = -1;
+        await show(
+          CoverGrid(
+            count: columns + 1,
+            item: (_, index) => ShelfTile(
+              key: ValueKey('cover-$index'),
+              name: '一份曲名比较长的测试歌单 $index',
+              image: null,
+              onOpen: () => selected = index,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (var index = 0; index < columns; index++) {
+          final art = find.descendant(
+            of: keyed('cover-$index'),
+            matching: find.byIcon(CupertinoIcons.music_albums),
+          );
+          expect(
+            (tester.getCenter(art) - firstRow[index].center).distance,
+            lessThan(.01),
+          );
+        }
+        expect(
+          tester.getTopLeft(keyed('cover-$columns')).dy,
+          greaterThan(firstRow.first.bottom),
+        );
+        await tester.tap(keyed('cover-1'));
+        expect(selected, 1);
+        expect(tester.takeException(), isNull);
+      }
     },
   );
 
@@ -1299,14 +1434,26 @@ void main() {
   );
 
   testWidgets(
-    'signed-in daily recommended songs support afresh refresh on home and full list, while guest view hides refresh',
+    'daily recommendations preview more tracks and refresh without hiding the full list',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1024, 800);
+      addTearDown(tester.view.reset);
       final recommendCalls = <Json>[];
+      final fullRefresh = Completer<Json>();
+      const batchSize = 16;
       var batch = 0;
       List<Json> makeBatch(String prefix, int startId) => [
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < batchSize; i++)
           {'id': startId + i, 'name': '$prefix-$i', 'dt': 180000},
       ];
+      Json reply(List<Json> songs) => {
+        'status': 200,
+        'body': {
+          'code': 200,
+          'data': {'dailySongs': songs},
+        },
+      };
       final backend = TestStudio()
         ..featureCall = (endpoint, args) async {
           switch (endpoint) {
@@ -1322,18 +1469,10 @@ void main() {
               };
             case NeteaseEndpoint.recommendSongs:
               recommendCalls.add(args);
-              final songs = batch == 0
-                  ? makeBatch('日推首轮', 1000)
-                  : batch == 1
-                  ? makeBatch('日推次轮', 2000)
-                  : makeBatch('日推三轮', 3000);
-              batch++;
-              return {
-                'status': 200,
-                'body': {
-                  'code': 200,
-                  'data': {'dailySongs': songs},
-                },
+              return switch (batch++) {
+                0 => reply(makeBatch('日推首轮', 1000)),
+                1 => reply(makeBatch('日推次轮', 2000)),
+                _ => await fullRefresh.future,
               };
             case NeteaseEndpoint.recommendResource:
               return {
@@ -1371,10 +1510,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('每日推荐'), findsOneWidget);
-      expect(find.text('日推首轮-0'), findsOneWidget);
+      expect(find.byType(TrackRow), findsNWidgets(12));
+      expect(find.text('日推首轮-11'), findsOneWidget);
+      expect(find.text('日推首轮-12'), findsNothing);
       expect(keyed('refresh-daily-songs'), findsOneWidget);
       expect(recommendCalls, hasLength(1));
       expect(recommendCalls.first.containsKey('afresh'), isFalse);
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackRow), findsNWidgets(8));
+      expect(find.text('日推首轮-7'), findsOneWidget);
+      expect(find.text('日推首轮-8'), findsNothing);
+      expect(
+        tester.widget<TrackRow>(find.byType(TrackRow).first).playlist,
+        hasLength(batchSize),
+      );
 
       // Refresh directly on home page
       await tester.tap(keyed('refresh-daily-songs'));
@@ -1387,10 +1538,20 @@ void main() {
       await tester.tap(find.text('查看全部'));
       await tester.pumpAndSettle();
       expect(keyed('refresh-daily-songs-full'), findsOneWidget);
+      final scroll = find.byType(Scrollable).first;
+      final last = keyed('track-cloud:2015');
+      await tester.scrollUntilVisible(last, 150, scrollable: scroll);
+      expect(last.hitTestable(), findsOneWidget);
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
       await tester.tap(keyed('refresh-daily-songs-full'));
       await tester.pumpAndSettle();
       expect(recommendCalls, hasLength(3));
       expect(recommendCalls[2]['afresh'], isTrue);
+      expect(find.text('日推次轮-0'), findsOneWidget);
+      expect(find.byType(TrackListSkeleton), findsNothing);
+      fullRefresh.complete(reply(makeBatch('日推三轮', 3000)));
+      await tester.pumpAndSettle();
       expect(find.text('日推三轮-0'), findsOneWidget);
 
       await tester.binding.handlePopRoute();
@@ -1545,7 +1706,7 @@ void main() {
   );
 
   testWidgets(
-    'mobile fullscreen vinyl styles apply only in landscape and keep portrait untouched',
+    'mobile fullscreen uses one working bottom transport rail in each landscape style',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -1556,7 +1717,8 @@ void main() {
 
       final appearance = Appearance()..setFullVinyl(FullVinylStyle.topRight);
       addTearDown(appearance.dispose);
-      final studio = StudioController(TestStudio());
+      final backend = TestStudio();
+      final studio = StudioController(backend);
       addTearDown(studio.dispose);
       await studio.play(fixtureTracks.first, fixtureTracks);
       late BuildContext host;
@@ -1579,19 +1741,34 @@ void main() {
       // Portrait must NOT switch to the vinyl style.
       expect(keyed('full-vinyl-disc'), findsNothing);
       expect(keyed('portrait-song-header'), findsOneWidget);
+      expect(keyed('full-progress'), findsOneWidget);
 
-      // Landscape activates the selected vinyl style cleanly without overflow.
       tester.view.physicalSize = const Size(844, 390);
-      await tester.pumpAndSettle();
-      expect(keyed('full-vinyl-disc'), findsOneWidget);
-      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      // Switching to vinyl-right in landscape also renders cleanly.
-      appearance.setFullVinyl(FullVinylStyle.right);
-      await tester.pumpAndSettle();
-      expect(keyed('full-vinyl-disc'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      for (final style in FullVinylStyle.values) {
+        appearance.setFullVinyl(style);
+        await tester.pumpAndSettle();
+        expect(
+          keyed('full-vinyl-disc'),
+          style == FullVinylStyle.classic ? findsNothing : findsOneWidget,
+        );
+        expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+        final rail = keyed('landscape-transport-rail');
+        for (final control in [
+          keyed('full-progress'),
+          find.byType(TransportControls),
+        ]) {
+          expect(control, findsOneWidget);
+          expect(find.descendant(of: rail, matching: control), findsOneWidget);
+        }
+        backend.output.calls.clear();
+        await tester.tap(keyed('full-progress'));
+        await tester.pumpAndSettle();
+        expect(
+          backend.output.calls.where((call) => call.startsWith('seek:')),
+          hasLength(1),
+        );
+        expect(tester.takeException(), isNull);
+      }
 
       await tester.tap(keyed('exit-fullscreen'));
       await tester.pumpAndSettle();
@@ -1877,37 +2054,56 @@ void main() {
     },
   );
 
-  testWidgets('active lyric line renders prominent 3-layer glow shadows', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const CupertinoApp(
-        home: SizedBox(
-          width: 480,
-          height: 360,
-          child: SyncedLyrics(
-            active: 1,
-            lines: [
-              LyricLine(Duration.zero, '前奏'),
-              LyricLine(Duration(seconds: 5), '此刻正在发光的歌词'),
-              LyricLine(Duration(seconds: 10), '下一句歌词'),
-            ],
+  testWidgets(
+    'lyric halo is subtle, active-only and disabled at high contrast',
+    (tester) async {
+      const active = '此刻正在发光的歌词', next = '下一句歌词';
+      TextStyle styleOf(String line) => tester
+          .widget<AnimatedDefaultTextStyle>(
+            find.ancestor(
+              of: find.text(line),
+              matching: find.byType(AnimatedDefaultTextStyle),
+            ),
+          )
+          .style;
+
+      for (final (brightness, high) in [
+        (Brightness.light, false),
+        (Brightness.dark, false),
+        (Brightness.dark, true),
+      ]) {
+        await tester.pumpWidget(
+          CupertinoApp(
+            theme: CupertinoThemeData(brightness: brightness),
+            home: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(highContrast: high),
+                child: const SyncedLyrics(
+                  active: 1,
+                  lines: [
+                    LyricLine(Duration.zero, '前奏'),
+                    LyricLine(Duration(seconds: 5), active),
+                    LyricLine(Duration(seconds: 10), next),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final activeStyle = tester.widget<AnimatedDefaultTextStyle>(
-      find.ancestor(
-        of: find.text('此刻正在发光的歌词'),
-        matching: find.byType(AnimatedDefaultTextStyle),
-      ),
-    );
-    final shadows = activeStyle.style.shadows ?? const [];
-    expect(shadows.length, 3);
-    expect(shadows.first.color.a, greaterThanOrEqualTo(.50));
-    expect(shadows.last.blurRadius, greaterThanOrEqualTo(30));
-  });
+        );
+        await tester.pumpAndSettle();
+        final style = styleOf(active);
+        final shadows = style.shadows!;
+        expect(styleOf(next).shadows, isEmpty);
+        if (high) {
+          expect(shadows, isEmpty);
+        } else {
+          expect(shadows, hasLength(1));
+          expect(shadows.single.color.a, inExclusiveRange(0, .30));
+          expect(shadows.single.blurRadius, lessThan(style.fontSize! / 3));
+        }
+      }
+    },
+  );
 }
 
 class _FxTestAudio extends TestAudio implements AudioFxOutput {

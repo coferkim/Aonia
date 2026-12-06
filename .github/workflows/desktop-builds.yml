@@ -83,6 +83,12 @@ jobs:
           flutter analyze --no-pub
           if ($LASTEXITCODE) { throw 'Static analysis failed' }
           flutter test --no-pub
+          if ($LASTEXITCODE) { throw 'Flutter tests failed' }
+          cmake -S windows/tests -B build/windows-audio-tests
+          if ($LASTEXITCODE) { throw 'Native audio test configuration failed' }
+          cmake --build build/windows-audio-tests --config Release
+          if ($LASTEXITCODE) { throw 'Native audio test build failed' }
+          ctest --test-dir build/windows-audio-tests -C Release --output-on-failure
 
       - name: Build Windows ZIP
         if: runner.os == 'Windows'

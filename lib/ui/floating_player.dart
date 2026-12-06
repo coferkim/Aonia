@@ -568,21 +568,26 @@ class FloatingStage extends StatelessWidget {
                             previous: previous,
                             next: next,
                             onSeek: (index) => control('seek', index),
-                            controls: (transport) => FloatingChrome(
-                              transport: transport,
-                              idle: idle,
-                              playing: data.playing,
-                              previous: previous,
-                              next: next,
-                              toggle: data.track.isEmpty
-                                  ? null
-                                  : () => control('toggle'),
-                              drag: () => windowChannel.invokeMethod('drag'),
-                              resize: () =>
-                                  windowChannel.invokeMethod('resize'),
-                              dock: dock,
-                              close: close,
-                            ),
+                            controls: (transport, coverRight, compact, amount) =>
+                                FloatingChrome(
+                                  transport: transport,
+                                  coverRight: coverRight,
+                                  compact: compact,
+                                  amount: amount,
+                                  idle: idle,
+                                  playing: data.playing,
+                                  previous: previous,
+                                  next: next,
+                                  toggle: data.track.isEmpty
+                                      ? null
+                                      : () => control('toggle'),
+                                  drag: () =>
+                                      windowChannel.invokeMethod('drag'),
+                                  resize: () =>
+                                      windowChannel.invokeMethod('resize'),
+                                  dock: dock,
+                                  close: close,
+                                ),
                           ),
                         ),
                         Positioned.fill(

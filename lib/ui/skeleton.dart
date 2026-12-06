@@ -327,17 +327,17 @@ class TrackListSkeleton extends StatelessWidget {
 Widget _coverSkeletonGrid({required int rows, required bool caption}) =>
     LayoutBuilder(
       builder: (context, bounds) {
-        const gap = 16.0;
-        final extent = bounds.maxWidth;
-        final columns = extent < 460
-            ? (extent >= 230 ? 2 : 1)
-            : ((extent + gap) / 168).floor().clamp(2, 7);
+        final scaler = MediaQuery.textScalerOf(context);
+        final (:columns, :gap) = coverGridLayout(bounds.maxWidth, scaler);
+        final tile = CoverTileLayout.forWidth(
+          (bounds.maxWidth - (columns - 1) * gap) / columns,
+        );
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             for (var row = 0; row < rows; row++)
               Padding(
-                padding: const EdgeInsets.only(bottom: 16),
+                padding: EdgeInsets.only(bottom: gap),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: gap,
@@ -345,37 +345,46 @@ Widget _coverSkeletonGrid({required int rows, required bool caption}) =>
                     for (var col = 0; col < columns; col++)
                       Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                          padding: tile.padding,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const AspectRatio(
+                              AspectRatio(
                                 aspectRatio: 1,
-                                child: SkeletonBone(radius: 16),
+                                child: SkeletonBone(radius: tile.artRadius),
                               ),
-                              const SizedBox(height: 10),
-                              FractionallySizedBox(
-                                alignment: Alignment.centerLeft,
-                                widthFactor:
-                                    const [.84, .68, .76, .62, .80][(row *
-                                                columns +
-                                            col) %
-                                        5],
-                                child: const SkeletonBone(
-                                  height: 14,
-                                  radius: 6,
+                              SizedBox(height: tile.titleGap),
+                              SizedBox(
+                                height: tile.titleHeight(scaler),
+                                child: Align(
+                                  alignment: Alignment.topLeft,
+                                  child: FractionallySizedBox(
+                                    alignment: Alignment.centerLeft,
+                                    widthFactor: const [
+                                      .84,
+                                      .68,
+                                      .76,
+                                      .62,
+                                      .80,
+                                    ][(row * columns + col) % 5],
+                                    child: SkeletonBone(
+                                      height: scaler.scale(tile.titleSize) * .8,
+                                      radius: 6,
+                                    ),
+                                  ),
                                 ),
                               ),
                               if (caption) ...[
                                 const SizedBox(height: 6),
                                 FractionallySizedBox(
                                   alignment: Alignment.centerLeft,
-                                  widthFactor:
-                                      const [.46, .38, .52, .42][(row *
-                                                  columns +
-                                              col) %
-                                          4],
+                                  widthFactor: const [
+                                    .46,
+                                    .38,
+                                    .52,
+                                    .42,
+                                  ][(row * columns + col) % 4],
                                   child: const SkeletonBone(
                                     height: 11,
                                     radius: 5,

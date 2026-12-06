@@ -29,6 +29,15 @@ enum LyricDensity {
   final double fontSize, leading, padding;
 }
 
+List<Shadow> lyricHalo(StudioPalette colors, double fontSize) => colors.high
+    ? const []
+    : [
+        Shadow(
+          color: colors.lyricInk.withValues(alpha: colors.dark ? .26 : .16),
+          blurRadius: fontSize * .28,
+        ),
+      ];
+
 class LyricView extends StatefulWidget {
   const LyricView({
     super.key,
@@ -203,6 +212,7 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
       colors.ink,
       colors.dark ? .10 : .19,
     )!;
+    final halo = lyricHalo(colors, density.fontSize);
     final inset = compact ? 2.0 : 10.0, textInset = compact ? 7.0 : 5.0;
     final defaults = DefaultTextStyle.of(context);
     final style = defaults.style
@@ -331,32 +341,7 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                   curve: stateEase,
                   style: style.copyWith(
                     color: selected ? emphasisInk : colors.muted,
-                    shadows: [
-                      Shadow(
-                        color: colors.accent.withValues(
-                          alpha: selected && !colors.high
-                              ? (colors.dark ? .76 : .58)
-                              : 0,
-                        ),
-                        blurRadius: 8,
-                      ),
-                      Shadow(
-                        color: colors.accent.withValues(
-                          alpha: selected && !colors.high
-                              ? (colors.dark ? .54 : .40)
-                              : 0,
-                        ),
-                        blurRadius: 20,
-                      ),
-                      Shadow(
-                        color: colors.accent.withValues(
-                          alpha: selected && !colors.high
-                              ? (colors.dark ? .34 : .24)
-                              : 0,
-                        ),
-                        blurRadius: 38,
-                      ),
-                    ],
+                    shadows: selected ? halo : const [],
                   ),
                   child: widget.textHitOnly
                       ? Align(

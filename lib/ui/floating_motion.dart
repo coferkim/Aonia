@@ -6,6 +6,9 @@ import 'package:flutter/physics.dart';
 import 'design.dart';
 import 'player_presence.dart';
 
+// At the smallest sizes, leave the text area clear before showing controls.
+const floatingContentSwitch = .45;
+
 class FloatSpring extends StatefulWidget {
   const FloatSpring({
     super.key,
@@ -83,198 +86,189 @@ class FloatingChrome extends StatelessWidget {
     required this.drag,
     required this.resize,
     required this.transport,
+    required this.coverRight,
+    required this.compact,
+    required this.amount,
   });
-  final bool idle, playing;
+  final bool idle, playing, compact;
   final VoidCallback? previous, toggle, next;
   final VoidCallback dock, close, drag, resize;
   final Rect transport;
+  final double coverRight, amount;
+
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    ignoring: idle,
-    child: ExcludeSemantics(
-      excluding: idle,
-      child: ExcludeFocus(
-        excluding: idle,
-        child: FloatSpring(
-          target: idle ? 0 : 1,
-          builder: (context, amount, _) {
-            final visible = amount.clamp(0.0, 1.0);
-            final colors = palette(context);
-            Widget movement(Widget child, Offset start, {double scale = 1}) =>
-                Transform.translate(
-                  offset: start * (1 - amount),
-                  child: Transform.scale(
-                    scale: scale + (1 - scale) * amount,
-                    child: child,
+  Widget build(BuildContext context) {
+    final progress = amount.clamp(0.0, 1.0);
+    final visible = compact
+        ? const Interval(floatingContentSwitch, 1).transform(progress)
+        : progress;
+    final inactive = idle || visible == 0;
+    final colors = palette(context);
+    final actionSize = compact ? 28.0 : 32.0;
+    final resizeGrip = PlayerGrip(
+      key: const ValueKey('float-resize-grip'),
+      resize: true,
+      onStart: (_) => resize(),
+    );
+    Widget movement(Widget child, Offset start, {double scale = 1}) =>
+        Transform.translate(
+          offset: start * (1 - amount),
+          child: Transform.scale(
+            scale: scale + (1 - scale) * amount,
+            child: child,
+          ),
+        );
+    Widget skip(bool forward) => movement(
+      _HoverKey(
+        label: forward ? '下一首' : '上一首',
+        icon: forward
+            ? CupertinoIcons.forward_end_fill
+            : CupertinoIcons.backward_end_fill,
+        onTap: forward ? next : previous,
+        size: compact ? 30 : 38,
+        iconSize: compact ? 14 : 17,
+      ),
+      Offset((forward ? -1 : 1) * (compact ? 12 : 29), 0),
+      scale: .80,
+    );
+    return IgnorePointer(
+      ignoring: inactive,
+      child: ExcludeSemantics(
+        excluding: inactive,
+        child: ExcludeFocus(
+          excluding: inactive,
+          child: Opacity(
+            opacity: visible,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: movement(
+                    PlayerGrip(resize: false, onStart: (_) => drag()),
+                    const Offset(0, -8),
+                    scale: .78,
                   ),
-                );
-            Widget skip(bool forward, {bool micro = false}) => movement(
-              _HoverKey(
-                label: forward ? '下一首' : '上一首',
-                icon: forward
-                    ? CupertinoIcons.forward_end_fill
-                    : CupertinoIcons.backward_end_fill,
-                onTap: forward ? next : previous,
-                size: micro ? 34 : 38,
-                iconSize: micro ? 15 : 17,
-              ),
-              Offset(forward ? -29 : 29, 0),
-              scale: .80,
-            );
-            return Opacity(
-              opacity: visible,
-              child: LayoutBuilder(
-                builder: (context, bounds) {
-                  final micro = bounds.maxHeight < 140;
-                  final actionSize = micro ? 28.0 : 32.0;
-                  final pillSpan = micro ? 96.0 : 110.0;
-                  final pillBaseHeight = micro ? 22.0 : 25.0;
-                  final pillDeltaHeight = micro ? 16.0 : 19.0;
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: movement(
-                          PlayerGrip(resize: false, onStart: (_) => drag()),
-                          const Offset(0, -8),
-                          scale: .78,
+                ),
+                Positioned(
+                  right: compact ? 18 : 22,
+                  top: compact ? 7 : 10,
+                  child: movement(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: compact ? 4 : 6,
+                      children: [
+                        _HoverKey(
+                          label: '返回主窗口',
+                          icon: CupertinoIcons.rectangle_on_rectangle,
+                          onTap: dock,
+                          size: actionSize,
+                          iconSize: compact ? 14 : 16,
                         ),
-                      ),
-                      Positioned(
-                        right: micro ? 18 : 22,
-                        top: micro ? 7 : 10,
-                        child: movement(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: micro ? 4 : 6,
-                            children: [
+                        _HoverKey(
+                          label: '关闭悬浮窗',
+                          icon: CupertinoIcons.xmark,
+                          onTap: close,
+                          size: actionSize,
+                          iconSize: compact ? 13 : 14,
+                        ),
+                      ],
+                    ),
+                    const Offset(12, -4),
+                  ),
+                ),
+                Positioned(
+                  left: compact ? coverRight + 1 : 16,
+                  bottom: 10,
+                  child: movement(
+                    compact
+                        ? SizedBox.square(
+                            dimension: 24,
+                            child: FittedBox(child: resizeGrip),
+                          )
+                        : resizeGrip,
+                    compact ? const Offset(0, 4) : const Offset(-6, 7),
+                  ),
+                ),
+                Positioned.fromRect(
+                  rect: transport,
+                  child: Transform.translate(
+                    key: const ValueKey('float-transport-lift'),
+                    offset: Offset(0, (compact ? 4 : 14) * (1 - amount)),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        _transportGlass(colors, visible),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          spacing: compact ? 4 : 6,
+                          children: [
+                            skip(false),
+                            movement(
                               _HoverKey(
-                                label: '返回主窗口',
-                                icon: CupertinoIcons.rectangle_on_rectangle,
-                                onTap: dock,
-                                size: actionSize,
-                                iconSize: micro ? 14 : 16,
+                                label: playing ? '暂停' : '继续播放',
+                                icon: playing
+                                    ? CupertinoIcons.pause_fill
+                                    : CupertinoIcons.play_fill,
+                                size: compact ? 32 : 36,
+                                iconSize: compact ? 15 : 16,
+                                primary: true,
+                                onTap: toggle,
                               ),
-                              _HoverKey(
-                                label: '关闭悬浮窗',
-                                icon: CupertinoIcons.xmark,
-                                onTap: close,
-                                size: actionSize,
-                                iconSize: micro ? 13 : 14,
-                              ),
-                            ],
-                          ),
-                          const Offset(12, -4),
+                              const Offset(0, 4),
+                              scale: .85,
+                            ),
+                            skip(true),
+                          ],
                         ),
-                      ),
-                      Positioned(
-                        left: micro ? 14 : 16,
-                        bottom: micro ? 6 : 10,
-                        child: movement(
-                          PlayerGrip(resize: true, onStart: (_) => resize()),
-                          const Offset(-6, 7),
-                        ),
-                      ),
-                      Positioned.fromRect(
-                        rect: transport,
-                        child: Transform.translate(
-                          key: const ValueKey('float-transport-lift'),
-                          offset: Offset(0, 14 * (1 - amount)),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(25),
-                                child: BackdropFilter(
-                                  filter: colors.high
-                                      ? ui.ImageFilter.blur()
-                                      : ui.ImageFilter.blur(
-                                          sigmaX: 18,
-                                          sigmaY: 18,
-                                        ),
-                                  child: Container(
-                                    key: const ValueKey('float-transport-glass'),
-                                    width:
-                                        40 +
-                                        pillSpan * amount.clamp(-.08, 1.08),
-                                    height:
-                                        pillBaseHeight +
-                                        pillDeltaHeight * visible,
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(25),
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          colors.surface.withValues(
-                                            alpha: colors.high
-                                                ? 1
-                                                : colors.dark
-                                                ? .58
-                                                : .66,
-                                          ),
-                                          colors.surface.withValues(
-                                            alpha: colors.high
-                                                ? 1
-                                                : colors.dark
-                                                ? .44
-                                                : .48,
-                                          ),
-                                        ],
-                                      ),
-                                      border: Border.all(
-                                        color: white.withValues(
-                                          alpha: colors.dark ? .28 : .78,
-                                        ),
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: const Color(0xff161a21)
-                                              .withValues(
-                                                alpha: .16 * visible,
-                                              ),
-                                          blurRadius: 14,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  skip(false, micro: micro),
-                                  SizedBox(width: micro ? 4 : 6),
-                                  movement(
-                                    _HoverKey(
-                                      label: playing ? '暂停' : '继续播放',
-                                      icon: playing
-                                          ? CupertinoIcons.pause_fill
-                                          : CupertinoIcons.play_fill,
-                                      size: micro ? 32 : 36,
-                                      iconSize: micro ? 15 : 16,
-                                      primary: true,
-                                      onTap: toggle,
-                                    ),
-                                    const Offset(0, 4),
-                                    scale: .85,
-                                  ),
-                                  SizedBox(width: micro ? 4 : 6),
-                                  skip(true, micro: micro),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _transportGlass(StudioPalette colors, double visible) => ClipRRect(
+    borderRadius: BorderRadius.circular(25),
+    child: BackdropFilter(
+      filter: colors.high
+          ? ui.ImageFilter.blur()
+          : ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+      child: Container(
+        key: const ValueKey('float-transport-glass'),
+        width: compact
+            ? 40 + (transport.width - 40) * amount.clamp(0.0, 1.0)
+            : 40 + 110 * amount.clamp(-.08, 1.08),
+        height: compact ? 22 + 16 * visible : 25 + 19 * visible,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(25),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              colors.surface.withValues(
+                alpha: colors.high ? 1 : (colors.dark ? .58 : .66),
               ),
-            );
-          },
+              colors.surface.withValues(
+                alpha: colors.high ? 1 : (colors.dark ? .44 : .48),
+              ),
+            ],
+          ),
+          border: Border.all(
+            color: white.withValues(alpha: colors.dark ? .28 : .78),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xff161a21).withValues(alpha: .16 * visible),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
       ),
     ),

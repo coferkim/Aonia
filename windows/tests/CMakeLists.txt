@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.14)
+project(aonia_audio_tests LANGUAGES CXX)
+
+enable_testing()
+add_executable(fx_render_buffer_test fx_render_buffer_test.cpp)
+target_compile_features(fx_render_buffer_test PRIVATE cxx_std_20)
+target_compile_definitions(fx_render_buffer_test PRIVATE NOMINMAX)
+target_compile_options(fx_render_buffer_test PRIVATE /W4 /WX /EHsc)
+target_link_libraries(fx_render_buffer_test PRIVATE uuid)
+add_test(NAME fx_render_buffer COMMAND fx_render_buffer_test)

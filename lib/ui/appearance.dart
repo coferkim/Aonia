@@ -12,13 +12,21 @@ import 'refresh_rate.dart';
 
 enum StudioTint {
   rose('玫瑰', Color(0xffbf2951), Color(0xffff819e)),
-  ocean('海蓝', Color(0xff00649b), Color(0xff80caff)),
-  fern('松绿', Color(0xff176e52), Color(0xff79d9b4)),
-  iris('鸢尾', Color(0xff6c42ac), Color(0xffc8a6ff)),
+  blossom('烟粉', Color(0xff94526e), Color(0xffe6aabd)),
+  vermilion('朱红', Color(0xffa82d32), Color(0xfff9978d)),
   persimmon('柿橙', Color(0xffa33f16), Color(0xffffaa80)),
-  lagoon('青瓷', Color(0xff00686d), Color(0xff78d9d8)),
+  copper('赤铜', Color(0xff845635), Color(0xffddb69a)),
   amber('琥珀', Color(0xff805b00), Color(0xffeac978)),
+  olive('橄榄', Color(0xff566627), Color(0xffc7d680)),
+  jade('翡翠', Color(0xff16743e), Color(0xff88e2a2)),
+  fern('松绿', Color(0xff176e52), Color(0xff79d9b4)),
+  lagoon('青瓷', Color(0xff00686d), Color(0xff78d9d8)),
+  ocean('海蓝', Color(0xff00649b), Color(0xff80caff)),
+  cobalt('钴蓝', Color(0xff354fa2), Color(0xff9cb4fd)),
+  iris('鸢尾', Color(0xff6c42ac), Color(0xffc8a6ff)),
+  orchid('兰紫', Color(0xff8b397d), Color(0xffeaa4dc)),
   graphite('石墨', Color(0xff43516a), Color(0xffc4cddf)),
+  silver('银灰', Color(0xff5d5c61), Color(0xffbfc0c2)),
   pureBlack('纯黑', Color(0xff000000), Color(0xff000000)),
   pureWhite('纯白', Color(0xffffffff), Color(0xffffffff));
 

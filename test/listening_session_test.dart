@@ -354,7 +354,7 @@ void main() {
       );
       expect(after.fontScale, 1.25);
       expect(after.accent(true), const Color(0xff2075e2));
-      after.change(Brightness.dark, StudioTint.fern, preset: true);
+      after.change(Brightness.dark, StudioTint.cobalt, preset: true);
       after.resetFont();
       await after.settled;
       final reset = Appearance(directory: folder);
@@ -362,7 +362,8 @@ void main() {
       await reset.restore();
       expect(reset.rgb, isNull);
       expect(reset.fontId, isNull);
-      expect(reset.accent(true), StudioTint.fern.dark);
+      expect(reset.tint, StudioTint.cobalt);
+      expect(reset.accent(true), StudioTint.cobalt.dark);
     },
   );
 

@@ -75,22 +75,16 @@ class _ShelfTileState extends State<ShelfTile>
     with SingleTickerProviderStateMixin {
   late final _sheen = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 900),
+    duration: const Duration(milliseconds: 680),
   );
   bool _hovered = false;
-
-  void _syncSheen() {
-    if (_hovered && !quiet(context)) {
-      if (!_sheen.isAnimating) _sheen.repeat();
-    } else if (quiet(context)) {
-      _sheen.stop();
-    }
-  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncSheen();
+    if (quiet(context) && (_sheen.isAnimating || _sheen.value != 0)) {
+      _sheen.reset();
+    }
   }
 
   @override
@@ -99,15 +93,13 @@ class _ShelfTileState extends State<ShelfTile>
     super.dispose();
   }
 
-  void _setHover(bool value) {
-    if (_hovered == value) return;
+  void _setHover(PointerEvent event, bool value) {
+    if (event.kind != PointerDeviceKind.mouse || _hovered == value) return;
     setState(() => _hovered = value);
     if (value && !quiet(context)) {
-      _sheen
-        ..value = .04
-        ..repeat();
+      _sheen.forward(from: 0);
     } else if (!value && quiet(context)) {
-      _sheen.stop();
+      _sheen.reset();
     }
   }
 
@@ -116,20 +108,26 @@ class _ShelfTileState extends State<ShelfTile>
     final colors = palette(context);
     final reduced = quiet(context);
     final showSheen = _hovered && !reduced;
+    final textScaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, box) {
-        final artEdge = math.max(0.0, box.maxWidth - 20);
-        final cardRadius = BorderRadius.circular(24);
+        final tile = CoverTileLayout.forWidth(box.maxWidth);
+        final artEdge = math.max(0.0, box.maxWidth - tile.padding.horizontal);
+        final radius = tile.artRadius + tile.padding.left * .8;
+        final cardRadius = BorderRadius.circular(radius);
+        final borderColor = colors.high
+            ? colors.accent
+            : colors.dark
+            ? white.withValues(alpha: .22)
+            : colors.accent.withValues(alpha: .38);
         return MouseRegion(
-          onEnter: (event) {
-            if (event.kind != PointerDeviceKind.touch) _setHover(true);
-          },
-          onExit: (_) => _setHover(false),
+          onEnter: (event) => _setHover(event, true),
+          onExit: (event) => _setHover(event, false),
           child: SpringTap(
             label: widget.name,
             hint: false,
             hoverTint: false,
-            radius: 24,
+            radius: radius,
             onTap: widget.onOpen,
             child: TweenAnimationBuilder<double>(
               duration: motionTime(context, 220),
@@ -137,9 +135,11 @@ class _ShelfTileState extends State<ShelfTile>
               tween: Tween(end: _hovered && !reduced ? 1 : 0),
               builder: (_, lift, child) => Transform.scale(
                 scale: 1 + .042 * lift,
+                transformHitTests: false,
                 child: child,
               ),
               child: AnimatedContainer(
+                key: const ValueKey('shelf-hover-card'),
                 duration: motionTime(context, 220),
                 curve: cleanEase,
                 decoration: BoxDecoration(
@@ -147,14 +147,6 @@ class _ShelfTileState extends State<ShelfTile>
                       ? colors.surface.withValues(alpha: colors.dark ? .80 : .94)
                       : colors.surface.withValues(alpha: 0),
                   borderRadius: cardRadius,
-                  border: Border.all(
-                    width: 1.8,
-                    color: _hovered
-                        ? (colors.dark
-                              ? white.withValues(alpha: .22)
-                              : colors.accent.withValues(alpha: .38))
-                        : colors.line.withValues(alpha: 0),
-                  ),
                   boxShadow: [
                     BoxShadow(
                       color: const Color(0xff0b0d14).withValues(
@@ -165,12 +157,21 @@ class _ShelfTileState extends State<ShelfTile>
                     ),
                   ],
                 ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: cardRadius,
+                  border: Border.all(
+                    width: 1.8,
+                    color: _hovered
+                        ? borderColor
+                        : borderColor.withValues(alpha: 0),
+                  ),
+                ),
                 child: ClipRRect(
                   borderRadius: cardRadius,
                   child: Stack(
                     children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                        padding: tile.padding,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -180,21 +181,28 @@ class _ShelfTileState extends State<ShelfTile>
                               tween: Tween(end: _hovered && !reduced ? 1 : 0),
                               builder: (_, value, child) => Transform.scale(
                                 scale: 1 + .024 * value,
+                                transformHitTests: false,
                                 child: child,
                               ),
                               child: SocialImage(
                                 widget.image,
                                 size: artEdge,
                                 person: false,
-                                radius: 16,
+                                radius: tile.artRadius,
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            Text(
-                              widget.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: type(15, weight: FontWeight.w600),
+                            SizedBox(height: tile.titleGap),
+                            SizedBox(
+                              height: tile.titleHeight(textScaler),
+                              child: Text(
+                                widget.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(
+                                  tile.titleSize,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                             if (widget.caption.isNotEmpty)
                               Text(
@@ -215,27 +223,39 @@ class _ShelfTileState extends State<ShelfTile>
                               duration: motionTime(context, 160),
                               curve: stateEase,
                               onEnd: () {
-                                if (!_hovered && _sheen.isAnimating) {
-                                  _sheen.stop();
+                                if (!_hovered &&
+                                    (_sheen.isAnimating || _sheen.value != 0)) {
+                                  _sheen.reset();
                                 }
                               },
                               child: RepaintBoundary(
                                 child: AnimatedBuilder(
                                   animation: _sheen,
                                   builder: (context, _) {
-                                    final t = (_sheen.value / .72).clamp(
-                                      0.0,
-                                      1.0,
+                                    final progress = _sheen.value;
+                                    if (progress <= 0 || progress >= 1) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final sweep = Curves.ease.transform(
+                                      progress,
                                     );
-                                    final sweep = Curves.easeInOut.transform(t);
-                                    final slide = -1.65 + sweep * 3.3;
+                                    final slide = -1.56 + sweep * 3.12;
                                     final peak = colors.dark ? .26 : .54;
                                     final edge = colors.dark ? .06 : .12;
                                     return DecoratedBox(
+                                      key: const ValueKey(
+                                        'shelf-hover-sheen-beam',
+                                      ),
                                       decoration: BoxDecoration(
                                         gradient: LinearGradient(
-                                          begin: Alignment(slide - .58, -.38),
-                                          end: Alignment(slide + .58, .38),
+                                          begin: Alignment(
+                                            slide - .56,
+                                            slide - .36,
+                                          ),
+                                          end: Alignment(
+                                            slide + .56,
+                                            slide + .36,
+                                          ),
                                           colors: [
                                             clear,
                                             white.withValues(alpha: edge),
@@ -421,6 +441,7 @@ class _CoverGridCellState extends State<_CoverGridCell>
       builder: (_, matrix, child) => Transform(
         alignment: Alignment.center,
         transform: matrix,
+        transformHitTests: false,
         child: child,
       ),
     ),
@@ -441,13 +462,13 @@ class _CoverGridState extends State<CoverGrid> {
   int _activeRows = 0;
 
   void _enterRow(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.touch) return;
+    if (event.kind != PointerDeviceKind.mouse) return;
     _activeRows++;
     _pointer.value = event.position;
   }
 
   void _hoverRow(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.touch) return;
+    if (event.kind != PointerDeviceKind.mouse) return;
     if (_activeRows == 0) _activeRows = 1;
     _pointer.value = event.position;
   }
@@ -470,11 +491,10 @@ class _CoverGridState extends State<CoverGrid> {
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, bounds) {
-      const gap = 16.0;
-      final extent = bounds.crossAxisExtent;
-      final columns = extent < 460
-          ? (extent >= 230 ? 2 : 1)
-          : ((extent + gap) / 168).floor().clamp(2, 7);
+      final (:columns, :gap) = coverGridLayout(
+        bounds.crossAxisExtent,
+        MediaQuery.textScalerOf(context),
+      );
       return SliverList.builder(
         itemCount: (widget.count + columns - 1) ~/ columns,
         itemBuilder: (context, row) => MouseRegion(
@@ -482,9 +502,11 @@ class _CoverGridState extends State<CoverGrid> {
           hitTestBehavior: HitTestBehavior.translucent,
           onEnter: _enterRow,
           onHover: _hoverRow,
-          onExit: (_) => _exitRow(),
+          onExit: (event) {
+            if (event.kind == PointerDeviceKind.mouse) _exitRow();
+          },
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 16),
+            padding: EdgeInsets.only(bottom: gap),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: gap,

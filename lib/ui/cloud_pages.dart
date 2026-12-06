@@ -136,8 +136,16 @@ class _RecommendationPageState extends State<RecommendationPage> {
       : skeleton;
 
   @override
-  Widget build(BuildContext context) {
-    final side = pageInset(MediaQuery.sizeOf(context).width);
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => _buildScroll(context, bounds.maxWidth),
+  );
+
+  Widget _buildScroll(BuildContext context, double width) {
+    final viewport = MediaQuery.sizeOf(context).width;
+    final side = pageInset(viewport);
+    final split =
+        width - 2 * side >= 710 &&
+        MediaQuery.textScalerOf(context).scale(16) <= 21;
     final studio = widget.studio;
     Widget inset(Widget child) => SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: side),
@@ -180,7 +188,12 @@ class _RecommendationPageState extends State<RecommendationPage> {
             builder: (context, result) {
               final data = result.data;
               final items = data?.items ?? const <StudioTrack>[];
-              final title = data?.daily == true ? '每日推荐' : '推荐新歌';
+              final daily = data?.daily == true;
+              final title = daily ? '每日推荐' : '推荐新歌';
+              final preview = daily
+                  ? (split ? 12 : 8)
+                  : (viewport < 600 ? 4 : 6);
+              final hasMore = items.length > preview;
               return SliverMainAxisGroup(
                 slivers: [
                   SliverToBoxAdapter(
@@ -188,18 +201,14 @@ class _RecommendationPageState extends State<RecommendationPage> {
                       padding: const EdgeInsets.only(bottom: 6),
                       child: SectionTitle(
                         title,
-                        trailing:
-                            data?.daily == true ||
-                                items.length > _recommendationCount(context)
+                        trailing: daily || hasMore
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
                                 spacing: 4,
                                 children: [
-                                  if (data?.daily == true)
+                                  if (daily)
                                     RoundTool(
-                                      key: const ValueKey(
-                                        'refresh-daily-songs',
-                                      ),
+                                      key: const ValueKey('refresh-daily-songs'),
                                       label: '刷新每日推荐',
                                       icon: CupertinoIcons.refresh,
                                       size: 34,
@@ -209,8 +218,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
                                           ? null
                                           : refreshDailySongs,
                                     ),
-                                  if (items.length >
-                                      _recommendationCount(context))
+                                  if (hasMore)
                                     _ShelfAction(
                                       '查看全部',
                                       onTap: () => openSocial(
@@ -218,7 +226,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
                                         _DailySongsPage(
                                           studio: studio,
                                           title: title,
-                                          daily: data?.daily == true,
+                                          daily: daily,
                                           initial: items,
                                           onRefreshed: (updated) {
                                             if (mounted) {
@@ -245,15 +253,20 @@ class _RecommendationPageState extends State<RecommendationPage> {
                           ? pending(
                               result,
                               TrackListSkeleton(
-                                count: _recommendationCount(context),
+                                count: preview,
                                 compact: true,
-                                split: true,
+                                split: split,
                               ),
                             )
                           : const SocialNotice('暂无推荐歌曲'),
                     )
                   else
-                    _RecommendedTracks(studio: studio, songs: items),
+                    _RecommendedTracks(
+                      studio: studio,
+                      songs: items,
+                      count: items.length.clamp(0, preview),
+                      split: split,
+                    ),
                 ],
               );
             },
@@ -372,32 +385,20 @@ class _DailySongsPageState extends State<_DailySongsPage> {
             onTap: _refreshing ? null : _refresh,
           )
         : null,
-    child: _refreshing
-        ? TrackListSkeleton(
-            count: 8,
-            compact: true,
-            scrollable: true,
-            padding: EdgeInsets.fromLTRB(
-              16,
-              8,
-              16,
-              detailClearance(widget.studio.current != null),
-            ),
-          )
-        : ListenableBuilder(
-            listenable: widget.studio,
-            builder: (_, _) => ListView.builder(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                8,
-                16,
-                detailClearance(widget.studio.current != null),
-              ),
-              itemCount: _items.length,
-              itemBuilder: (_, index) =>
-                  _recommendationRow(widget.studio, _items, index),
-            ),
-          ),
+    child: ListenableBuilder(
+      listenable: widget.studio,
+      builder: (_, _) => ListView.builder(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          detailClearance(widget.studio.current != null),
+        ),
+        itemCount: _items.length,
+        itemBuilder: (_, index) =>
+            _recommendationRow(widget.studio, _items, index),
+      ),
+    ),
   );
 }
 

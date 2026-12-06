@@ -56,7 +56,7 @@ class AppearancePage extends StatelessWidget {
                   const SizedBox(height: 18),
                   const _SettingLabel('主题色'),
                   Wrap(
-                    spacing: 5,
+                    spacing: 4,
                     runSpacing: 6,
                     children: [
                       for (final tint in StudioTint.values)
@@ -489,7 +489,7 @@ class _TintSwatch extends StatelessWidget {
                     child: Icon(
                       CupertinoIcons.checkmark,
                       size: 15,
-                      color: swatch.computeLuminance() > .45
+                      color: swatch.computeLuminance() > .20
                           ? const Color(0xff191b20)
                           : white,
                     ),
@@ -498,7 +498,10 @@ class _TintSwatch extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Text(tint.label, style: type(11, color: colors.muted)),
+            Text(
+              tint.label,
+              style: type(12, color: selected ? colors.ink : colors.muted),
+            ),
           ],
         ),
       ),

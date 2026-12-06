@@ -263,9 +263,6 @@ class _MixSleeves extends StatelessWidget {
   );
 }
 
-int _recommendationCount(BuildContext context) =>
-    MediaQuery.sizeOf(context).width < 600 ? 4 : 6;
-
 TrackRow _recommendationRow(
   StudioController studio,
   List<StudioTrack> songs,
@@ -281,39 +278,40 @@ TrackRow _recommendationRow(
 );
 
 class _RecommendedTracks extends StatelessWidget {
-  const _RecommendedTracks({required this.studio, required this.songs});
+  const _RecommendedTracks({
+    required this.studio,
+    required this.songs,
+    required this.count,
+    required this.split,
+  });
   final StudioController studio;
   final List<StudioTrack> songs;
+  final int count;
+  final bool split;
 
   @override
-  Widget build(BuildContext context) => SliverLayoutBuilder(
-    builder: (context, bounds) {
-      final split =
-          bounds.crossAxisExtent >= 710 &&
-          MediaQuery.textScalerOf(context).scale(16) <= 21;
-      final count = songs.take(_recommendationCount(context)).length;
-      if (!split) {
-        return SliverList.builder(
-          itemCount: count,
-          itemBuilder: (_, index) => _recommendationRow(studio, songs, index),
-        );
-      }
+  Widget build(BuildContext context) {
+    if (!split) {
       return SliverList.builder(
-        itemCount: (count + 1) ~/ 2,
-        itemBuilder: (_, row) => Row(
-          children: [
-            Expanded(child: _recommendationRow(studio, songs, row * 2)),
-            const SizedBox(width: 14),
-            Expanded(
-              child: row * 2 + 1 < count
-                  ? _recommendationRow(studio, songs, row * 2 + 1)
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
+        itemCount: count,
+        itemBuilder: (_, index) => _recommendationRow(studio, songs, index),
       );
-    },
-  );
+    }
+    return SliverList.builder(
+      itemCount: (count + 1) ~/ 2,
+      itemBuilder: (_, row) => Row(
+        children: [
+          Expanded(child: _recommendationRow(studio, songs, row * 2)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: row * 2 + 1 < count
+                ? _recommendationRow(studio, songs, row * 2 + 1)
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _ShelfAction extends StatelessWidget {

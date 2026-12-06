@@ -1,0 +1,127 @@
+#pragma once
+
+#include <windows.h>
+#include <audioclient.h>
+#include <mmreg.h>
+#include <ks.h>
+#include <ksmedia.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <vector>
+
+namespace aonia {
+
+// WASAPI expects the interleaved layout of the negotiated mix format, not
+// necessarily float32 or the bit depth shown in Windows Sound settings.
+class FxOutputFormat {
+ public:
+  static std::optional<FxOutputFormat> FromWave(const WAVEFORMATEX& wave) {
+    bool floating = wave.wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+    bool pcm = wave.wFormatTag == WAVE_FORMAT_PCM;
+    const WORD bits = wave.wBitsPerSample;
+    WORD valid_bits = bits;
+    if (wave.wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
+      if (wave.cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
+        return std::nullopt;
+      const auto& ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE&>(wave);
+      floating = IsEqualGUID(ext.SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+      pcm = IsEqualGUID(ext.SubFormat, KSDATAFORMAT_SUBTYPE_PCM);
+      if (ext.Samples.wValidBitsPerSample != 0)
+        valid_bits = ext.Samples.wValidBitsPerSample;
+    }
+    const bool float32 = floating && bits == 32 && valid_bits == 32;
+    const bool signed_pcm = pcm && (bits == 16 || bits == 24 || bits == 32);
+    if ((!float32 && !signed_pcm) || wave.nChannels == 0 ||
+        wave.nSamplesPerSec == 0 || valid_bits > bits ||
+        wave.nBlockAlign != wave.nChannels * (bits / 8)) {
+      return std::nullopt;
+    }
+    return FxOutputFormat(wave.nChannels, bits, valid_bits, floating);
+  }
+
+  void WriteStereo(BYTE* dst, const float* stereo, size_t frames) const {
+    if (floating_ && channels_ == 2) {
+      std::memcpy(dst, stereo, frames * 2 * sizeof(float));
+      return;
+    }
+    for (size_t frame = 0; frame < frames; ++frame) {
+      const float left = stereo[2 * frame], right = stereo[2 * frame + 1];
+      const float mono = 0.5f * left + 0.5f * right;
+      for (WORD channel = 0; channel < channels_; ++channel) {
+        const float value = channels_ == 1 || channel > 1
+                                ? mono
+                                : (channel == 0 ? left : right);
+        if (floating_) {
+          std::memcpy(dst, &value, sizeof(value));
+        } else {
+          const double scaled = std::isfinite(value) ? value * scale_ : 0.0;
+          const auto sample = std::lround(
+              std::clamp(scaled, -scale_, scale_ - 1.0));
+          // WAVEFORMATEXTENSIBLE PCM is left-aligned inside its container.
+          const auto packed = static_cast<std::uint32_t>(sample) << low_bits_;
+          std::memcpy(dst, &packed, sample_bytes_);
+        }
+        dst += sample_bytes_;
+      }
+    }
+  }
+
+ private:
+  FxOutputFormat(WORD channels, WORD bits, WORD valid_bits, bool floating)
+      : channels_(channels),
+        sample_bytes_(bits / 8),
+        low_bits_(bits - valid_bits),
+        scale_(std::uint32_t{1} << (valid_bits - 1)),
+        floating_(floating) {}
+
+  WORD channels_;
+  size_t sample_bytes_;
+  int low_bits_;
+  double scale_;
+  bool floating_;
+};
+
+class FxRenderBuffer {
+ public:
+  FxRenderBuffer(IAudioRenderClient& render, FxOutputFormat format,
+                 UINT32 buffer_frames)
+      : render_(render),
+        format_(format),
+        buffer_frames_(buffer_frames),
+        stereo_(static_cast<size_t>(buffer_frames) * 2) {}
+
+  template <typename Produce>
+  HRESULT Refill(UINT32 padding, Produce produce, UINT32& written) {
+    written = 0;
+    if (padding >= buffer_frames_) return S_OK;
+
+    // At 192 kHz a 10 ms engine period already consumes 1920 frames.
+    const UINT32 available = buffer_frames_ - padding;
+    UINT32 frames = 0;
+    HRESULT hr = produce(stereo_.data(), available, frames);
+    if (hr != S_OK || frames == 0) return hr;
+    if (frames > available) return E_UNEXPECTED;
+
+    // Decode and process before acquiring the WASAPI packet.
+    BYTE* data = nullptr;
+    hr = render_.GetBuffer(frames, &data);
+    if (FAILED(hr)) return hr;
+    format_.WriteStereo(data, stereo_.data(), frames);
+    hr = render_.ReleaseBuffer(frames, 0);
+    if (SUCCEEDED(hr)) written = frames;
+    return hr;
+  }
+
+ private:
+  IAudioRenderClient& render_;
+  FxOutputFormat format_;
+  UINT32 buffer_frames_;
+  std::vector<float> stereo_;
+};
+
+}  // namespace aonia

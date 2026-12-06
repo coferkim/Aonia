@@ -7,6 +7,7 @@ import 'package:aonia/ui/floating_layout.dart';
 import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
 import 'package:aonia/ui/liquid_surface.dart';
+import 'package:aonia/ui/window_chrome.dart' show windowChannel;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -136,6 +137,163 @@ void main() {
       },
     );
   }
+
+  testWidgets('minimum window hands off from text to playable controls', (
+    tester,
+  ) async {
+    const size = Size(236, 88);
+    final actions = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(windowChannel, (call) async {
+      if (call.method == 'resize') actions.add('resize');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(windowChannel, null));
+    final playing = ValueNotifier(true);
+    addTearDown(playing.dispose);
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Center(
+          child: SizedBox.fromSize(
+            size: size,
+            child: ValueListenableBuilder(
+              valueListenable: playing,
+              builder: (_, value, _) => FloatingStage(
+                data: FloatingState(
+                  track: 'cloud:1',
+                  title: '很长的歌曲名称',
+                  artist: '歌手',
+                  lines: words,
+                  active: 1,
+                  loaded: true,
+                  playing: value,
+                  previous: true,
+                  next: true,
+                ),
+                control: (action, [index]) {
+                  actions.add(action);
+                  if (action == 'toggle') playing.value = !playing.value;
+                },
+                close: () {},
+                dock: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final stage = find.byType(FloatingStage);
+    final glass = keyed('float-transport-glass');
+    Finder button(String label) => find.byWidgetPredicate(
+      (widget) => widget is RoundTool && widget.label == label,
+    );
+    double opacityOf(Finder finder, {bool descendant = false}) => tester
+        .widget<Opacity>(
+          (descendant
+                  ? find.descendant(of: finder, matching: find.byType(Opacity))
+                  : find.ancestor(of: finder, matching: find.byType(Opacity)))
+              .first,
+        )
+        .opacity;
+    double metaOpacity() =>
+        opacityOf(keyed('float-meta-cell'), descendant: true);
+    double lyricOpacity() =>
+        opacityOf(keyed('float-lyrics-cell'), descendant: true);
+    expect(metaOpacity(), 1);
+    expect(lyricOpacity(), 1);
+    expect(button('暂停').hitTestable(), findsNothing);
+    final cover = tester.getRect(keyed('floating-cover'));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(stage));
+    await tester.pump();
+    for (var i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (opacityOf(glass) > 0) {
+        expect(metaOpacity(), 0);
+        expect(lyricOpacity(), 0);
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(tester.getRect(keyed('floating-cover')), cover);
+    final resize = keyed('float-resize-grip');
+    expect(tester.getRect(resize).left, greaterThan(cover.right));
+    expect(resize.hitTestable(), findsOneWidget);
+    expect(tester.getRect(glass).left, greaterThan(cover.right));
+    expect(
+      tester.getRect(glass).bottom,
+      lessThan(tester.getRect(stage).bottom),
+    );
+    expect(
+      tester.getRect(glass).top,
+      greaterThan(tester.getRect(button('关闭悬浮窗')).bottom),
+    );
+    for (final label in ['上一首', '暂停', '下一首']) {
+      expect(button(label).hitTestable(), findsOneWidget);
+      await tester.tap(button(label));
+      await tester.pumpAndSettle();
+    }
+    expect(actions, ['previous', 'toggle', 'next']);
+    expect(button('继续播放').hitTestable(), findsOneWidget);
+    await tester.drag(resize, const Offset(-25, 12));
+    expect(actions.last, 'resize');
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(button('继续播放').hitTestable(), findsNothing);
+    expect(metaOpacity(), 1);
+    expect(lyricOpacity(), 1);
+    expect(tester.takeException(), isNull);
+    await mouse.removePointer();
+  });
+
+  testWidgets('widening at minimum height gives lyrics their own column', (
+    tester,
+  ) async {
+    Future<void> show(Size size, {bool moving = false}) => tester.pumpWidget(
+      CupertinoApp(
+        home: Center(
+          child: SizedBox.fromSize(
+            size: size,
+            child: FloatingStage(
+              moving: moving,
+              data: const FloatingState(
+                track: 'cloud:1',
+                title: '曲名',
+                artist: '歌手',
+                lines: words,
+                active: 0,
+                loaded: true,
+              ),
+              control: (_, [index]) {},
+              close: () {},
+              dock: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(const Size(236, 88));
+    await tester.pumpAndSettle();
+    await show(const Size(700, 88), moving: true);
+    await tester.pumpAndSettle();
+    final meta = tester.getRect(keyed('float-meta-cell'));
+    final lyric = tester.getRect(keyed('float-lyrics-cell'));
+    final glass = tester.getRect(keyed('float-transport-glass'));
+    final current = find.descendant(
+      of: keyed('float-lyrics-cell'),
+      matching: find.text(words.first.text),
+    );
+    expect(lyric.left, greaterThan(meta.right));
+    expect(lyric.center.dy, closeTo(meta.center.dy, .5));
+    expect(glass.left, greaterThan(lyric.right));
+    expect(current.hitTestable(), findsOneWidget);
+    expect(find.text(words[1].text), findsOneWidget);
+    expect(tester.widget<Text>(current).style!.shadows, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'packets tolerate split UTF-8, unrelated output and malformed lines',
     () async {

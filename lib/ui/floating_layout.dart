@@ -5,30 +5,33 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../studio/lyrics.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
+import 'floating_motion.dart';
 import 'lyric_view.dart';
 import 'record_sleeve.dart';
 
-enum _Composition { micro, caption, sleeve, ribbon, spread }
+enum _Composition { micro, strip, caption, sleeve, ribbon, spread }
 
 class _FloatingFrame {
   _FloatingFrame(Size size, TextScaler scale, bool chrome, bool idle) {
     final width = size.width, height = size.height;
-    final micro = height < 148;
+    final short = height < 148;
+    final strip = short && width >= math.max(520.0, scale.scale(345) + 128);
     final ribbon =
-        !micro &&
+        !short &&
         width >= 380 &&
         width / height >= 1.75 &&
         height < 275 &&
         width >= scale.scale(290);
     final spread =
-        !micro &&
+        !short &&
         !ribbon &&
         width >= 525 &&
         height >= 235 &&
         width >= scale.scale(330);
-    final caption = !micro && !ribbon && !spread && (height < 275 || width < 360);
-    mode = micro
-        ? _Composition.micro
+    final caption =
+        !short && !ribbon && !spread && (height < 275 || width < 360);
+    mode = short
+        ? (strip ? _Composition.strip : _Composition.micro)
         : ribbon
         ? _Composition.ribbon
         : spread
@@ -37,31 +40,60 @@ class _FloatingFrame {
         ? _Composition.caption
         : _Composition.sleeve;
 
-    if (micro) {
+    if (short) {
       final margin = (width * .058).clamp(16.0, 26.0);
       final padY = (height * .12).clamp(10.0, 18.0);
       final space = math.max(20.0, height - padY * 2);
-      final edge = math.min(space, (height * .66).clamp(44.0, 84.0));
+      final edge = math.min(
+        space,
+        (height * (strip ? .76 : .66)).clamp(44.0, strip ? 100.0 : 84.0),
+      );
       final coverGap = (width * .050).clamp(14.0, 24.0);
       final left = margin + edge + coverGap;
       final right = math.max(left + 16.0, width - math.max(margin, 22.0));
+      const transportWidth = 112.0;
       cover = Rect.fromLTWH(margin, padY + (space - edge) / 2, edge, edge);
-      final metaH = math.min(space * .36, scale.scale(20.0));
-      final songGap = (space * .14).clamp(7.0, 12.0);
-      final lyricH = math.max(
-        14.0,
-        math.min(space - metaH - songGap, scale.scale(32.0)),
-      );
-      final blockH = metaH + songGap + lyricH;
-      final start = padY + math.max(0.0, (space - blockH) / 2);
-      metaBox = Rect.fromLTRB(left, start, right, start + metaH);
-      lyrics = Rect.fromLTRB(left, metaBox.bottom + songGap, right, start + blockH);
-      final centerX = width >= 340
-          ? (left + right) / 2
-          : width / 2;
+      if (strip) {
+        final lyricRight = right - (chrome ? transportWidth + 16 : 0);
+        final copyWidth = lyricRight - left;
+        final metaWidth = (copyWidth * .34).clamp(90.0, 190.0);
+        final gap = (copyWidth * .065).clamp(16.0, 32.0);
+        final metaHeight = math.min(space, scale.scale(48));
+        metaBox = Rect.fromLTWH(
+          left,
+          (height - metaHeight) / 2,
+          metaWidth,
+          metaHeight,
+        );
+        lyrics = Rect.fromLTRB(
+          metaBox.right + gap,
+          padY,
+          lyricRight,
+          height - padY,
+        );
+      } else {
+        final metaH = math.min(space * .36, scale.scale(20.0));
+        final songGap = (space * .14).clamp(7.0, 12.0);
+        final lyricH = math.max(
+          14.0,
+          math.min(space - metaH - songGap, scale.scale(32.0)),
+        );
+        final blockH = metaH + songGap + lyricH;
+        final start = padY + math.max(0.0, (space - blockH) / 2);
+        metaBox = Rect.fromLTRB(left, start, right, start + metaH);
+        lyrics = Rect.fromLTRB(
+          left,
+          metaBox.bottom + songGap,
+          right,
+          start + blockH,
+        );
+      }
       transport = Rect.fromCenter(
-        center: Offset(centerX.clamp(78.0, math.max(78.0, width - 78.0)), height / 2),
-        width: 144,
+        center: Offset(
+          strip ? right - transportWidth / 2 : lyrics.center.dx,
+          height / 2 + 12,
+        ),
+        width: transportWidth,
         height: 40,
       );
       return;
@@ -218,36 +250,71 @@ class FloatingLayout extends StatelessWidget {
   final int active;
   final bool chrome, loaded, idle, playing, nativeMoving;
   final Duration position;
-  final Widget Function(Rect transport)? controls;
+  final Widget Function(
+    Rect transport,
+    double coverRight,
+    bool compact,
+    double amount,
+  )?
+  controls;
   final ValueChanged<int>? onSeek;
   final VoidCallback? previous, next;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => FloatSpring(
+    target: chrome && !idle && controls != null ? 1 : 0,
+    builder: (context, amount, _) => _layout(amount),
+  );
+
+  Widget _layout(double amount) => LayoutBuilder(
     builder: (context, box) {
       final scale = MediaQuery.textScalerOf(context);
       final frame = _FloatingFrame(box.biggest, scale, chrome, idle);
       final micro = frame.mode == _Composition.micro,
+          strip = frame.mode == _Composition.strip,
           wide = frame.mode == _Composition.spread,
           caption = frame.mode == _Composition.caption,
           ribbon = frame.mode == _Composition.ribbon,
           sleeve = frame.mode == _Composition.sleeve;
+      final short = micro || strip;
+      final textOpacity =
+          1 -
+          const Interval(
+            0,
+            floatingContentSwitch,
+          ).transform(amount.clamp(0.0, 1.0));
       final twoLines =
           lines.length > 1 &&
-          ((sleeve && frame.lyrics.height >= scale.scale(46)) ||
+          ((strip && frame.lyrics.height >= scale.scale(50)) ||
+              (sleeve && frame.lyrics.height >= scale.scale(46)) ||
               (ribbon && frame.lyrics.height >= scale.scale(62)));
       final showSleeveArtist =
           sleeve && frame.metaBox.height >= scale.scale(34);
       final inlineMeta = micro || ribbon;
-      final leftAlignedLyric = micro || caption || ribbon;
-      Widget cell(String id, Rect rect, Widget child) =>
-          AnimatedPositioned.fromRect(
-            key: ValueKey(id),
-            rect: rect,
-            duration: nativeMoving ? Duration.zero : motionTime(context, 260),
-            curve: stateEase,
-            child: child,
-          );
+      final leftAlignedMeta = wide || caption || strip;
+      final stackedArtist = leftAlignedMeta || showSleeveArtist;
+      final leftAlignedLyric = short || caption || ribbon;
+      final lyricSize = micro
+          ? 16.5
+          : ribbon
+          ? 23.0
+          : caption
+          ? 19.5
+          : 20.0;
+      Widget cell(
+        String id,
+        Rect rect,
+        Widget child, {
+        bool swapOnHover = false,
+      }) => AnimatedPositioned.fromRect(
+        key: ValueKey(id),
+        rect: rect,
+        duration: nativeMoving ? Duration.zero : motionTime(context, 260),
+        curve: stateEase,
+        child: swapOnHover
+            ? Opacity(opacity: textOpacity, child: child)
+            : child,
+      );
       final colors = palette(context);
       final display = active >= 0 && active < lines.length ? active : 0;
       final current = lines.isEmpty
@@ -263,7 +330,7 @@ class FloatingLayout extends StatelessWidget {
               trackId: trackId,
               previous: _remote(previous),
               next: _remote(next),
-              child: micro
+              child: short
                   ? ClipOval(
                       key: const ValueKey('floating-cover'),
                       child: cover,
@@ -305,10 +372,7 @@ class FloatingLayout extends StatelessWidget {
                           ),
                           child: Text(
                             '·',
-                            style: type(
-                              micro ? 12 : 13.5,
-                              color: colors.muted,
-                            ),
+                            style: type(micro ? 12 : 13.5, color: colors.muted),
                           ),
                         ),
                         Flexible(
@@ -317,10 +381,7 @@ class FloatingLayout extends StatelessWidget {
                             artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: type(
-                              micro ? 12 : 13.5,
-                              color: colors.muted,
-                            ),
+                            style: type(micro ? 12 : 13.5, color: colors.muted),
                           ),
                         ),
                       ],
@@ -330,22 +391,22 @@ class FloatingLayout extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Expanded(
-                        flex: wide || caption || showSleeveArtist ? 6 : 1,
+                        flex: stackedArtist ? 6 : 1,
                         child: Align(
-                          alignment: wide || caption
+                          alignment: leftAlignedMeta
                               ? Alignment.centerLeft
                               : Alignment.center,
                           child: Text(
                             title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            textAlign: wide || caption
+                            textAlign: leftAlignedMeta
                                 ? TextAlign.start
                                 : TextAlign.center,
                             style: type(
                               wide
                                   ? 21
-                                  : caption
+                                  : leftAlignedMeta
                                   ? 16
                                   : 16.5,
                               color: colors.ink,
@@ -354,29 +415,27 @@ class FloatingLayout extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (wide || caption || showSleeveArtist)
+                      if (stackedArtist && artist.isNotEmpty)
                         Expanded(
                           flex: 4,
                           child: Align(
-                            alignment: wide || caption
+                            alignment: leftAlignedMeta
                                 ? Alignment.centerLeft
                                 : Alignment.center,
                             child: Text(
                               artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              textAlign: wide || caption
+                              textAlign: leftAlignedMeta
                                   ? TextAlign.start
                                   : TextAlign.center,
-                              style: type(
-                                wide ? 14 : 13,
-                                color: colors.muted,
-                              ),
+                              style: type(wide ? 14 : 13, color: colors.muted),
                             ),
                           ),
                         ),
                     ],
                   ),
+            swapOnHover: micro,
           ),
           cell(
             'float-lyrics-cell',
@@ -423,35 +482,15 @@ class FloatingLayout extends StatelessWidget {
                                       : TextAlign.center,
                                   maxLines: micro || twoLines ? 1 : 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: type(
-                                    micro
-                                        ? 16.5
-                                        : ribbon
-                                        ? 23
-                                        : caption
-                                        ? 19.5
-                                        : 20,
-                                    color: colors.lyricInk,
-                                    height: 1.26,
-                                    weight: FontWeight.w700,
-                                  ).copyWith(
-                                    shadows: colors.high
-                                        ? null
-                                        : [
-                                            Shadow(
-                                              color: colors.accent.withValues(
-                                                alpha: colors.dark ? .70 : .52,
-                                              ),
-                                              blurRadius: 8,
-                                            ),
-                                            Shadow(
-                                              color: colors.accent.withValues(
-                                                alpha: colors.dark ? .46 : .34,
-                                              ),
-                                              blurRadius: 20,
-                                            ),
-                                          ],
-                                  ),
+                                  style:
+                                      type(
+                                        lyricSize,
+                                        color: colors.lyricInk,
+                                        height: 1.26,
+                                        weight: FontWeight.w700,
+                                      ).copyWith(
+                                        shadows: lyricHalo(colors, lyricSize),
+                                      ),
                                 ),
                               ),
                               if (twoLines) ...[
@@ -481,9 +520,12 @@ class FloatingLayout extends StatelessWidget {
                       ),
                     ),
             ),
+            swapOnHover: micro,
           ),
-          if (controls != null)
-            Positioned.fill(child: controls!(frame.transport)),
+          if (chrome && controls != null)
+            Positioned.fill(
+              child: controls!(frame.transport, frame.cover.right, short, amount),
+            ),
         ],
       );
     },
