@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../features/social.dart';
+import '../library/local_music_library.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
@@ -57,6 +58,131 @@ Future<void> createPlaylist(
   }
 }
 
+String _localPid(SocialPlaylist list) =>
+    list.id.substring('local:playlist:'.length);
+
+String _localError(Object error) =>
+    error is FormatException ? error.message : '操作失败，请重试';
+
+Future<LocalPlaylist?> createLocalPlaylist(
+  BuildContext context,
+  StudioController studio,
+  Rect anchor,
+) async {
+  var draft = '';
+  final name = await glassPopover<String>(
+    context,
+    anchor,
+    title: '新建本地歌单',
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => Column(
+        children: [
+          GlassInput(
+            placeholder: '歌单名称',
+            decoration: fieldDecoration(context),
+            onChanged: (value) => update(() => draft = value),
+            onSubmitted: (value) {
+              if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
+            },
+          ),
+          const SizedBox(height: 10),
+          ActionPill(
+            '创建',
+            primary: true,
+            onTap: draft.trim().isEmpty
+                ? null
+                : () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (name == null) return null;
+  final library = studio.localLibrary;
+  if (library == null) {
+    studio.notifyUser('本机曲库未就绪');
+    return null;
+  }
+  try {
+    final created = await library.createPlaylist(name);
+    studio.localLibraryChanged();
+    studio.notifyUser('已创建本地歌单');
+    return created;
+  } catch (error) {
+    studio.notifyUser(_localError(error));
+    return null;
+  }
+}
+
+Future<void> renameLocalPlaylist(
+  BuildContext context,
+  StudioController studio,
+  SocialPlaylist list,
+  Rect anchor,
+) async {
+  var draft = list.name;
+  final name = await glassPopover<String>(
+    context,
+    anchor,
+    title: '重命名「${list.name}」',
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) => Column(
+        children: [
+          GlassInput(
+            placeholder: '新歌单名称',
+            decoration: fieldDecoration(context),
+            onChanged: (value) => update(() => draft = value),
+            onSubmitted: (value) {
+              if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
+            },
+          ),
+          const SizedBox(height: 10),
+          ActionPill(
+            '保存',
+            primary: true,
+            onTap: draft.trim().isEmpty
+                ? null
+                : () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (name == null) return;
+  final library = studio.localLibrary;
+  if (library == null) return;
+  if (await library.renamePlaylist(_localPid(list), name)) {
+    studio.localLibraryChanged();
+    studio.notifyUser('已重命名歌单');
+  } else {
+    studio.notifyUser('歌单已不存在');
+  }
+}
+
+Future<bool> deleteLocalPlaylist(
+  BuildContext context,
+  StudioController studio,
+  SocialPlaylist list,
+) async {
+  if (!await confirmFeature(
+    context,
+    '删除本地歌单「${list.name}」',
+    detail: '仅删除此本地歌单分组，不会删除硬盘上的原始音频文件。',
+    submit: '删除',
+  )) {
+    return false;
+  }
+  final library = studio.localLibrary;
+  if (library == null) return false;
+  if (await library.deletePlaylist(_localPid(list))) {
+    studio.localLibraryChanged();
+    studio.notifyUser('已删除本地歌单');
+    return true;
+  }
+  studio.notifyUser('歌单已不存在');
+  return false;
+}
+
 Future<bool> deletePlaylist(
   BuildContext context,
   StudioController studio,
@@ -84,6 +210,50 @@ Future<void> addToPlaylist(
   StudioTrack song,
   Rect anchor,
 ) async {
+  if (song.isLocal) {
+    final library = studio.localLibrary;
+    if (library == null) {
+      studio.notifyUser('本机曲库未就绪');
+      return;
+    }
+    final lists = await library.playlists();
+    if (!context.mounted) return;
+    final chosen = await glassPopover<Object>(
+      context,
+      anchor,
+      title: '添加到本地歌单',
+      builder: (context) => Column(
+        children: [
+          for (final list in lists)
+            MenuLine(
+              list.name,
+              CupertinoIcons.music_note_list,
+              () => Navigator.pop(context, list),
+            ),
+          MenuLine(
+            '新建本地歌单',
+            CupertinoIcons.plus_circle,
+            () => Navigator.pop(context, 'create'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+    LocalPlaylist? target;
+    if (chosen == 'create') {
+      target = await createLocalPlaylist(context, studio, anchor);
+    } else if (chosen is LocalPlaylist) {
+      target = chosen;
+    }
+    if (target == null) return;
+    if (await library.addToPlaylist(target.pid, song.id)) {
+      studio.localLibraryChanged();
+      studio.notifyUser('已添加到「${target.name}」');
+    } else {
+      studio.notifyUser('未能添加到歌单');
+    }
+    return;
+  }
   try {
     final library = await studio.library, uid = library.viewer?.id;
     if (!context.mounted) return;
@@ -208,6 +378,63 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
   StudioController get studio => widget.studio;
   String filter = '';
   PlaylistOrder order = PlaylistOrder.original;
+  int _localRevision = -1;
+  Future<List<LocalPlaylist>> _localLists = Future.value(const []);
+
+  void _openLocal(SocialPlaylist list) {
+    if (widget.onOpen != null) {
+      widget.onOpen!(list);
+      return;
+    }
+    openSocial(context, SocialPlaylistPage(studio: studio, playlist: list));
+  }
+
+  Widget _localCover(Color accent) => Container(
+    width: 32,
+    height: 32,
+    decoration: BoxDecoration(
+      color: accent.withValues(alpha: .14),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Icon(CupertinoIcons.music_note_list, size: 15, color: accent),
+  );
+
+  Future<void> _localMenu(Offset point, SocialPlaylist list) async {
+    final action = await glassPopover<String>(
+      context,
+      point & Size.zero,
+      title: list.name,
+      builder: (context) => Column(
+        children: [
+          MenuLine(
+            '打开歌单',
+            CupertinoIcons.music_note_list,
+            () => Navigator.pop(context, 'open'),
+          ),
+          MenuLine(
+            '重命名歌单',
+            CupertinoIcons.pencil,
+            () => Navigator.pop(context, 'rename'),
+          ),
+          MenuLine(
+            '删除歌单',
+            CupertinoIcons.trash,
+            () => Navigator.pop(context, 'delete'),
+            destructive: true,
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'open') {
+      _openLocal(list);
+    } else if (action == 'rename') {
+      await renameLocalPlaylist(context, studio, list, point & Size.zero);
+    } else if (action == 'delete') {
+      await deleteLocalPlaylist(context, studio, list);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: studio.libraryRevision,
@@ -218,6 +445,11 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
             uid = library?.viewer?.id,
             colors = palette(context);
         final lists = order.apply(library?.lists ?? const [], filter);
+        if (revision != _localRevision) {
+          _localRevision = revision;
+          _localLists =
+              studio.localLibrary?.playlists() ?? Future.value(const []);
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -290,6 +522,8 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                         },
                       ),
                     ),
+                  ],
+                  if (uid != null || studio.localLibrary != null) ...[
                     const SizedBox(width: 4),
                     Builder(
                       builder: (button) => RoundTool(
@@ -297,14 +531,146 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                         icon: CupertinoIcons.plus,
                         size: 34,
                         iconSize: 16,
-                        onTap: () =>
-                            createPlaylist(context, studio, anchorRect(button)),
+                        onTap: () async {
+                          final anchor = anchorRect(button);
+                          if (studio.localLibrary == null) {
+                            await createPlaylist(context, studio, anchor);
+                            return;
+                          }
+                          if (uid == null) {
+                            await createLocalPlaylist(context, studio, anchor);
+                            return;
+                          }
+                          final kind = await glassPopover<String>(
+                            context,
+                            anchor,
+                            title: '新建歌单',
+                            width: 224,
+                            compact: true,
+                            builder: (context) => Column(
+                              children: [
+                                MenuLine(
+                                  '新建云端歌单',
+                                  CupertinoIcons.cloud,
+                                  () => Navigator.pop(context, 'cloud'),
+                                  compact: true,
+                                ),
+                                MenuLine(
+                                  '新建本地歌单',
+                                  CupertinoIcons.folder_badge_plus,
+                                  () => Navigator.pop(context, 'local'),
+                                  compact: true,
+                                ),
+                              ],
+                            ),
+                          );
+                          if (!context.mounted) return;
+                          if (kind == 'cloud') {
+                            await createPlaylist(context, studio, anchor);
+                          } else if (kind == 'local') {
+                            await createLocalPlaylist(context, studio, anchor);
+                          }
+                        },
                       ),
                     ),
                   ],
                 ],
               ),
             ),
+            if (studio.localLibrary != null)
+              FutureBuilder<List<LocalPlaylist>>(
+                future: _localLists,
+                builder: (context, local) {
+                  final visible = (local.data ?? const <LocalPlaylist>[])
+                      .where(
+                        (item) =>
+                            filter.isEmpty ||
+                            item.name.toLowerCase().contains(filter),
+                      )
+                      .toList(growable: false);
+                  if (visible.isEmpty) return const SizedBox.shrink();
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * .26,
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(13, 6, 8, 2),
+                            child: Text(
+                              '本地歌单',
+                              style: type(
+                                11.5,
+                                weight: FontWeight.w600,
+                                color: colors.muted,
+                              ),
+                            ),
+                          ),
+                          for (final item in visible)
+                            GestureDetector(
+                              key: ValueKey('sidebar-hit-${item.id}'),
+                              onSecondaryTapUp: (details) => _localMenu(
+                                details.globalPosition,
+                                SocialPlaylist.local(
+                                  item.id,
+                                  item.name,
+                                  item.digests.length,
+                                ),
+                              ),
+                              onLongPressStart: (details) => _localMenu(
+                                details.globalPosition,
+                                SocialPlaylist.local(
+                                  item.id,
+                                  item.name,
+                                  item.digests.length,
+                                ),
+                              ),
+                              child: CoverLink(
+                                key: ValueKey('sidebar-${item.id}'),
+                                title: item.name,
+                                selected: widget.active == item.id,
+                                onOpen: () => _openLocal(
+                                  SocialPlaylist.local(
+                                    item.id,
+                                    item.name,
+                                    item.digests.length,
+                                  ),
+                                ),
+                                cover: _localCover(colors.accent),
+                                layout: (art) => Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      art,
+                                      const SizedBox(width: 9),
+                                      Expanded(
+                                        child: Text(
+                                          item.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type(13, color: colors.ink),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Container(
+                            height: 1,
+                            margin: const EdgeInsets.fromLTRB(13, 6, 13, 4),
+                            color: colors.rule,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
             Expanded(
               child: softSwap(
                 context,

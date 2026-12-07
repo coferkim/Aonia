@@ -2,15 +2,22 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../features/service.dart';
 import '../features/song_wiki.dart';
+import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
 import 'feature_layout.dart';
 import 'social_widgets.dart';
 
 class SongWikiPage extends StatefulWidget {
-  const SongWikiPage({super.key, required this.call, required this.song});
+  const SongWikiPage({
+    super.key,
+    required this.call,
+    required this.song,
+    this.studio,
+  });
   final FeatureCall call;
   final StudioTrack song;
+  final StudioController? studio;
   @override
   State<SongWikiPage> createState() => _SongWikiPageState();
 }
@@ -25,8 +32,14 @@ class _SongWikiPageState extends State<SongWikiPage> {
     final song = widget.song, colors = palette(context);
     return FeatureFrame(
       name: '歌曲百科',
+      player: widget.studio,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(22, 6, 22, 30),
+        padding: EdgeInsets.fromLTRB(
+          22,
+          6,
+          22,
+          detailClearance(widget.studio?.current != null),
+        ),
         children: [
           Row(
             children: [

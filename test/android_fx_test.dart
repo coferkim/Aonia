@@ -167,14 +167,15 @@ void main() {
       expect(find.byType(PlayerSheet), findsOneWidget);
       expect(keyed('sheet-audio-fx'), findsNothing);
 
-      // 3. Fullscreen player shows audio-fx button on mobile.
+      // 3. Fullscreen player keeps top-right header clean without audio-fx
+      //    (audio FX & quality stay inside the three-dots menu only).
       await tapKey(tester, 'sheet-fullscreen');
-      expect(keyed('audio-fx'), findsOneWidget);
+      expect(keyed('audio-fx'), findsNothing);
       expect(find.byType(Icon), findsWidgets);
       await tapKey(tester, 'exit-fullscreen');
       await tapKey(tester, 'close-sheet');
 
-      // Verify full player keeps audio-fx on direct StudioController open too.
+      // Verify full player keeps audio-fx hidden on direct StudioController open too.
       final directStudio = StudioController(_FxTestStudio(_FxFakeOutput()));
       addTearDown(directStudio.dispose);
       await directStudio.play(fixtureTracks.first, fixtureTracks);
@@ -192,7 +193,7 @@ void main() {
       );
       unawaited(openFullPlayer(host, directStudio));
       await tester.pumpAndSettle();
-      expect(keyed('audio-fx'), findsOneWidget);
+      expect(keyed('audio-fx'), findsNothing);
       await tapKey(tester, 'exit-fullscreen');
     },
   );

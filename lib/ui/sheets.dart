@@ -26,6 +26,7 @@ import 'water_scene.dart';
 import 'full_player.dart';
 import 'artist_page.dart';
 import 'floating_player.dart';
+import 'local_music_page.dart';
 import 'player_ambience.dart';
 import 'player_presence.dart';
 import 'queue_modes.dart';
@@ -670,6 +671,7 @@ class _SearchPageState extends State<SearchPage> {
                                         context,
                                         FeatureFrame(
                                           name: '排行榜',
+                                          player: widget.studio,
                                           child: CloudChartsPage(
                                             studio: widget.studio,
                                           ),
@@ -684,12 +686,26 @@ class _SearchPageState extends State<SearchPage> {
                                         context,
                                         FeatureFrame(
                                           name: '喜欢的音乐',
+                                          player: widget.studio,
                                           child: CloudLikesPage(
                                             studio: widget.studio,
                                           ),
                                         ),
                                       ),
                                     ),
+                                    if (widget.studio.localLibrary != null)
+                                      RoundTool(
+                                        key: const ValueKey('open-local-music'),
+                                        label: '本地音乐',
+                                        icon: CupertinoIcons.folder,
+                                        onTap: () => openSocial(
+                                          context,
+                                          LocalMusicPage(
+                                            studio: widget.studio,
+                                            embedded: false,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ],
@@ -827,7 +843,12 @@ class _PlayerSheetState extends State<PlayerSheet> {
     builder: (context, child) {
       final studio = widget.studio, track = studio.current;
       if (track == null) return const SizedBox.shrink();
+      studio.ensureLikeCount(track);
       final liked = studio.liked(track);
+      final likeCount = studio.likeCount(track);
+      final likeLabel = likeCount != null && likeCount > 0
+          ? formatLikeCount(likeCount)
+          : null;
       return LayoutBuilder(
         builder: (context, box) {
           final touch =
@@ -939,29 +960,28 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   color: palette(context).accent,
                   onTap: () => openSongMv(context, studio, track),
                 ),
-              reveal(
-                context,
-                RoundTool(
-                  key: const ValueKey('player-comments'),
-                  label: '歌曲评论',
-                  icon: CupertinoIcons.text_bubble,
-                  size: 40,
-                  color: palette(context).accent,
-                  onTap: () => openSocial(
-                    context,
-                    SongCommentsPage(studio: studio, song: track),
+              if (!track.isLocal)
+                reveal(
+                  context,
+                  RoundTool(
+                    key: const ValueKey('player-comments'),
+                    label: '歌曲评论',
+                    icon: CupertinoIcons.text_bubble,
+                    size: 40,
+                    color: palette(context).accent,
+                    onTap: () => openSocial(
+                      context,
+                      SongCommentsPage(studio: studio, song: track),
+                    ),
                   ),
+                  axis: Axis.horizontal,
                 ),
-                axis: Axis.horizontal,
-              ),
               VolumeButton(studio: studio, id: 'sheet', size: 40),
-              RoundTool(
+              _SheetLikeButton(
                 key: const ValueKey('sheet-like'),
-                label: liked ? '取消喜欢' : '喜欢这首歌',
-                icon: liked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                size: 40,
+                liked: liked,
+                countText: likeLabel,
                 onTap: () => studio.toggleFavorite(track),
-                color: palette(context).accent,
               ),
             ],
           );
@@ -1111,8 +1131,20 @@ class _PlayerSheetState extends State<PlayerSheet> {
                           child: artist,
                         ),
                         header: header,
-                        tools: tools,
-                        toolsWidth: track.hasMv ? 186.0 : 138.0,
+                        tools: Align(
+                          alignment: Alignment.centerRight,
+                          child: tools,
+                        ),
+                        toolsWidth:
+                            (track.isLocal
+                                ? 90.0
+                                : (track.hasMv ? 186.0 : 138.0)) +
+                            (likeLabel == null
+                                ? 0.0
+                                : (likeLabel.length * 8.0 + 14.0).clamp(
+                                    28.0,
+                                    72.0,
+                                  )),
                         score: TrackLyrics(
                           key: ValueKey(track.id),
                           studio: studio,
@@ -1133,6 +1165,67 @@ class _PlayerSheetState extends State<PlayerSheet> {
       );
     },
   );
+}
+
+class _SheetLikeButton extends StatelessWidget {
+  const _SheetLikeButton({
+    super.key,
+    required this.liked,
+    required this.onTap,
+    this.countText,
+  });
+
+  final bool liked;
+  final String? countText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final label = countText == null
+        ? (liked ? '取消喜欢' : '喜欢这首歌')
+        : '${liked ? '取消喜欢' : '喜欢这首歌'}，$countText';
+    return SpringTap(
+      label: label,
+      selected: liked,
+      radius: 20,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: countText == null ? 0 : 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              softSwap(
+                context,
+                child: Icon(
+                  liked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+                  key: ValueKey(liked),
+                  size: 20,
+                  color: colors.accent,
+                ),
+              ),
+              if (countText != null) ...[
+                const SizedBox(width: 4),
+                Text(
+                  countText!,
+                  key: const ValueKey('sheet-like-count'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: mono(
+                    12,
+                    color: liked ? colors.accent : colors.muted,
+                  ).copyWith(fontWeight: FontWeight.w600),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class VolumeButton extends StatelessWidget {

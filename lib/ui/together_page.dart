@@ -52,6 +52,7 @@ class _TogetherPageState extends State<TogetherPage> {
           song = widget.studio.current;
       return FeatureFrame(
         name: '一起听',
+        player: widget.studio,
         trailing: RoundTool(
           label: '刷新房间',
           icon: CupertinoIcons.refresh,
@@ -60,7 +61,12 @@ class _TogetherPageState extends State<TogetherPage> {
               : () => act(owner == null ? model.start : model.refresh),
         ),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            detailClearance(widget.studio.current != null),
+          ),
           children: [
             Center(
               child: ConstrainedBox(

@@ -71,11 +71,23 @@ Future<Json?> readLibrary(
       });
     case NeteaseEndpoint.playlistDetail:
     case NeteaseEndpoint.playlistTrackAll:
-      if (id != LocalMusicLibrary.all && id != LocalMusicLibrary.favorites) {
+      List<LocalTrack> tracks;
+      String playlistName;
+      if (id == LocalMusicLibrary.all || id == LocalMusicLibrary.favorites) {
+        final liked = id == LocalMusicLibrary.favorites;
+        tracks = await library.tracks(favoritesOnly: liked);
+        playlistName = liked ? '我喜欢' : '本地音乐';
+      } else if (id.startsWith('local:playlist:')) {
+        final pid = id.substring('local:playlist:'.length);
+        final list = (await library.playlists())
+            .where((item) => item.pid == pid)
+            .firstOrNull;
+        if (list == null) return failure(404, '本地歌单不存在');
+        tracks = await library.playlistTracks(pid);
+        playlistName = list.name;
+      } else {
         return null;
       }
-      final liked = id == LocalMusicLibrary.favorites;
-      final tracks = await library.tracks(favoritesOnly: liked);
       if (endpoint == NeteaseEndpoint.playlistTrackAll) {
         return answer({
           'code': 200,
@@ -86,7 +98,7 @@ Future<Json?> readLibrary(
         'code': 200,
         'playlist': {
           'id': id,
-          'name': liked ? '我喜欢' : '本地音乐',
+          'name': playlistName,
           'trackCount': tracks.length,
           'trackIds': tracks.map((track) => {'id': track.id}).toList(),
           'tracks': tracks.map((track) => track.song).toList(),

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../library/fx_audio.dart';
+import '../library/local_music_library.dart';
 import '../library/local_player.dart';
 import '../features/social.dart';
 import 'accounts.dart';
@@ -190,6 +191,29 @@ class StudioController extends ChangeNotifier {
     if (_closed) return;
     _library = null;
     libraryRevision.value++;
+  }
+
+  /// 本机曲库；仅在底层为 NativeStudio 且已挂载时可用。
+  LocalMusicLibrary? get localLibrary =>
+      backend is NativeStudio ? (backend as NativeStudio).localLibrary : null;
+
+  /// 本地曲库或本地歌单集合发生变化后调用，复用云端歌单刷新信号。
+  void localLibraryChanged() {
+    unawaited(refreshLocalFavorites());
+    refreshLibrary();
+  }
+
+  Future<void> refreshLocalFavorites() async {
+    final library = localLibrary;
+    if (library == null || _closed) return;
+    try {
+      localFavoriteIds = {
+        for (final track in await library.tracks(favoritesOnly: true)) track.id,
+      };
+    } catch (_) {
+      return;
+    }
+    if (!_closed) _changed();
   }
 
   void refreshAccount({bool syncAccounts = true}) {
@@ -444,6 +468,7 @@ class StudioController extends ChangeNotifier {
   final _events = <StreamSubscription<dynamic>>[];
   List<StudioTrack> queue = [];
   Set<String> cloudFavoriteIds = {};
+  Set<String> localFavoriteIds = {};
   StudioTrack? current;
   PlaybackPhase phase = PlaybackPhase.stopped;
   bool ready = false, _closed = false;
@@ -504,7 +529,41 @@ class StudioController extends ChangeNotifier {
       rethrow;
     }
   });
-  bool liked(StudioTrack track) => cloudFavoriteIds.contains(track.id);
+  bool liked(StudioTrack track) =>
+      cloudFavoriteIds.contains(track.id) ||
+      localFavoriteIds.contains(track.id);
+  final Map<String, int> _likeCounts = {};
+  final Set<String> _likeCountPending = {};
+  int? likeCount(StudioTrack track) =>
+      track.isLocal ? null : _likeCounts[track.id];
+
+  void ensureLikeCount(StudioTrack track) {
+    if (_closed ||
+        track.isLocal ||
+        _likeCounts.containsKey(track.id) ||
+        !_likeCountPending.add(track.id)) {
+      return;
+    }
+    unawaited(_fetchLikeCount(track));
+  }
+
+  Future<void> _fetchLikeCount(StudioTrack track) async {
+    try {
+      final count = await SocialApi(backend.runFeature).songRedCount(
+        track.remoteId,
+      );
+      if (_closed || count == null) return;
+      if (_likeCounts.length >= 200) {
+        _likeCounts.remove(_likeCounts.keys.first);
+      }
+      _likeCounts[track.id] = count;
+      _changed();
+    } catch (_) {
+      // Silently ignore unavailable red-heart counts (e.g. offline/tests).
+    } finally {
+      _likeCountPending.remove(track.id);
+    }
+  }
   int _likesRevision = 0, _likeEdits = 0;
   int get accountRevision => _likesRevision;
   Future<bool>? _likeSync;
@@ -613,6 +672,7 @@ class StudioController extends ChangeNotifier {
       unawaited(together.start());
     }
     unawaited(_syncLikes());
+    unawaited(refreshLocalFavorites());
     _prefetchSpatial();
     _changed();
   }
@@ -620,7 +680,26 @@ class StudioController extends ChangeNotifier {
   Future<void> toggleFavorite(StudioTrack track) {
     final revision = _likesRevision;
     return _writes = _writes.then((_) async {
-      if (_closed || revision != _likesRevision) return;
+      if (_closed) return;
+      if (track.isLocal) {
+        try {
+          final next = !liked(track);
+          await backend.favorite(track, next);
+          if (_closed) return;
+          if (next) {
+            localFavoriteIds.add(track.id);
+          } else {
+            localFavoriteIds.remove(track.id);
+          }
+          _changed();
+        } on StudioError catch (error) {
+          _say(error.message);
+        } catch (_) {
+          _say('未能保存收藏');
+        }
+        return;
+      }
+      if (revision != _likesRevision) return;
       try {
         if (!await _syncLikes()) throw const StudioError('未能读取喜欢列表，请重试');
         if (_closed || revision != _likesRevision) return;
@@ -631,6 +710,9 @@ class StudioController extends ChangeNotifier {
           cloudFavoriteIds.add(track.id);
         } else {
           cloudFavoriteIds.remove(track.id);
+        }
+        if (_likeCounts[track.id] case final count?) {
+          _likeCounts[track.id] = (count + (next ? 1 : -1)).clamp(0, 1 << 52);
         }
         ++_likeEdits;
         _changed();
@@ -721,7 +803,7 @@ class StudioController extends ChangeNotifier {
         timeline.value = (position: resumeAt, total: track.duration);
       }
       _checkpoint = timeline.value.position.inSeconds ~/ 5;
-      if (!continuation) {
+      if (!continuation && !track.isLocal) {
         _backgroundTasks = Future.wait<void>([
           _backgroundTasks,
           _recordPlay(track.remoteId, account),

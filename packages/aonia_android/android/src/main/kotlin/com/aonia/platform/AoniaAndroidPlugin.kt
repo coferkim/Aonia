@@ -37,9 +37,9 @@ class AoniaAndroidPlugin : FlutterPlugin, ActivityAware, EventChannel.StreamHand
         fxChannel.setMethodCallHandler(player)
         fxEvents = EventChannel(binding.binaryMessenger, "aonia/fx-player-events")
         fxEvents.setStreamHandler(player)
-        val mv = AndroidMvPlayer()
-        mvPlayer = mv
         mvChannel = MethodChannel(binding.binaryMessenger, "aonia/mv-player")
+        val mv = AndroidMvPlayer(mvChannel)
+        mvPlayer = mv
         mvChannel.setMethodCallHandler(mv)
         network = MethodChannel(binding.binaryMessenger, "aonia/network")
         network.setMethodCallHandler { call, result ->

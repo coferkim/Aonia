@@ -22,10 +22,12 @@ class RecommendationPage extends StatefulWidget {
     required this.studio,
     this.onOpenFm,
     this.showHeading = true,
+    this.revealSignal = 0,
   });
   final StudioController studio;
   final bool showHeading;
   final VoidCallback? onOpenFm;
+  final int revealSignal;
   @override
   State<RecommendationPage> createState() => _RecommendationPageState();
 }
@@ -174,6 +176,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
                   studio: studio,
                   artwork: result.data?.items ?? const [],
                   busy: startingFm,
+                  revealSignal: widget.revealSignal,
                   onOpen: widget.onOpenFm ?? startFm,
                   onPlay: startFm,
                 ),
@@ -285,6 +288,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
                     context,
                     FeatureFrame(
                       name: '推荐歌单',
+                      player: studio,
                       child: CloudDiscoveryPage(studio: studio),
                     ),
                   ),
@@ -431,21 +435,26 @@ class _PlaylistShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final api = SocialApi(studio.backend.runFeature);
-    return CoverShelf<SocialPlaylist>(
-      bottom: onOpen == null ? 24 : dockClearance(studio.current != null),
-      read: () => charts ? api.charts() : api.recommendations(),
-      empty: charts ? '暂无排行榜' : '暂无推荐歌单',
-      tile: (list, index) => ShelfTile(
-        key: ValueKey('online-playlist-${list.id}'),
-        name: list.name,
-        image: list.cover,
-        caption: list.count > 0 ? '${list.count} 首' : '',
-        onOpen: onOpen != null
-            ? () => onOpen!(list)
-            : () => openSocial(
-                context,
-                SocialPlaylistPage(studio: studio, playlist: list),
-              ),
+    return ListenableBuilder(
+      listenable: studio,
+      builder: (context, _) => CoverShelf<SocialPlaylist>(
+        bottom: onOpen == null
+            ? detailClearance(studio.current != null)
+            : dockClearance(studio.current != null),
+        read: () => charts ? api.charts() : api.recommendations(),
+        empty: charts ? '暂无排行榜' : '暂无推荐歌单',
+        tile: (list, index) => ShelfTile(
+          key: ValueKey('online-playlist-${list.id}'),
+          name: list.name,
+          image: list.cover,
+          caption: list.count > 0 ? '${list.count} 首' : '',
+          onOpen: onOpen != null
+              ? () => onOpen!(list)
+              : () => openSocial(
+                  context,
+                  SocialPlaylistPage(studio: studio, playlist: list),
+                ),
+        ),
       ),
     );
   }

@@ -31,6 +31,7 @@ class AppearancePage extends StatelessWidget {
 
     return FeatureFrame(
       name: '设置',
+      player: studio,
       maxWidth: 1152,
       child: LayoutBuilder(
         builder: (context, bounds) => ListView(
@@ -39,7 +40,7 @@ class AppearancePage extends StatelessWidget {
             bounds.maxWidth < 540 ? 16 : 26,
             8,
             bounds.maxWidth < 540 ? 16 : 26,
-            32,
+            detailClearance(studio?.current != null),
           ),
           children: [
             _SettingsSection(

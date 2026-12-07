@@ -148,6 +148,41 @@ class _FeatureFrameState extends State<FeatureFrame> {
   }
 }
 
+/// Non-overlapping floating-style MiniPlayer slot for pages with a bottom
+/// text composer (such as private-message chat or comment threads).
+/// Automatically hides while the on-screen keyboard is open.
+class DockedMiniPlayer extends StatelessWidget {
+  const DockedMiniPlayer({super.key, required this.studio});
+  final StudioController studio;
+
+  @override
+  Widget build(BuildContext context) {
+    final scene = SceneScope.maybeOf(context);
+    return ListenableBuilder(
+      listenable: studio,
+      builder: (context, _) {
+        final visible =
+            studio.current != null &&
+            MediaQuery.viewInsetsOf(context).bottom == 0;
+        return reveal(
+          context,
+          !visible
+              ? null
+              : Padding(
+                  key: const ValueKey('detail-miniplayer'),
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                  child: MiniPlayer(
+                    studio: studio,
+                    scene: scene,
+                    onOpen: () => openPlayer(context, studio, scene: scene),
+                  ),
+                ),
+        );
+      },
+    );
+  }
+}
+
 Future<bool> confirmFeature(
   BuildContext context,
   String name, {

@@ -16,6 +16,7 @@ import 'cover_shelf.dart';
 import 'feature_account.dart';
 import 'feature_layout.dart';
 import 'listening_archive.dart';
+import 'local_music_page.dart';
 import 'profile_card.dart';
 import 'playlist_page.dart';
 import 'social_messages.dart';
@@ -226,6 +227,21 @@ class _ProfilePageState extends State<ProfilePage> {
                       if (mounted) reload();
                     },
                   ),
+                  if (widget.studio.localLibrary != null) ...[
+                    const SizedBox(height: 14),
+                    ActionPill(
+                      '本地音乐',
+                      key: const ValueKey('profile-guest-local-music'),
+                      icon: CupertinoIcons.folder,
+                      onTap: () => openSocial(
+                        context,
+                        LocalMusicPage(
+                          studio: widget.studio,
+                          embedded: false,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -280,33 +296,40 @@ class _ProfilePageState extends State<ProfilePage> {
                           context,
                           FeatureFrame(
                             name: followers ? '粉丝' : '关注',
-                            child: SocialFeed<SocialUser>(
-                              load: (offset, _) => api.connections(
-                                user.id,
-                                offset,
-                                followers: followers,
-                              ),
-                              identity: (person) => person.id,
-                              empty: followers ? '暂无可见粉丝' : '暂无可见关注',
-                              loading: const TrackListSkeleton(
-                                count: 6,
-                                avatarCircle: true,
-                                showActions: false,
-                              ),
-                              loadingMore: const TrackListSkeleton(
-                                count: 2,
-                                avatarCircle: true,
-                                showActions: false,
-                              ),
-                              row: (person, _) => StudioRow(
-                                title: person.name,
-                                detail: person.signature,
-                                leading: SocialImage(person.avatar),
-                                onTap: () => openSocial(
-                                  context,
-                                  ProfilePage(
-                                    studio: widget.studio,
-                                    peer: person,
+                            player: widget.studio,
+                            child: ListenableBuilder(
+                              listenable: widget.studio,
+                              builder: (context, _) => SocialFeed<SocialUser>(
+                                bottom: detailClearance(
+                                  widget.studio.current != null,
+                                ),
+                                load: (offset, _) => api.connections(
+                                  user.id,
+                                  offset,
+                                  followers: followers,
+                                ),
+                                identity: (person) => person.id,
+                                empty: followers ? '暂无可见粉丝' : '暂无可见关注',
+                                loading: const TrackListSkeleton(
+                                  count: 6,
+                                  avatarCircle: true,
+                                  showActions: false,
+                                ),
+                                loadingMore: const TrackListSkeleton(
+                                  count: 2,
+                                  avatarCircle: true,
+                                  showActions: false,
+                                ),
+                                row: (person, _) => StudioRow(
+                                  title: person.name,
+                                  detail: person.signature,
+                                  leading: SocialImage(person.avatar),
+                                  onTap: () => openSocial(
+                                    context,
+                                    ProfilePage(
+                                      studio: widget.studio,
+                                      peer: person,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -369,6 +392,20 @@ class _ProfilePageState extends State<ProfilePage> {
                               );
                               if (mounted) reload();
                             },
+                          ),
+                        if (widget.peer == null &&
+                            widget.studio.localLibrary != null)
+                          ActionPill(
+                            '本地音乐',
+                            key: const ValueKey('profile-local-music'),
+                            icon: CupertinoIcons.folder,
+                            onTap: () => openSocial(
+                              context,
+                              LocalMusicPage(
+                                studio: widget.studio,
+                                embedded: false,
+                              ),
+                            ),
                           ),
                         if (widget.peer != null)
                           FutureBuilder<SocialUser?>(

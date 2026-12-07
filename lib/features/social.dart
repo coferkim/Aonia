@@ -86,8 +86,11 @@ class SocialPlaylist {
   final int special;
   final int privacy;
   bool get isPrivate => privacy != 0;
-  bool writableBy(String? uid) => uid != null && owner == uid;
+  bool get isLocal => id.startsWith('local:');
+  bool writableBy(String? uid) => isLocal || (uid != null && owner == uid);
   bool deletableBy(String? uid) => writableBy(uid) && special == 0;
+  static SocialPlaylist local(String id, String name, int count) =>
+      SocialPlaylist(id, name, null, count, owner: 'local');
   final String? cover;
   final int count;
   static SocialPlaylist? parse(dynamic raw) {
@@ -526,6 +529,20 @@ class SocialApi {
     });
   }
 
+  Future<int?> songRedCount(String song) async {
+    if (socialId(song) == null) return null;
+    final body = await _body(NeteaseEndpoint.songRedCount, {'id': song});
+    final data = _map(body['data']);
+    final raw = data['count'] ?? body['count'];
+    if (raw is int) return raw < 0 ? 0 : raw;
+    if (raw is num) return raw < 0 ? 0 : raw.toInt();
+    if (raw is String) {
+      final parsed = int.tryParse(raw.trim());
+      if (parsed != null) return parsed < 0 ? 0 : parsed;
+    }
+    return null;
+  }
+
   Future<SocialPage<StudioTrack>> songs(String id, int offset) async {
     final raw = _list(
       (await _body(NeteaseEndpoint.playlistTrackAll, {
@@ -545,6 +562,7 @@ class SocialApi {
     String uid,
     Iterable<StudioTrack> songs,
   ) async {
+    if (playlist.isLocal) throw const FeatureFailure('请在本地歌单中操作');
     if (!playlist.writableBy(uid)) {
       throw const FeatureFailure('不能修改此歌单');
     }

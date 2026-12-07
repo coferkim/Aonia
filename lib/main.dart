@@ -25,6 +25,7 @@ import 'ui/playlist_tools.dart';
 import 'ui/room_destination.dart';
 import 'ui/sidebar_chrome.dart';
 import 'ui/listening_shelves_page.dart';
+import 'ui/local_music_page.dart';
 import 'ui/window_chrome.dart';
 import 'ui/floating_player.dart';
 import 'ui/playback_shortcuts.dart';
@@ -178,6 +179,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
   bool _failed = false;
   RoomDestination _page = RoomDestination.recommend;
   int _searchRequest = 0;
+  int _recommendReveal = 0;
   bool _focusSearch = false;
   int _notice = 0, _accountRevision = 0;
   Timer? _timer;
@@ -290,6 +292,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
         _page = page;
         _focusSearch = focusSearch;
         if (focusSearch) _searchRequest++;
+        if (page == RoomDestination.recommend) _recommendReveal++;
         _collection = null;
         _librarySelection = false;
       });
@@ -346,9 +349,9 @@ class _ListeningRoomState extends State<_ListeningRoom>
                     curve: cleanEase,
                     builder: (context, morph, _) {
                       final railWidth = sidebarWidth(size.width);
-                      final railHeight = (size.height * .34).clamp(
-                        164.0,
-                        222.0,
+                      final railHeight = (size.height * .36).clamp(
+                        188.0,
+                        40.0 * RoomDestination.desktop.length + 22.0,
                       );
                       final brandInCaption = BrandInCaption.of(context);
                       final brandSpace = brandInCaption ? 0.0 : 44.0;
@@ -455,6 +458,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                         studio.accountRevision,
                                                       ),
                                                       studio: studio,
+                                                      revealSignal:
+                                                          _recommendReveal,
                                                       onOpenFm: desktop
                                                           ? () => _select(
                                                               RoomDestination
@@ -463,6 +468,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                           : () => _push(
                                                               FeatureFrame(
                                                                 name: '个人心动',
+                                                                player: studio,
                                                                 child: ListeningShelvesPage(
                                                                   destination:
                                                                       RoomDestination
@@ -476,6 +482,16 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                                 ),
                                                               ),
                                                             ),
+                                                      showHeading:
+                                                          !desktopItems,
+                                                    ),
+                                                  RoomDestination.local =>
+                                                    LocalMusicPage(
+                                                      key: ValueKey(
+                                                        'local-${studio.accountRevision}',
+                                                      ),
+                                                      studio: studio,
+                                                      embedded: true,
                                                       showHeading:
                                                           !desktopItems,
                                                     ),

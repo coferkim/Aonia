@@ -211,6 +211,7 @@ class _CommentDiscussionState extends State<CommentDiscussion> {
             ),
           ),
         ),
+        DockedMiniPlayer(studio: widget.studio),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
           child: FrostedSurface(
@@ -448,7 +449,7 @@ class _CommentTileState extends State<CommentTile> {
                     const Spacer(),
                     SpringTap(
                       key: ValueKey('like-${item.id}'),
-                      label: '${liked ? '已赞' : '赞'}，$count',
+                      label: '${liked ? '已赞' : '赞'}，${formatLikeCount(count)}',
                       selected: liked,
                       onTap: widget.onLike == null || busy ? null : like,
                       hint: false,
@@ -469,7 +470,7 @@ class _CommentTileState extends State<CommentTile> {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '$count',
+                              formatLikeCount(count),
                               style: mono(12, color: colors.muted),
                             ),
                           ],

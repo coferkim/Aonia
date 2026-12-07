@@ -73,6 +73,7 @@ extension PlaylistLibrary on SocialApi {
   }
 
   Future<void> deleteList(SocialPlaylist list, String uid) async {
+    if (list.isLocal) throw const FeatureFailure('请在本地歌单中操作');
     if (!list.deletableBy(uid)) throw const FeatureFailure('不能删除此歌单');
     await _body(NeteaseEndpoint.playlistDelete, {'id': list.id});
   }
@@ -90,6 +91,25 @@ extension PlaylistLibrary on SocialApi {
   }
 
   Future<PlaylistContents> openPlaylist(SocialPlaylist source) async {
+    if (source.isLocal) {
+      final raw = _map(
+        (await _body(NeteaseEndpoint.playlistDetail, {
+          'id': source.id,
+        }))['playlist'],
+      );
+      final tracks = [
+        for (final song in _list(raw['tracks']).map(StudioTrack.fromCloud))
+          ?song,
+      ];
+      return (
+        list: SocialPlaylist.local(
+          _text(raw['id']).isEmpty ? source.id : _text(raw['id']),
+          _text(raw['name']).isEmpty ? source.name : _text(raw['name']),
+          tracks.length,
+        ),
+        tracks: tracks,
+      );
+    }
     final body = await _body(NeteaseEndpoint.playlistDetail, {'id': source.id});
     final raw = _map(body['playlist']);
     final detail = SocialPlaylist.parse(raw);
@@ -178,6 +198,7 @@ extension PlaylistLibrary on SocialApi {
     String uid,
     StudioTrack song,
   ) async {
+    if (list.isLocal) throw const FeatureFailure('请在本地歌单中操作');
     if (!list.writableBy(uid)) throw const FeatureFailure('不能修改此歌单');
     await _body(NeteaseEndpoint.playlistTracks, {
       'pid': list.id,

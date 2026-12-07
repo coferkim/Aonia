@@ -155,53 +155,62 @@ class _RecognitionPageState extends State<RecognitionPage> {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '听歌识曲',
-    child: ListView(
-      padding: const EdgeInsets.fromLTRB(22, 28, 22, 32),
-      children: [
-        Center(
-          child: AnimatedScale(
-            scale: stage == '正在聆听…' ? 1.09 : 1,
-            duration: motionTime(context, 270),
-            curve: cleanEase,
-            child: RoundTool(
-              key: const ValueKey('recognize-start'),
-              label: stage == null ? '开始识别' : '取消识别',
-              size: 80,
-              iconSize: 34,
-              fill: palette(context).accentWash,
-              color: palette(context).accent,
-              icon: stage == null
-                  ? CupertinoIcons.waveform
-                  : CupertinoIcons.stop_fill,
-              onTap: stage == null ? start : () => setState(cancel),
+    player: widget.studio,
+    child: ListenableBuilder(
+      listenable: widget.studio,
+      builder: (context, _) => ListView(
+        padding: EdgeInsets.fromLTRB(
+          22,
+          28,
+          22,
+          detailClearance(widget.studio.current != null),
+        ),
+        children: [
+          Center(
+            child: AnimatedScale(
+              scale: stage == '正在聆听…' ? 1.09 : 1,
+              duration: motionTime(context, 270),
+              curve: cleanEase,
+              child: RoundTool(
+                key: const ValueKey('recognize-start'),
+                label: stage == null ? '开始识别' : '取消识别',
+                size: 80,
+                iconSize: 34,
+                fill: palette(context).accentWash,
+                color: palette(context).accent,
+                icon: stage == null
+                    ? CupertinoIcons.waveform
+                    : CupertinoIcons.stop_fill,
+                onTap: stage == null ? start : () => setState(cancel),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 18),
-        Center(
-          child: Text(
-            stage ?? message ?? '识别设备正在播放的音乐',
-            textAlign: TextAlign.center,
-            style: type(16),
+          const SizedBox(height: 18),
+          Center(
+            child: Text(
+              stage ?? message ?? '识别设备正在播放的音乐',
+              textAlign: TextAlign.center,
+              style: type(16),
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
-        Center(
-          child: Text(
-            '最多采集 $captureSeconds 秒设备音频，仅发送指纹',
-            style: type(13, color: palette(context).muted),
+          const SizedBox(height: 6),
+          Center(
+            child: Text(
+              '最多采集 $captureSeconds 秒设备音频，仅发送指纹',
+              style: type(13, color: palette(context).muted),
+            ),
           ),
-        ),
-        const SizedBox(height: 20),
-        for (final (index, track) in songs.indexed)
-          TrackRow(
-            track: track,
-            order: index,
-            studio: widget.studio,
-            playlist: songs,
-            onlineArt: true,
-          ),
-      ],
+          const SizedBox(height: 20),
+          for (final (index, track) in songs.indexed)
+            TrackRow(
+              track: track,
+              order: index,
+              studio: widget.studio,
+              playlist: songs,
+              onlineArt: true,
+            ),
+        ],
+      ),
     ),
   );
 }

@@ -7,16 +7,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 
-import '../studio/audio_fx.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'album_backdrop.dart';
-import 'audio_fx.dart';
 import 'appearance.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
 import 'artist_page.dart';
-import 'glass_popover.dart';
 import 'lyric_view.dart';
 import 'mv_player.dart';
 import 'player_ambience.dart';
@@ -195,22 +192,6 @@ class _FullPlayerState extends State<_FullPlayer> {
                   size: compactChrome ? 38 : 44,
                   fill: headingButtonFill,
                   onTap: () => openSongMv(context, studio, track),
-                ),
-                SizedBox(width: compactChrome ? 8 : 10),
-              ],
-              if (studio.supportsAudioFx) ...[
-                ListenableBuilder(
-                  listenable: studio,
-                  builder: (button, _) => RoundTool(
-                    key: const ValueKey('audio-fx'),
-                    label: '音效：${audioFxLabel(studio.fxPreset)}',
-                    icon: CupertinoIcons.hifispeaker,
-                    iconSize: compactChrome ? 20 : 22,
-                    size: compactChrome ? 38 : 44,
-                    fill: headingButtonFill,
-                    selected: studio.fxPreset != 0,
-                    onTap: () => pickAudioFx(button, studio, anchorRect(button)),
-                  ),
                 ),
                 SizedBox(width: compactChrome ? 8 : 10),
               ],

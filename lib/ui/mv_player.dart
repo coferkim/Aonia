@@ -102,7 +102,7 @@ class _MvBridge {
     _dark = dark;
     final token = ++_serial;
 
-    if (Platform.isWindows) {
+    if (Platform.isWindows || Platform.isAndroid) {
       try {
         await mvPlayerChannel.invokeMethod('open', {
           'mvId': mvId,
@@ -149,7 +149,7 @@ class _MvBridge {
     } catch (error) {
       if (token != _serial) return true;
       final message = _errorMessage(error);
-      if (Platform.isWindows) {
+      if (Platform.isWindows || Platform.isAndroid) {
         try {
           await mvPlayerChannel.invokeMethod('setError', {'message': message});
           return true;

@@ -20,6 +20,14 @@ const cleanEase = Cubic(.23, 1, .32, 1);
 const stateEase = Curves.easeInOutSine;
 const stateDuration = 220;
 const clear = Color(0x00000000), white = Color(0xffffffff);
+
+/// Formats a like / red-heart count: exact integer under 10,000,
+/// and compact `Nw+` (e.g. `46w+`, `100w+`) at or above 10,000.
+String formatLikeCount(int count) {
+  if (count <= 0) return '0';
+  if (count < 10000) return '$count';
+  return '${count ~/ 10000}w+';
+}
 const systemFallback = [
   'PingFang SC',
   'Microsoft YaHei',

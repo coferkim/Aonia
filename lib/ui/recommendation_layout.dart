@@ -7,19 +7,78 @@ class _PersonalMixCard extends StatefulWidget {
     required this.busy,
     required this.onOpen,
     required this.onPlay,
+    this.revealSignal = 0,
   });
 
   final StudioController studio;
   final List<StudioTrack> artwork;
   final bool busy;
   final VoidCallback onOpen, onPlay;
+  final int revealSignal;
 
   @override
   State<_PersonalMixCard> createState() => _PersonalMixCardState();
 }
 
-class _PersonalMixCardState extends State<_PersonalMixCard> {
+class _PersonalMixCardState extends State<_PersonalMixCard>
+    with SingleTickerProviderStateMixin {
   bool _hovered = false;
+  bool _hadEntries = false;
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 620),
+  );
+
+  List<StudioTrack> _resolveEntries() {
+    final studio = widget.studio;
+    final current = studio.privateFm ? studio.current : null;
+    return <StudioTrack>[
+      ?current,
+      ...widget.artwork.where((song) => song.id != current?.id),
+    ].take(3).toList(growable: false);
+  }
+
+  void _triggerEntrance() {
+    if (!mounted) return;
+    if (quiet(context)) {
+      _entrance.value = 1;
+      return;
+    }
+    _entrance.forward(from: 0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _hadEntries = _resolveEntries().isNotEmpty;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _hadEntries) _triggerEntrance();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _PersonalMixCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final hasEntries = _resolveEntries().isNotEmpty;
+    if (widget.revealSignal != oldWidget.revealSignal) {
+      _hadEntries = hasEntries;
+      if (hasEntries) _triggerEntrance();
+      return;
+    }
+    if (!_hadEntries && hasEntries) {
+      _hadEntries = true;
+      _triggerEntrance();
+    } else if (!hasEntries) {
+      _hadEntries = false;
+      _entrance.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _entrance.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,10 +86,7 @@ class _PersonalMixCardState extends State<_PersonalMixCard> {
     final colors = palette(context);
     final current = studio.privateFm ? studio.current : null;
     final playing = current != null && studio.playing;
-    final entries = <StudioTrack>[
-      ?current,
-      ...widget.artwork.where((song) => song.id != current?.id),
-    ].take(3).toList(growable: false);
+    final entries = _resolveEntries();
     final base = Color.lerp(const Color(0xff21232a), colors.accent, .10)!;
     const text = Color(0xfff9f9fb), muted = Color(0xffe0e0e7);
     return LayoutBuilder(
@@ -79,6 +135,7 @@ class _PersonalMixCardState extends State<_PersonalMixCard> {
                                 studio: studio,
                                 background: base,
                                 hovered: _hovered,
+                                entrance: _entrance,
                               ),
                             ),
                           ),
@@ -158,12 +215,14 @@ class _MixSleeves extends StatelessWidget {
     required this.studio,
     required this.background,
     required this.hovered,
+    required this.entrance,
   });
 
   final List<StudioTrack> tracks;
   final StudioController studio;
   final Color background;
   final bool hovered;
+  final Animation<double> entrance;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -197,67 +256,102 @@ class _MixSleeves extends StatelessWidget {
             ),
           ),
       ];
-      return TweenAnimationBuilder<double>(
-        tween: Tween(end: hovered ? 1 : 0),
-        duration: motionTime(context, 340),
-        curve: cleanEase,
-        builder: (context, spread, _) {
-          final leading = wide
-              ? width * lerpDouble(.56, .46, spread)!
-              : width * lerpDouble(.62, .54, spread)!;
-          final step =
-              edge *
-              (wide
-                  ? lerpDouble(.44, .84, spread)!
-                  : lerpDouble(.24, .44, spread)!);
-          final drop = lerpDouble(4, 7, spread)!;
-          const restingAngles = [-.08, .02, .12];
-          const openAngles = [-.15, .04, .22];
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              if (tracks.isEmpty)
-                Align(
-                  alignment: const Alignment(.70, 0),
-                  child: Icon(
-                    CupertinoIcons.music_albums,
-                    size: edge * .72,
-                    color: white.withValues(alpha: .24),
+      return AnimatedBuilder(
+        animation: entrance,
+        builder: (context, _) => TweenAnimationBuilder<double>(
+          tween: Tween(end: hovered ? 1 : 0),
+          duration: motionTime(context, 340),
+          curve: cleanEase,
+          builder: (context, spread, _) {
+            final leading = wide
+                ? width * lerpDouble(.56, .46, spread)!
+                : width * lerpDouble(.52, .46, spread)!;
+            final step =
+                edge *
+                (wide
+                    ? lerpDouble(.44, .84, spread)!
+                    : lerpDouble(.32, .46, spread)!);
+            final drop = lerpDouble(4, 7, spread)!;
+            final collapsedLeft = wide ? width * .66 : width * .64;
+            final restingAngles = wide
+                ? const [-.08, .02, .12]
+                : const [-.10, .02, .14];
+            final openAngles = wide
+                ? const [-.15, .04, .22]
+                : const [-.16, .04, .22];
+            const unfoldCurve = Cubic(0.18, 1.05, 0.32, 1.0);
+            final progress = quiet(context) ? 1.0 : entrance.value;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (tracks.isEmpty)
+                  Align(
+                    alignment: const Alignment(.70, 0),
+                    child: Icon(
+                      CupertinoIcons.music_albums,
+                      size: edge * .72,
+                      color: white.withValues(alpha: .24),
+                    ),
+                  ),
+                for (var index = tracks.length - 1; index >= 0; index--)
+                  Builder(
+                    builder: (context) {
+                      final delay = index * 0.08;
+                      final localT = ((progress - delay) / (1 - delay)).clamp(
+                        0.0,
+                        1.0,
+                      );
+                      final unfold = unfoldCurve.transform(localT);
+                      final targetLeft = leading + step * index;
+                      final left = lerpDouble(collapsedLeft, targetLeft, unfold)!;
+                      final top =
+                          (bounds.maxHeight - edge) * .5 +
+                          index * drop * unfold.clamp(0.0, 1.15);
+                      final targetAngle = lerpDouble(
+                        restingAngles[index],
+                        openAngles[index],
+                        spread,
+                      )!;
+                      final angle = targetAngle * unfold;
+                      final scale = lerpDouble(
+                        0.90 - index * 0.03,
+                        1.0,
+                        unfold.clamp(0.0, 1.0),
+                      )!;
+                      return Positioned(
+                        key: ValueKey('mix-sleeve-$index'),
+                        left: left,
+                        top: top,
+                        child: Transform.scale(
+                          scale: scale,
+                          child: Transform.rotate(
+                            angle: angle,
+                            child: sleeves[index],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        background,
+                        background,
+                        background.withValues(alpha: 0),
+                      ],
+                      stops: [
+                        0,
+                        wide ? .26 : .30,
+                        wide ? lerpDouble(.50, .44, spread)! : .66,
+                      ],
+                    ),
                   ),
                 ),
-              for (var index = tracks.length - 1; index >= 0; index--)
-                Positioned(
-                  key: ValueKey('mix-sleeve-$index'),
-                  left: leading + step * index,
-                  top: (bounds.maxHeight - edge) * .5 + index * drop,
-                  child: Transform.rotate(
-                    angle: lerpDouble(
-                      restingAngles[index],
-                      openAngles[index],
-                      spread,
-                    )!,
-                    child: sleeves[index],
-                  ),
-                ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      background,
-                      background,
-                      background.withValues(alpha: 0),
-                    ],
-                    stops: [
-                      0,
-                      wide ? .26 : .32,
-                      wide ? lerpDouble(.50, .44, spread)! : .72,
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       );
     },
   );

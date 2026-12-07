@@ -306,8 +306,9 @@ class TrackRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              RoundTool(
-                key: ValueKey('comments-${track.id}'),
+              if (!track.isLocal)
+                RoundTool(
+                  key: ValueKey('comments-${track.id}'),
                 label: '歌曲评论',
                 icon: CupertinoIcons.text_bubble,
                 iconSize: compactActions ? 16 : 18,

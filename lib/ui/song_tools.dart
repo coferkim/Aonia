@@ -58,18 +58,20 @@ Future<void> songTools(
             compact: true,
           ),
         if (playbackOptions) ...[
-          MenuLine(
-            '歌曲百科',
-            CupertinoIcons.book,
-            () => Navigator.pop(context, 'wiki'),
-            compact: true,
-          ),
-          MenuLine(
-            '播放音质 · ${qualityLabel(studio.streamLevel ?? studio.quality)}${studio.trial ? '（试听）' : ''}',
-            CupertinoIcons.waveform,
-            () => Navigator.pop(context, 'quality'),
-            compact: true,
-          ),
+          if (!track.isLocal) ...[
+            MenuLine(
+              '歌曲百科',
+              CupertinoIcons.book,
+              () => Navigator.pop(context, 'wiki'),
+              compact: true,
+            ),
+            MenuLine(
+              '播放音质 · ${qualityLabel(studio.streamLevel ?? studio.quality)}${studio.trial ? '（试听）' : ''}',
+              CupertinoIcons.waveform,
+              () => Navigator.pop(context, 'quality'),
+              compact: true,
+            ),
+          ],
           if (studio.supportsPlaybackRate)
             MenuLine(
               '倍速播放 · ${speedLabel(studio.effectiveSpeed)}',
@@ -91,24 +93,26 @@ Future<void> songTools(
           () => Navigator.pop(context, 'add'),
           compact: true,
         ),
-        MenuLine(
-          '分享给私信好友',
-          CupertinoIcons.paperplane,
-          () => Navigator.pop(context, 'share'),
-          compact: true,
-        ),
-        MenuLine(
-          '复制歌曲链接',
-          CupertinoIcons.link,
-          () => Navigator.pop(context, 'copy'),
-          compact: true,
-        ),
-        MenuLine(
-          '下载歌曲',
-          CupertinoIcons.arrow_down_circle,
-          () => Navigator.pop(context, 'download'),
-          compact: true,
-        ),
+        if (!track.isLocal) ...[
+          MenuLine(
+            '分享给私信好友',
+            CupertinoIcons.paperplane,
+            () => Navigator.pop(context, 'share'),
+            compact: true,
+          ),
+          MenuLine(
+            '复制歌曲链接',
+            CupertinoIcons.link,
+            () => Navigator.pop(context, 'copy'),
+            compact: true,
+          ),
+          MenuLine(
+            '下载歌曲',
+            CupertinoIcons.arrow_down_circle,
+            () => Navigator.pop(context, 'download'),
+            compact: true,
+          ),
+        ],
         if (removal != null)
           MenuLine(
             removal.label,
@@ -128,7 +132,11 @@ Future<void> songTools(
       case 'wiki':
         await openSocial(
           context,
-          SongWikiPage(call: studio.backend.runFeature, song: track),
+          SongWikiPage(
+            call: studio.backend.runFeature,
+            song: track,
+            studio: studio,
+          ),
         );
       case 'remove':
         await removal?.run();

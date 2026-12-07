@@ -205,7 +205,8 @@ class PostRow extends StatelessWidget {
                   children: [
                     SpringTap(
                       key: ValueKey('post-like-${post.id}'),
-                      label: '${post.liked ? '取消点赞' : '点赞'}，${post.likes}',
+                      label:
+                          '${post.liked ? '取消点赞' : '点赞'}，${formatLikeCount(post.likes)}',
                       selected: post.liked,
                       onTap: () async {
                         try {
@@ -239,7 +240,7 @@ class PostRow extends StatelessWidget {
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '${post.likes}',
+                              formatLikeCount(post.likes),
                               style: mono(13, color: colors.muted),
                             ),
                           ],
@@ -313,7 +314,6 @@ class _EventPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '动态详情',
-    player: studio,
     child: CommentDiscussion.event(
       studio: studio,
       post: post,

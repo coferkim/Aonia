@@ -34,6 +34,7 @@ class _ListeningArchiveState extends State<ListeningArchive> {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '听歌档案',
+    player: widget.studio,
     child: ValueListenableBuilder(
       valueListenable: widget.studio.libraryRevision,
       builder: (context, _, _) => account != widget.studio.accountRevision
@@ -53,11 +54,17 @@ class _ListeningArchiveState extends State<ListeningArchive> {
                     context,
                     expand: true,
                     child: switch (mode) {
-                      0 => RecentPlays(
-                        key: ValueKey(widget.owner),
-                        studio: widget.studio,
-                        uid: widget.owner,
-                        dates: true,
+                      0 => ListenableBuilder(
+                        listenable: widget.studio,
+                        builder: (context, _) => RecentPlays(
+                          key: ValueKey(widget.owner),
+                          studio: widget.studio,
+                          uid: widget.owner,
+                          dates: true,
+                          bottom: detailClearance(
+                            widget.studio.current != null,
+                          ),
+                        ),
                       ),
                       _ => _ArchiveSection<List<HeardAlbum>>(
                         key: const ValueKey('record-wall'),
@@ -85,104 +92,118 @@ class _ListeningArchiveState extends State<ListeningArchive> {
                                       MediaQuery.textScalerOf(context)
                                           .scale(34) +
                                       22;
-                                  return GridView.builder(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      20,
-                                      8,
-                                      20,
-                                      24,
-                                    ),
-                                    gridDelegate:
-                                        SliverGridDelegateWithFixedCrossAxisCount(
-                                          crossAxisCount: columns,
-                                          crossAxisSpacing: 12,
-                                          mainAxisSpacing: 12,
-                                          mainAxisExtent: width + caption,
+                                  return ListenableBuilder(
+                                    listenable: widget.studio,
+                                    builder: (context, _) => GridView.builder(
+                                      padding: EdgeInsets.fromLTRB(
+                                        20,
+                                        8,
+                                        20,
+                                        detailClearance(
+                                          widget.studio.current != null,
                                         ),
-                                    itemCount: rows.length,
-                                    itemBuilder: (context, index) {
-                                      final album = rows[index];
-                                      return SpringTap(
-                                        label: '打开专辑 ${album.name}',
-                                        hint: false,
-                                        onTap: () => openSocial(
-                                          context,
-                                          FeatureFrame(
-                                            name: album.name,
-                                            child: _ArchiveSection<List<StudioTrack>>(
-                                              load: () =>
-                                                  api.albumSongs(album.id),
-                                              loading: const TrackListSkeleton(
-                                                count: 8,
-                                                scrollable: true,
-                                                padding: EdgeInsets.all(16),
+                                      ),
+                                      gridDelegate:
+                                          SliverGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: columns,
+                                            crossAxisSpacing: 12,
+                                            mainAxisSpacing: 12,
+                                            mainAxisExtent: width + caption,
+                                          ),
+                                      itemCount: rows.length,
+                                      itemBuilder: (context, index) {
+                                        final album = rows[index];
+                                        return SpringTap(
+                                          label: '打开专辑 ${album.name}',
+                                          hint: false,
+                                          onTap: () => openSocial(
+                                            context,
+                                            FeatureFrame(
+                                              name: album.name,
+                                              player: widget.studio,
+                                              child: _ArchiveSection<List<StudioTrack>>(
+                                                load: () =>
+                                                    api.albumSongs(album.id),
+                                                loading: const TrackListSkeleton(
+                                                  count: 8,
+                                                  scrollable: true,
+                                                  padding: EdgeInsets.all(16),
+                                                ),
+                                                builder: (songs) => songs.isEmpty
+                                                    ? const SocialNotice(
+                                                        '专辑中暂无歌曲',
+                                                      )
+                                                    : ListenableBuilder(
+                                                        listenable: widget.studio,
+                                                        builder: (context, _) =>
+                                                            ListView.builder(
+                                                              padding:
+                                                                  EdgeInsets.fromLTRB(
+                                                                    16,
+                                                                    16,
+                                                                    16,
+                                                                    detailClearance(
+                                                                      widget
+                                                                              .studio
+                                                                              .current !=
+                                                                          null,
+                                                                    ),
+                                                                  ),
+                                                              itemCount:
+                                                                  songs.length,
+                                                              itemBuilder:
+                                                                  (
+                                                                    context,
+                                                                    index,
+                                                                  ) => TrackRow(
+                                                                    track:
+                                                                        songs[index],
+                                                                    order: index,
+                                                                    studio: widget
+                                                                        .studio,
+                                                                    playlist:
+                                                                        songs,
+                                                                    onlineArt:
+                                                                        true,
+                                                                  ),
+                                                            ),
+                                                      ),
                                               ),
-                                              builder: (songs) => songs.isEmpty
-                                                  ? const SocialNotice(
-                                                      '专辑中暂无歌曲',
-                                                    )
-                                                  : ListenableBuilder(
-                                                      listenable: widget.studio,
-                                                      builder: (context, _) =>
-                                                          ListView.builder(
-                                                            padding:
-                                                                const EdgeInsets.all(
-                                                                  16,
-                                                                ),
-                                                            itemCount:
-                                                                songs.length,
-                                                            itemBuilder:
-                                                                (
-                                                                  context,
-                                                                  index,
-                                                                ) => TrackRow(
-                                                                  track:
-                                                                      songs[index],
-                                                                  order: index,
-                                                                  studio: widget
-                                                                      .studio,
-                                                                  playlist:
-                                                                      songs,
-                                                                  onlineArt:
-                                                                      true,
-                                                                ),
-                                                          ),
-                                                    ),
                                             ),
                                           ),
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            SocialImage(
-                                              album.cover,
-                                              size: width,
-                                              person: false,
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              album.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: type(
-                                                15,
-                                                weight: FontWeight.w700,
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              SocialImage(
+                                                album.cover,
+                                                size: width,
+                                                person: false,
                                               ),
-                                            ),
-                                            Text(
-                                              album.artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: type(
-                                                12,
-                                                color: palette(context).muted,
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                album.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type(
+                                                  15,
+                                                  weight: FontWeight.w700,
+                                                ),
                                               ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
+                                              Text(
+                                                album.artist,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: type(
+                                                  12,
+                                                  color: palette(context).muted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   );
                                 },
                               ),
