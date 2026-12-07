@@ -176,10 +176,10 @@ void main() {
       }
     });
 
-    Future<void> flushIo() async {
-      for (var i = 0; i < 6; i++) {
+    Future<void> waitUntil(bool Function() ready) async {
+      for (var i = 0; i < 100 && !ready(); i++) {
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pump();
       }
@@ -191,7 +191,7 @@ void main() {
         home: LocalMusicPage(studio: studio, embedded: false),
       ),
     );
-    await flushIo();
+    await waitUntil(() => find.text('晴天').evaluate().isNotEmpty);
 
     expect(find.text('晴天'), findsOneWidget);
     expect(find.text('1 首歌曲 · 1 张专辑 · 1 位歌手'), findsOneWidget);
@@ -202,7 +202,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(keyed('local-album-叶惠美'), findsOneWidget);
     await tester.tap(keyed('local-album-叶惠美'));
-    await flushIo();
+    await waitUntil(() => find.text('晴天').evaluate().isNotEmpty);
     expect(find.text('晴天'), findsOneWidget);
 
     // Switch to 按歌手 and expand artist + nested album.
@@ -211,39 +211,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(keyed('local-artist-周杰伦'), findsOneWidget);
     await tester.tap(keyed('local-artist-周杰伦'));
-    await flushIo();
+    await waitUntil(
+      () => keyed('local-artist-周杰伦-叶惠美').evaluate().isNotEmpty,
+    );
     expect(keyed('local-artist-周杰伦-叶惠美'), findsOneWidget);
 
     // Toggle local favorite via heart button and verify 我喜欢 tab updates immediately.
     await tester.tap(find.text('全部'));
-    await flushIo();
+    await waitUntil(() => keyed('heart-${track.id}').evaluate().isNotEmpty);
+    await tester.ensureVisible(keyed('heart-${track.id}'));
+    await tester.pump();
     await tester.tap(keyed('heart-${track.id}'));
-    for (var i = 0; i < 30 && !studio.localFavoriteIds.contains(track.id); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await waitUntil(() => studio.localFavoriteIds.contains(track.id));
     expect(studio.localFavoriteIds, contains(track.id));
     await tester.tap(find.text('我喜欢'));
-    await flushIo();
+    await waitUntil(() => find.text('晴天').evaluate().isNotEmpty);
     expect(find.text('晴天'), findsOneWidget);
 
     // Embedded mode must NOT render a duplicate FeatureFrame detail-miniplayer.
+    await tester.ensureVisible(keyed('local-play'));
+    await tester.pump();
     await tester.tap(keyed('local-play'));
-    for (var i = 0; i < 30 && studio.current == null; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await waitUntil(() => studio.current != null);
     expect(studio.current?.id, track.id);
     await tester.pumpWidget(
       CupertinoApp(
         home: LocalMusicPage(studio: studio, embedded: true),
       ),
     );
-    await flushIo();
+    await waitUntil(() => find.text('晴天').evaluate().isNotEmpty);
     expect(keyed('detail-miniplayer'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
