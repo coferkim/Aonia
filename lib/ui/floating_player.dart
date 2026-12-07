@@ -54,6 +54,8 @@ class FloatingBridge {
   final _ready = Completer<bool>();
   late final Future<bool> _opening = _start();
   String? _id, _artPath;
+  LyricRequestKey? _lyricKey;
+  Future<String>? _lyricRequest;
   List<LyricLine> _lines = [];
   int _lastIndex = -1;
   final _cursorClock = Stopwatch()..start();
@@ -130,7 +132,13 @@ class FloatingBridge {
         _changed(document: true);
       case 'dock':
         windowChannel.invokeMethod('raise').ignore();
-        final context = navigator.mounted ? navigator.overlay?.context : null;
+        if (!navigator.mounted) return;
+        final context =
+            navigator.widget.observers
+                .whereType<WindowScrim>()
+                .firstOrNull
+                ?.currentPageContext ??
+            navigator.overlay?.context;
         if (track != null && context != null && context.mounted) {
           unawaited(openPlayer(context, studio, scene: scene));
         }
@@ -159,32 +167,34 @@ class FloatingBridge {
     if (_closed) return;
     final track = studio.current;
     final newTrack = track?.id != _id;
+    final lyricKey = track == null ? null : studio.lyricKeyFor(track);
+    final newLyrics = lyricKey != _lyricKey;
     if (newTrack) {
       _id = track?.id;
-      _lines = [];
       _artPath = null;
-      _loaded = false;
       if (track != null) {
-        studio
-            .lyricsFor(track)
-            .then(
-              (text) {
-                if (_closed || _id != track.id) return;
-                _lines = parseLyrics(text);
-                _loaded = true;
-                _changed(document: true);
-              },
-              onError: (Object _) {
-                if (_closed || _id != track.id) return;
-                _loaded = true;
-                _changed(document: true);
-              },
-            );
         studio.backend.artwork(track).then((uri) {
           if (_closed || _id != track.id || uri?.scheme != 'file') return;
           _artPath = uri!.toFilePath();
           _changed();
         }).ignore();
+      }
+    }
+    if (newLyrics) {
+      _lyricKey = lyricKey;
+      _lines = [];
+      _loaded = false;
+      _lyricRequest = null;
+      if (track != null) {
+        final request = _lyricRequest = studio.lyricsFor(track);
+        void accept(String text) {
+          if (_closed || !identical(_lyricRequest, request)) return;
+          _lines = parseLyrics(text);
+          _loaded = true;
+          _changed(document: true);
+        }
+
+        unawaited(request.then(accept, onError: (Object _) => accept('')));
       }
     }
     _lastIndex = activeLyric(_lines, studio.timeline.value.position);
@@ -208,7 +218,7 @@ class FloatingBridge {
       'active': _lastIndex,
       'position': studio.timeline.value.position.inMilliseconds,
       'loaded': _loaded,
-      if (document || newTrack)
+      if (document || newLyrics)
         'lyrics': [
           for (final line in _lines) [line.time?.inMilliseconds, line.text],
         ],
@@ -478,7 +488,9 @@ class FloatingStage extends StatelessWidget {
           ? NetworkImage(backgroundUrl, headers: cloudImageHeaders)
           : null;
       final rimTop = white.withValues(alpha: colors.dark ? .34 : .66);
-      final rimBottom = colors.surface.withValues(alpha: colors.dark ? .20 : .34);
+      final rimBottom = colors.surface.withValues(
+        alpha: colors.dark ? .20 : .34,
+      );
       _syncPlayerEdge(rimTop, rimBottom, colors.dark);
       final previous = data.previous ? () => control('previous') : null;
       final next = data.next ? () => control('next') : null;
@@ -568,26 +580,27 @@ class FloatingStage extends StatelessWidget {
                             previous: previous,
                             next: next,
                             onSeek: (index) => control('seek', index),
-                            controls: (transport, coverRight, compact, amount) =>
-                                FloatingChrome(
-                                  transport: transport,
-                                  coverRight: coverRight,
-                                  compact: compact,
-                                  amount: amount,
-                                  idle: idle,
-                                  playing: data.playing,
-                                  previous: previous,
-                                  next: next,
-                                  toggle: data.track.isEmpty
-                                      ? null
-                                      : () => control('toggle'),
-                                  drag: () =>
-                                      windowChannel.invokeMethod('drag'),
-                                  resize: () =>
-                                      windowChannel.invokeMethod('resize'),
-                                  dock: dock,
-                                  close: close,
-                                ),
+                            controls:
+                                (transport, coverRight, compact, amount) =>
+                                    FloatingChrome(
+                                      transport: transport,
+                                      coverRight: coverRight,
+                                      compact: compact,
+                                      amount: amount,
+                                      idle: idle,
+                                      playing: data.playing,
+                                      previous: previous,
+                                      next: next,
+                                      toggle: data.track.isEmpty
+                                          ? null
+                                          : () => control('toggle'),
+                                      drag: () =>
+                                          windowChannel.invokeMethod('drag'),
+                                      resize: () =>
+                                          windowChannel.invokeMethod('resize'),
+                                      dock: dock,
+                                      close: close,
+                                    ),
                           ),
                         ),
                         Positioned.fill(

@@ -5,6 +5,7 @@ import 'package:aonia/studio/system_playback.dart';
 import 'package:aonia/ui/cover_swipe.dart';
 import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
+import 'package:aonia/ui/full_player.dart';
 import 'package:aonia/ui/playback_shortcuts.dart';
 import 'package:aonia/ui/sheets.dart';
 import 'package:audio_service/audio_service.dart';
@@ -230,7 +231,12 @@ void main() {
       await tester.pump();
       expect(backend.output.calls.last, 'pause');
       await tester.drag(
-        find.byType(CoverSwipe).hitTestable(),
+        find
+            .descendant(
+              of: find.byType(TiltCover),
+              matching: find.byType(CoverSwipe),
+            )
+            .hitTestable(),
         const Offset(-130, 0),
       );
       await tester.pumpAndSettle();

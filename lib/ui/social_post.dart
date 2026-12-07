@@ -314,6 +314,8 @@ class _EventPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '动态详情',
+    player: studio,
+    dockedPlayer: true,
     child: CommentDiscussion.event(
       studio: studio,
       post: post,

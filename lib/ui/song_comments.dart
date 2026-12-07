@@ -211,7 +211,6 @@ class _CommentDiscussionState extends State<CommentDiscussion> {
             ),
           ),
         ),
-        DockedMiniPlayer(studio: widget.studio),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
           child: FrostedSurface(

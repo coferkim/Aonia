@@ -51,6 +51,15 @@ class WindowScrim extends NavigatorObserver {
 
   Listenable get repaint => _notifier;
 
+  BuildContext? get currentPageContext {
+    for (final route in _routes.reversed) {
+      if (route is ModalRoute<dynamic> && route.isCurrent) {
+        return route.subtreeContext;
+      }
+    }
+    return null;
+  }
+
   Color get color {
     var result = clear;
     for (final route in _routes) {

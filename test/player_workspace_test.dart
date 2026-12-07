@@ -33,19 +33,22 @@ void main() {
       expect(keyed('segment-队列'), findsNothing);
       final leftArt = tester.getRect(keyed('desk-art')),
           lyrics = tester.getRect(keyed('desk-reading'));
+      expect(keyed('mini-glass'), findsOneWidget);
+      expect(keyed('sheet-play'), findsNothing);
+      expect(
+        tester.getRect(keyed('mini-glass')).top,
+        greaterThan(lyrics.bottom),
+      );
       for (final id in ['player-comments', 'sheet-volume', 'sheet-like']) {
         final button = tester.getRect(keyed(id));
         expect(button.top, greaterThanOrEqualTo(leftArt.bottom));
         expect(button.right, lessThan(lyrics.left));
       }
       expect(
-        find.descendant(
-          of: keyed('desk-header'),
-          matching: keyed('sheet-queue'),
-        ),
+        find.descendant(of: keyed('desk-rail'), matching: keyed('mini-queue')),
         findsOneWidget,
       );
-      await tapKey(tester, 'sheet-queue');
+      await tapKey(tester, 'mini-queue');
       expect(
         tester.widget<MenuLine>(keyed('queue-entry-cloud:101')).selected,
         isTrue,
@@ -53,14 +56,14 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(keyed('queue-popover-list'), findsNothing);
-      await tapKey(tester, 'sheet-queue');
+      await tapKey(tester, 'mini-queue');
       await tapKey(tester, 'queue-entry-cloud:102');
       expect(
         tester.widget<PlayerSheet>(find.byType(PlayerSheet)).studio.current?.id,
         'cloud:102',
       );
       expect(keyed('queue-popover-list'), findsNothing);
-      await tapKey(tester, 'sheet-queue');
+      await tapKey(tester, 'mini-queue');
       await tapKey(tester, 'queue-entry-cloud:101');
       Future<void> drag(String key, Offset delta) async {
         final at = tester.getCenter(keyed(key));
@@ -83,11 +86,11 @@ void main() {
       expect(bounds().left, closeTo(10, 1));
       await mouse.moveTo(bounds().center);
       await tester.pump(const Duration(seconds: 3));
-      expect(keyed('sheet-play'), findsOneWidget);
+      expect(keyed('mini-play').hitTestable(), findsOneWidget);
       await mouse.moveTo(const Offset(1178, 774));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 1900));
-      expect(keyed('sheet-play'), findsOneWidget);
+      expect(keyed('mini-play').hitTestable(), findsOneWidget);
       final art = keyed('desk-art');
       final cover = tester.element(art);
       final awake = tester.getRect(art);
@@ -104,7 +107,8 @@ void main() {
           math.max(awake.top, resting.top),
         ),
       );
-      expect(keyed('sheet-play').hitTestable(), findsNothing);
+      expect(keyed('player-resize').hitTestable(), findsNothing);
+      expect(keyed('mini-play').hitTestable(), findsOneWidget);
       backend.output.positions.add(const Duration(seconds: 21));
       await tester.pumpAndSettle();
       expect(
@@ -114,7 +118,33 @@ void main() {
       await mouse.moveTo(bounds().center);
       await tester.pumpAndSettle();
       expect(tester.getRect(art), awake);
-      expect(keyed('sheet-play').hitTestable(), findsOneWidget);
+      expect(keyed('player-resize').hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(520, 610);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(bounds().center);
+      await tester.pumpAndSettle();
+      final compact = tester.getRect(keyed('mini-glass'));
+      expect(compact.width, lessThan(504));
+      final placeholder = find.descendant(
+        of: art,
+        matching: find.byIcon(CupertinoIcons.double_music_note),
+      );
+      expect(tester.getSize(placeholder).width, lessThan(30));
+      expect(
+        compact.top,
+        greaterThan(tester.getRect(keyed('desk-reading')).bottom),
+      );
+      expect(compact.right, lessThan(bounds().right));
+      expect(
+        tester.getRect(keyed('player-resize')).right,
+        lessThan(compact.left),
+      );
+      await tapKey(tester, 'mini-play');
+      expect(backend.output.calls.last, 'pause');
+      await tester.drag(keyed('mini-progress'), const Offset(50, 0));
+      await tester.pumpAndSettle();
+      expect(backend.output.calls.last, startsWith('seek:'));
       await mouse.removePointer();
       await tester.pumpWidget(const SizedBox.shrink());
     },

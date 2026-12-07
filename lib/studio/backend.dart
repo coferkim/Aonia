@@ -267,9 +267,7 @@ class NativeStudio
     }
   }
 
-  Future<
-    ({Uri url, String? level, bool preview, Duration? trialDuration})
-  >
+  Future<({Uri url, String? level, bool preview, Duration? trialDuration})>
   _playbackSource(StudioTrack track, String level) async {
     final entries = _body(
       await _cloud.playbackUrl(track.remoteId, level: level),
@@ -328,25 +326,53 @@ class NativeStudio
   Future<String> lyrics(StudioTrack track) async {
     if (track.isLocal) {
       final library = localLibrary;
-      return library == null
-          ? ''
-          : (await library.track(track.id))?.lyrics ?? '';
+      return await library?.lyricsFor(track.id) ?? '';
     }
-    final source = track.cloudLyricSource;
+    final cloud = _cloud;
+    final session = cloud.sessionGeneration;
+    var source = track.cloudLyricSource;
     if (source == null) {
-      return _lyricText(_body(await _cloud.lyrics(track.remoteId)));
+      final body = _body(await cloud.lyrics(track.remoteId));
+      if (cloud.sessionGeneration != session) return '';
+      if (body['uncollected'] != true) return _lyricText(body);
+
+      // Older saved queues stored the upload ID as an ordinary song ID.
+      // The public endpoint marks those as uncollected, even on timed placeholders.
+      final detail = FeatureReply(
+        await cloud.operations.userCloudDetail({'id': track.remoteId}),
+      );
+      if (cloud.sessionGeneration != session) return '';
+      if (!detail.ok &&
+          !{
+            301,
+            401,
+            403,
+            404,
+            405,
+          }.contains(detail.code ?? detail.envelope['status'])) {
+        detail.requireSuccess();
+      }
+      source = detail
+          .tracks(NeteaseEndpoint.userCloudDetail)
+          .map((song) => song.cloudLyricSource)
+          .whereType<CloudLyricSource>()
+          .where((item) => item.uploadId == track.remoteId)
+          .firstOrNull;
+      if (source == null) return _lyricText(body);
     }
 
     String uploaded = '';
     try {
-      final viewer = await SocialApi(_cloud.call).me();
+      final viewer = await SocialApi(cloud.call).me();
+      if (cloud.sessionGeneration != session) return '';
       if (viewer != null) {
         final response = FeatureReply(
-          await _cloud.operations.cloudLyricGet({
+          await cloud.operations.cloudLyricGet({
             'uid': viewer.id,
             'sid': source.uploadId,
           }),
         );
+        if (cloud.sessionGeneration != session) return '';
         if (response.ok) {
           uploaded = _lyricText(response.data);
           if (uploaded.isEmpty) uploaded = _lyricText(response.body);
@@ -361,10 +387,13 @@ class NativeStudio
         }
       }
     } on Exception {
+      if (cloud.sessionGeneration != session) return '';
       if (source.catalogId == null) rethrow;
     }
     if (source.catalogId case final id?) {
-      final catalog = _lyricText(_body(await _cloud.lyrics(id)));
+      final body = _body(await cloud.lyrics(id));
+      if (cloud.sessionGeneration != session) return '';
+      final catalog = body['uncollected'] == true ? '' : _lyricText(body);
       if (parseLyrics(catalog).firstOrNull?.time != null || uploaded.isEmpty) {
         return catalog;
       }

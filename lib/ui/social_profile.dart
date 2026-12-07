@@ -376,108 +376,9 @@ class _ProfilePageState extends State<ProfilePage> {
                 if (user != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (widget.peer == null)
-                          ActionPill(
-                            '账号管理',
-                            key: const ValueKey('profile-account-manager'),
-                            icon: CupertinoIcons.person_2,
-                            onTap: () async {
-                              await openSocial(
-                                context,
-                                AccountManagementPage(studio: widget.studio),
-                              );
-                              if (mounted) reload();
-                            },
-                          ),
-                        if (widget.peer == null &&
-                            widget.studio.localLibrary != null)
-                          ActionPill(
-                            '本地音乐',
-                            key: const ValueKey('profile-local-music'),
-                            icon: CupertinoIcons.folder,
-                            onTap: () => openSocial(
-                              context,
-                              LocalMusicPage(
-                                studio: widget.studio,
-                                embedded: false,
-                              ),
-                            ),
-                          ),
-                        if (widget.peer != null)
-                          FutureBuilder<SocialUser?>(
-                            future: widget.studio.viewer,
-                            builder: (context, snapshot) {
-                              final viewer = snapshot.data;
-                              if (viewer == null || viewer.id == user.id) {
-                                return const SizedBox.shrink();
-                              }
-                              return ActionPill(
-                                followed == true ? '已关注' : '关注',
-                                key: const ValueKey('profile-follow'),
-                                icon: followed == true
-                                    ? CupertinoIcons
-                                          .person_crop_circle_badge_checkmark
-                                    : CupertinoIcons.person_badge_plus,
-                                onTap: followingBusy
-                                    ? null
-                                    : () async {
-                                        final next = followed != true;
-                                        if (!next &&
-                                            !await confirmFeature(
-                                              context,
-                                              '取消关注${user.name}？',
-                                              submit: '取消关注',
-                                            )) {
-                                          return;
-                                        }
-                                        if (!mounted || followingBusy) return;
-                                        setState(() => followingBusy = true);
-                                        try {
-                                          await api.follow(user.id, next);
-                                          if (mounted) {
-                                            setState(() => followed = next);
-                                          }
-                                        } catch (error) {
-                                          widget.studio.notifyUser(
-                                            socialError(error),
-                                          );
-                                        } finally {
-                                          if (mounted) {
-                                            setState(
-                                              () => followingBusy = false,
-                                            );
-                                          }
-                                        }
-                                      },
-                              );
-                            },
-                          ),
-                        if ((user.artistId ?? widget.peer?.artistId)
-                            case final artist?)
-                          ActionPill(
-                            '音乐人主页',
-                            key: const ValueKey('profile-artist'),
-                            icon: CupertinoIcons.music_mic,
-                            onTap: () => openSocial(
-                              context,
-                              ArtistPage(
-                                studio: widget.studio,
-                                credit: ArtistCredit(
-                                  user.name,
-                                  artistId: artist,
-                                  userId: user.id,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                    child: _buildProfileActions(context, user),
                   ),
-                const SizedBox(height: 19),
+                const SizedBox(height: 15),
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
@@ -601,6 +502,109 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  Widget _buildProfileActions(BuildContext context, SocialUser user) {
+    List<_ProfileActionItem> collect(SocialUser? viewer) {
+      final items = <_ProfileActionItem>[];
+      if (widget.peer == null) {
+        items.add(
+          _ProfileActionItem(
+            key: const ValueKey('profile-account-manager'),
+            label: '账号管理',
+            icon: CupertinoIcons.person_2,
+            onTap: () async {
+              await openSocial(
+                context,
+                AccountManagementPage(studio: widget.studio),
+              );
+              if (mounted) reload();
+            },
+          ),
+        );
+        if (widget.studio.localLibrary != null) {
+          items.add(
+            _ProfileActionItem(
+              key: const ValueKey('profile-local-music'),
+              label: '本地音乐',
+              icon: CupertinoIcons.folder,
+              onTap: () => openSocial(
+                context,
+                LocalMusicPage(studio: widget.studio, embedded: false),
+              ),
+            ),
+          );
+        }
+      } else if (viewer != null && viewer.id != user.id) {
+        items.add(
+          _ProfileActionItem(
+            key: const ValueKey('profile-follow'),
+            label: followed == true ? '已关注' : '关注',
+            icon: followed == true
+                ? CupertinoIcons.person_crop_circle_badge_checkmark
+                : CupertinoIcons.person_badge_plus,
+            accent: followed != true,
+            onTap: followingBusy
+                ? null
+                : () async {
+                    final next = followed != true;
+                    if (!next &&
+                        !await confirmFeature(
+                          context,
+                          '取消关注${user.name}？',
+                          submit: '取消关注',
+                        )) {
+                      return;
+                    }
+                    if (!mounted || followingBusy) return;
+                    setState(() => followingBusy = true);
+                    try {
+                      await api.follow(user.id, next);
+                      if (mounted) {
+                        setState(() => followed = next);
+                      }
+                    } catch (error) {
+                      widget.studio.notifyUser(socialError(error));
+                    } finally {
+                      if (mounted) {
+                        setState(() => followingBusy = false);
+                      }
+                    }
+                  },
+          ),
+        );
+      }
+      if ((user.artistId ?? widget.peer?.artistId) case final artist?) {
+        items.add(
+          _ProfileActionItem(
+            key: const ValueKey('profile-artist'),
+            label: '音乐人主页',
+            icon: CupertinoIcons.music_mic,
+            onTap: () => openSocial(
+              context,
+              ArtistPage(
+                studio: widget.studio,
+                credit: ArtistCredit(
+                  user.name,
+                  artistId: artist,
+                  userId: user.id,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      return items;
+    }
+
+    if (widget.peer == null) {
+      return _ProfileActionBar(items: collect(null));
+    }
+    return FutureBuilder<SocialUser?>(
+      future: widget.studio.viewer,
+      builder: (context, snapshot) =>
+          _ProfileActionBar(items: collect(snapshot.data)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final content = FutureBuilder<SocialUser?>(
@@ -639,6 +643,102 @@ class _ProfilePageState extends State<ProfilePage> {
             player: widget.studio,
             child: content,
           );
+  }
+}
+
+class _ProfileActionItem {
+  const _ProfileActionItem({
+    required this.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.accent = false,
+  });
+  final Key key;
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool accent;
+}
+
+class _ProfileActionBar extends StatelessWidget {
+  const _ProfileActionBar({required this.items});
+  final List<_ProfileActionItem> items;
+
+  Widget _cell(BuildContext context, _ProfileActionItem item, {bool expand = true}) {
+    final colors = palette(context);
+    final ink = item.accent ? colors.accent : colors.ink;
+    final iconInk = item.accent ? colors.accent : colors.muted;
+    final body = SpringTap(
+      key: item.key,
+      label: item.label,
+      onTap: item.onTap,
+      hint: false,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: expand ? 6 : 14),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 5,
+            children: [
+              Icon(item.icon, size: 15.5, color: iconInk),
+              Flexible(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(13, weight: FontWeight.w600, color: ink),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return expand ? Expanded(child: body) : body;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final colors = palette(context);
+    final decoration = BoxDecoration(
+      color: colors.surface,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: colors.high ? colors.line : colors.rule),
+    );
+    if (items.length == 1) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          key: const ValueKey('profile-action-bar'),
+          height: 40,
+          decoration: decoration,
+          child: _cell(context, items.first, expand: false),
+        ),
+      );
+    }
+    return Container(
+      key: const ValueKey('profile-action-bar'),
+      height: 44,
+      decoration: decoration,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              Center(
+                child: Container(
+                  width: 1,
+                  height: 18,
+                  color: colors.rule,
+                ),
+              ),
+            _cell(context, items[i]),
+          ],
+        ],
+      ),
+    );
   }
 }
 

@@ -144,34 +144,93 @@ void main() {
     expect(await studio.lyrics(catalogueTrack), isEmpty);
   });
 
-  testWidgets('open cloud lyrics do not reuse the previous account result', (
-    tester,
-  ) async {
-    var user = '第一位听众', requests = 0;
-    final backend = TestStudio()
-      ..readLyrics = (_) async {
-        requests++;
-        return '[00:00]$user';
-      };
-    final controller = StudioController(backend);
-    addTearDown(controller.dispose);
-    final track = StudioTrack.fromCloudUpload(upload)!;
-    await tester.pumpWidget(
-      CupertinoApp(
-        home: TrackLyrics(studio: controller, track: track),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text(user), findsOneWidget);
-    expect(await controller.lyricsFor(track), '[00:00]第一位听众');
-    expect(requests, 1);
+  test(
+    'an uncollected upload in a legacy queue resolves past timed placeholders',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-cloud-lyrics-');
+      addTearDown(() => root.delete(recursive: true));
+      final requests = <(String, String?)>[];
+      final studio = NativeStudio(
+        root,
+        TestAudio(),
+        online: () => NeteaseMusic(
+          offline: false,
+          sender: (path, data, _) async {
+            final args = data as Map;
+            final ids = args['songIds'];
+            final id = ids is List ? ids.single : args['songId'] ?? args['id'];
+            requests.add((path, id?.toString()));
+            return switch (path) {
+              '/api/song/lyric' when args['id'] == '18' => reply({
+                'lrc': {'lyric': '[00:01]匹配歌曲歌词'},
+              }),
+              '/api/song/lyric' => reply({
+                'uncollected': true,
+                'lrc': {'lyric': '[00:00]暂时没有歌词'},
+              }),
+              '/api/v1/cloud/get/byids' => reply({
+                'data': [upload],
+              }),
+              '/api/w/nuser/account/get' => reply({
+                'profile': {'userId': 61, 'nickname': '听众'},
+              }),
+              '/api/cloud/lyric/get' => reply({}, status: 404),
+              _ => throw StateError('Unexpected $path'),
+            };
+          },
+        ),
+      );
+      addTearDown(studio.close);
 
-    user = '另一位听众';
-    controller.refreshAccount();
-    await tester.pumpAndSettle();
-    expect(find.text('第一位听众'), findsNothing);
-    expect(find.text(user), findsOneWidget);
-    expect(requests, 2);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      final legacy = StudioTrack.fromCloud({'id': 29, 'name': '海岸'})!;
+      expect(await studio.lyrics(legacy), '[00:01]匹配歌曲歌词');
+      expect(requests, [
+        ('/api/song/lyric', '29'),
+        ('/api/v1/cloud/get/byids', '29'),
+        ('/api/w/nuser/account/get', null),
+        ('/api/cloud/lyric/get', '29'),
+        ('/api/song/lyric', '18'),
+      ]);
+
+      requests.clear();
+      final unrelated = StudioTrack.fromCloud({'id': 31, 'name': '其他歌曲'})!;
+      expect(await studio.lyrics(unrelated), '[00:00]暂时没有歌词');
+      expect(requests, [
+        ('/api/song/lyric', '31'),
+        ('/api/v1/cloud/get/byids', '31'),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'open legacy cloud lyrics do not reuse the previous account result',
+    (tester) async {
+      var user = '第一位听众', requests = 0;
+      final backend = TestStudio()
+        ..readLyrics = (_) async {
+          requests++;
+          return '[00:00]$user';
+        };
+      final controller = StudioController(backend);
+      addTearDown(controller.dispose);
+      final track = StudioTrack.fromCloud({'id': 29, 'name': '海岸'})!;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: TrackLyrics(studio: controller, track: track),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(user), findsOneWidget);
+      expect(await controller.lyricsFor(track), '[00:00]第一位听众');
+      expect(requests, 1);
+
+      user = '另一位听众';
+      controller.refreshAccount();
+      await tester.pumpAndSettle();
+      expect(find.text('第一位听众'), findsNothing);
+      expect(find.text(user), findsOneWidget);
+      expect(requests, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

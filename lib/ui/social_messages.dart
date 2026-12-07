@@ -22,10 +22,13 @@ class MessagesPage extends StatefulWidget {
   const MessagesPage({
     super.key,
     required this.studio,
+    required this.showFriends,
+    required this.onShowFriendsChanged,
     this.showHeading = true,
   });
   final StudioController studio;
-  final bool showHeading;
+  final bool showHeading, showFriends;
+  final ValueChanged<bool> onShowFriendsChanged;
   @override
   State<MessagesPage> createState() => _MessagesPageState();
 }
@@ -33,7 +36,7 @@ class MessagesPage extends StatefulWidget {
 class _MessagesPageState extends State<MessagesPage> {
   late final api = SocialApi(widget.studio.backend.runFeature);
   late Future<SocialUser?> viewer = api.me();
-  int mode = 0, feedRevision = 0;
+  int feedRevision = 0;
   void reload() => setState(() => viewer = api.me());
   Future<void> login() async {
     await openSocial(
@@ -49,6 +52,7 @@ class _MessagesPageState extends State<MessagesPage> {
   @override
   Widget build(BuildContext context) {
     final side = pageInset(MediaQuery.sizeOf(context).width);
+    final mode = widget.showFriends ? 1 : 0;
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -73,7 +77,7 @@ class _MessagesPageState extends State<MessagesPage> {
                         child: ModeSelector(
                           const ['私信', '朋友圈'],
                           mode,
-                          (value) => setState(() => mode = value),
+                          (value) => widget.onShowFriendsChanged(value == 1),
                         ),
                       ),
                       ListenableBuilder(
@@ -127,9 +131,7 @@ class _MessagesPageState extends State<MessagesPage> {
                                     side,
                                     12,
                                     side,
-                                    dockClearance(
-                                      widget.studio.current != null,
-                                    ),
+                                    dockClearance(false),
                                   ),
                                 )
                               : PostFeedSkeleton(
@@ -244,70 +246,60 @@ class _InboxPageState extends State<InboxPage> {
   int revision = 0;
   @override
   Widget build(BuildContext context) {
-    final content = ListenableBuilder(
-      listenable: widget.studio,
-      builder: (context, _) => SocialFeed<SocialThread>(
-        key: ValueKey(revision),
-        bottom: widget.embedded
-            ? dockClearance(widget.studio.current != null)
-            : detailClearance(widget.studio.current != null),
-        load: (offset, _) async => widget.studio.threadReads.apply(
-          widget.viewer.id,
-          await SocialApi(widget.studio.backend.runFeature)
-              .inbox(widget.viewer.id, offset),
-        ),
-        identity: (item) => item.peer.id,
-        empty: '暂无私信',
-        loading: const TrackListSkeleton(
-          count: 6,
-          avatarCircle: true,
-          showActions: false,
-        ),
-        loadingMore: const TrackListSkeleton(
-          count: 2,
-          avatarCircle: true,
-          showActions: false,
-        ),
-        row: (item, items) => StudioRow(
-          key: ValueKey('thread-${item.peer.id}'),
-          leading: SocialImage(item.peer.avatar),
-          title: item.peer.name,
-          detail: item.preview,
-          trailing: item.unread > 0
-              ? Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: palette(context).accentWash,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    item.unread > 99 ? '99+' : '${item.unread}',
-                    style: mono(12, color: palette(context).accent),
-                  ),
-                )
-              : null,
-          onTap: () async {
-            await openSocial(
-              context,
-              ConversationPage(
-                studio: widget.studio,
-                peer: item.peer,
-                viewer: widget.viewer,
-                onRead: () =>
-                    widget.studio.threadReads.mark(widget.viewer.id, item),
-              ),
-            );
-            if (mounted) setState(() => revision++);
-          },
-        ),
+    final content = SocialFeed<SocialThread>(
+      key: ValueKey(revision),
+      bottom: widget.embedded ? dockClearance(false) : detailClearance(false),
+      load: (offset, _) async => widget.studio.threadReads.apply(
+        widget.viewer.id,
+        await SocialApi(widget.studio.backend.runFeature)
+            .inbox(widget.viewer.id, offset),
+      ),
+      identity: (item) => item.peer.id,
+      empty: '暂无私信',
+      loading: const TrackListSkeleton(
+        count: 6,
+        avatarCircle: true,
+        showActions: false,
+      ),
+      loadingMore: const TrackListSkeleton(
+        count: 2,
+        avatarCircle: true,
+        showActions: false,
+      ),
+      row: (item, items) => StudioRow(
+        key: ValueKey('thread-${item.peer.id}'),
+        leading: SocialImage(item.peer.avatar),
+        title: item.peer.name,
+        detail: item.preview,
+        trailing: item.unread > 0
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: palette(context).accentWash,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  item.unread > 99 ? '99+' : '${item.unread}',
+                  style: mono(12, color: palette(context).accent),
+                ),
+              )
+            : null,
+        onTap: () async {
+          await openSocial(
+            context,
+            ConversationPage(
+              studio: widget.studio,
+              peer: item.peer,
+              viewer: widget.viewer,
+              onRead: () =>
+                  widget.studio.threadReads.mark(widget.viewer.id, item),
+            ),
+          );
+          if (mounted) setState(() => revision++);
+        },
       ),
     );
-    return widget.embedded
-        ? content
-        : FeatureFrame(name: '私信', player: widget.studio, child: content);
+    return widget.embedded ? content : FeatureFrame(name: '私信', child: content);
   }
 }
 
@@ -642,9 +634,8 @@ class _ConversationPageState extends State<ConversationPage> {
                                                 trailing: Icon(
                                                   CupertinoIcons.play_fill,
                                                   size: 15,
-                                                  color: palette(
-                                                    context,
-                                                  ).accent,
+                                                  color: palette(context)
+                                                      .accent,
                                                 ),
                                                 onTap: () => widget.studio
                                                     .playInsertedNext(song),
@@ -684,7 +675,6 @@ class _ConversationPageState extends State<ConversationPage> {
                             ),
                     ),
                   ),
-                  DockedMiniPlayer(studio: widget.studio),
                   reveal(
                     context,
                     sendError == null

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'design.dart';
@@ -6,6 +8,7 @@ import 'water_scene.dart';
 import '../studio/controller.dart';
 import 'record_widgets.dart' show MiniPlayer;
 import 'sheets.dart' show openPlayer;
+import 'workspace_geometry.dart' show desktopWorkspace;
 
 Route<void> featureRoute(BuildContext context, Widget view) => quiet(context)
     ? PageRouteBuilder<void>(
@@ -24,12 +27,14 @@ class FeatureFrame extends StatefulWidget {
     this.onBack,
     this.showHeading = true,
     this.player,
+    this.dockedPlayer = false,
     this.maxWidth = 860,
   });
   final String name;
   final Widget child;
   final Widget? trailing;
   final StudioController? player;
+  final bool dockedPlayer;
   final double maxWidth;
   final VoidCallback? onBack;
   final bool showHeading;
@@ -51,6 +56,10 @@ class _FeatureFrameState extends State<FeatureFrame> {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final controller = widget.player;
+    // GlassPage applies the keyboard inset and consumes it for its children.
+    final keyboardOpen =
+        controller != null && MediaQuery.viewInsetsOf(context).bottom > 0;
     final page = GlassPage(
       color: colors.paper,
       embedded: widget.onBack != null,
@@ -89,6 +98,8 @@ class _FeatureFrameState extends State<FeatureFrame> {
                       ],
                     ),
                   ),
+                if (controller != null && widget.dockedPlayer && !keyboardOpen)
+                  _DockedMiniPlayer(studio: controller),
                 Expanded(child: widget.child),
               ],
             ),
@@ -96,9 +107,11 @@ class _FeatureFrameState extends State<FeatureFrame> {
         ),
       ),
     );
-    final controller = widget.player;
-    if (controller == null) return page;
+    if (controller == null || widget.dockedPlayer) return page;
     final scene = _ensureScene();
+    final playerWidth = desktopWorkspace(MediaQuery.sizeOf(context))
+        ? widget.maxWidth
+        : math.min(widget.maxWidth, MiniPlayer.mobileMaxWidth + 32);
     return Stack(
       children: [
         Positioned.fill(
@@ -112,20 +125,18 @@ class _FeatureFrameState extends State<FeatureFrame> {
             top: false,
             child: Center(
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: widget.maxWidth),
+                constraints: BoxConstraints(maxWidth: playerWidth),
                 child: SizedBox(
                   width: double.infinity,
                   child: ListenableBuilder(
                     listenable: controller,
                     builder: (context, _) => softSwap(
                       context,
-                      child:
-                          controller.current == null ||
-                              MediaQuery.viewInsetsOf(context).bottom > 0
+                      child: controller.current == null || keyboardOpen
                           ? const SizedBox.shrink()
                           : Padding(
                               key: const ValueKey('detail-miniplayer'),
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                               child: MiniPlayer(
                                 studio: controller,
                                 scene: scene,
@@ -148,35 +159,34 @@ class _FeatureFrameState extends State<FeatureFrame> {
   }
 }
 
-/// Non-overlapping floating-style MiniPlayer slot for pages with a bottom
-/// text composer (such as private-message chat or comment threads).
-/// Automatically hides while the on-screen keyboard is open.
-class DockedMiniPlayer extends StatelessWidget {
-  const DockedMiniPlayer({super.key, required this.studio});
+/// In-flow player under the heading on pages with a bottom text composer.
+class _DockedMiniPlayer extends StatelessWidget {
+  const _DockedMiniPlayer({required this.studio});
   final StudioController studio;
 
   @override
   Widget build(BuildContext context) {
-    final scene = SceneScope.maybeOf(context);
     return ListenableBuilder(
       listenable: studio,
       builder: (context, _) {
-        final visible =
-            studio.current != null &&
-            MediaQuery.viewInsetsOf(context).bottom == 0;
-        return reveal(
-          context,
-          !visible
-              ? null
-              : Padding(
-                  key: const ValueKey('detail-miniplayer'),
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                  child: MiniPlayer(
-                    studio: studio,
-                    scene: scene,
-                    onOpen: () => openPlayer(context, studio, scene: scene),
-                  ),
-                ),
+        if (studio.current == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: MiniPlayer.mobileMaxWidth,
+              ),
+              // The route scene contains this slot. Use the live backdrop here
+              // and let the player sheet sample the route scene when opened.
+              child: MiniPlayer(
+                key: const ValueKey('detail-miniplayer'),
+                studio: studio,
+                docked: true,
+                onOpen: () => openPlayer(context, studio),
+              ),
+            ),
+          ),
         );
       },
     );

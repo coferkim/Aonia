@@ -67,6 +67,77 @@ void main() {
     },
   );
 
+  for (final version in [3, 4]) {
+    test('ID3v2.$version import keeps embedded cover and lyrics', () async {
+      final audio = File.fromUri(root.uri.resolve('试听.mp3'));
+      await audio.writeAsBytes(_taggedMp3(version));
+      final library = client.library!;
+      final track = await library.importFile(audio);
+      expect(track.title, 'Test title');
+      final cover = await track.artwork();
+      expect(cover?.scheme, 'file');
+      expect(await File.fromUri(cover!).readAsBytes(), _coverJpeg);
+      expect(await library.lyricsFor(track.id), _embeddedLyrics);
+
+      if (version == 4) {
+        // Re-importing can repair an older entry that missed its picture.
+        final index = File.fromUri(home.uri.resolve('library.json'));
+        final document = jsonDecode(await index.readAsString());
+        document['tracks'][0]['hasCover'] = false;
+        await index.writeAsString(jsonEncode(document));
+        await File.fromUri(cover).delete();
+        expect((await library.importFile(audio)).id, track.id);
+      }
+
+      await audio.delete();
+      final reopened = LocalMusicLibrary(home);
+      final saved = (await reopened.tracks()).single;
+      expect(await saved.artwork(), cover);
+      expect(await File.fromUri(cover).readAsBytes(), _coverJpeg);
+      expect(await reopened.lyricsFor(saved.id), _embeddedLyrics);
+      expect(await reopened.audioUri(saved), isNotNull);
+    });
+  }
+
+  test('a UTF-16 sidecar with a Unicode name survives file import', () async {
+    const lyric = '[00:01.00]沿着海岸\n[00:02.30]继续走';
+    final sidecar = File.fromUri(wav.uri.resolve('海%20岸.lrc'));
+    await sidecar.writeAsBytes([
+      0xff,
+      0xfe,
+      for (final unit in lyric.codeUnits) ...[unit & 0xff, unit >> 8],
+    ]);
+    final track = await client.library!.importFile(wav);
+    await wav.delete();
+    await sidecar.delete();
+    expect(await LocalMusicLibrary(home).lyricsFor(track.id), lyric);
+  });
+
+  test(
+    'directory scans and legacy entries read a GBK sidecar in place',
+    () async {
+      const lyric = '[00:01.00]海岸\n[00:03.40]灯火';
+      final music = Directory.fromUri(root.uri.resolve('music/'));
+      await music.create();
+      final audio = await wav.copy(music.uri.resolve('歌曲.wav').toFilePath());
+      final sidecar = File.fromUri(audio.uri.resolve('歌曲.lrc'));
+      await sidecar.writeAsBytes(gbk.encode(lyric));
+      final library = client.library!;
+      expect(await library.scanDirectory(music), (added: 1, skipped: 0));
+      final track = (await library.tracks()).single;
+      expect(track.lyrics, lyric);
+      expect(await library.audioUri(track), audio.uri);
+
+      final index = File.fromUri(home.uri.resolve('library.json'));
+      final document = jsonDecode(await index.readAsString());
+      document['tracks'][0].remove('lyrics');
+      await index.writeAsString(jsonEncode(document));
+      expect((await client.lyrics(track.id))['body']['lrc']['lyric'], lyric);
+      await sidecar.delete();
+      expect((await LocalMusicLibrary(home).tracks()).single.lyrics, lyric);
+    },
+  );
+
   test('a fresh library works offline; imported media, lyrics and likes survive restarting and deleting the source', () async {
     expect((await client.searchSongs(''))['body']['result']['songCount'], 0);
     final library = client.library!;
@@ -612,4 +683,67 @@ void main() {
       expect(restored?.position, const Duration(seconds: 3));
     },
   );
+}
+
+const _embeddedLyrics = '[00:00.26]潮汐\n[00:01.04]海岸';
+final _coverJpeg = base64Decode(
+  '/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUF'
+  'BQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4O'
+  'DhERFP/EAE0AAQEAAAAAAAAAAAAAAAAAAAAFAQEBAQAAAAAAAAAAAAAAAAAABQcQAQAA'
+  'AAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCABAAEADASIAAhEAAxEA'
+  '/9oADAMBAAIRAxEAPwCUA0NBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf/2Q==',
+);
+
+List<int> _taggedMp3(int version) {
+  List<int> size(int length, {required bool syncSafe}) {
+    final bits = syncSafe ? 7 : 8;
+    return [
+      for (final part in [3, 2, 1, 0])
+        (length >> (bits * part)) & ((1 << bits) - 1),
+    ];
+  }
+
+  List<int> frame(String name, List<int> bytes) => [
+    ...name.codeUnits,
+    ...size(bytes.length, syncSafe: version == 4),
+    0,
+    0,
+    ...bytes,
+  ];
+
+  final id3 = [
+    ...frame('TIT2', [0, ...'Test title'.codeUnits]),
+    ...frame('APIC', [0, ...'image/jpeg'.codeUnits, 0, 3, 0, ..._coverJpeg]),
+    if (version == 3)
+      ...frame('USLT', [
+        1,
+        ...'zho'.codeUnits,
+        0xff,
+        0xfe,
+        0,
+        0,
+        0xff,
+        0xfe,
+        for (final unit in _embeddedLyrics.codeUnits) ...[
+          unit & 0xff,
+          unit >> 8,
+        ],
+      ])
+    else
+      ...frame('TXXX', [
+        3,
+        ...'USLT'.codeUnits,
+        0,
+        ...utf8.encode(_embeddedLyrics),
+      ]),
+  ];
+  return [
+    ...'ID3'.codeUnits,
+    version,
+    0,
+    0,
+    ...size(id3.length, syncSafe: true),
+    ...id3,
+    for (var i = 0; i < 3; i++) ...[0xff, 0xfb, 0x90, 0x64, ...Uint8List(413)],
+  ];
 }

@@ -9,7 +9,6 @@ import 'package:aonia/studio/recent_history.dart';
 import 'package:aonia/studio/thread_reads.dart';
 import 'package:aonia/studio/together.dart';
 import 'package:aonia/ui/appearance.dart';
-import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/full_player.dart';
 import 'package:aonia/ui/recognition_page.dart';
 import 'package:aonia/ui/recent_plays.dart';
@@ -608,7 +607,13 @@ void main() {
       await tester.tap(keyed('profile-follow'));
       await tester.pumpAndSettle();
       expect(writes.single, {'id': '21', 't': 1});
-      expect(tester.widget<ActionPill>(keyed('profile-follow')).title, '已关注');
+      expect(
+        find.descendant(
+          of: keyed('profile-follow'),
+          matching: find.text('已关注'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(keyed('profile-follow'));
       await tester.pumpAndSettle();
       await tester.tap(keyed('feature-confirm'));

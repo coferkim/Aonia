@@ -36,8 +36,14 @@ Future<List<AudioImport>> selectAudioFiles() async {
     mimeTypes: ['audio/*'],
     uniformTypeIdentifiers: ['public.audio'],
   );
-  final files = await openFiles(acceptedTypeGroups: [audio]);
-  return [for (final file in files) AudioImport(file.name, file.openRead)];
+  final files = await openFiles(
+    acceptedTypeGroups: [audio],
+    confirmButtonText: '导入',
+  );
+  return [
+    for (final file in files)
+      AudioImport(file.name, file.openRead, originalFile: File(file.path)),
+  ];
 }
 
 abstract interface class NetworkAudioOutput {

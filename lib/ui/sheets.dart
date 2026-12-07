@@ -5,7 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, TargetPlatform, ValueListenable;
 
 import '../studio/backend.dart';
 import '../features/social.dart';
@@ -39,41 +39,59 @@ import 'social_profile.dart' show ProfilePage;
 
 part 'desktop_player_sheet.dart';
 
+final _playerSheets = Expando<ValueNotifier<int>>();
+
+ValueNotifier<int>? _sheetCount(BuildContext context) {
+  final route = ModalRoute.of(context);
+  return route == null ? null : _playerSheets[route] ??= ValueNotifier(0);
+}
+
+ValueListenable<int> openPlayerSheetCount(BuildContext context) =>
+    _sheetCount(context) ?? const AlwaysStoppedAnimation(0);
+
 Future<void> openPlayer(
   BuildContext context,
   StudioController studio, {
   WaterSceneLink? scene,
-}) {
+}) async {
   final source = scene ?? SceneScope.maybeOf(context);
-  return Navigator.push(
-    context,
-    RawDialogRoute<void>(
-      barrierLabel: '关闭面板',
-      barrierColor: const Color(0x230f1420),
-      transitionDuration: motionTime(context, 250),
-      transitionBuilder: (_, animation, secondary, child) => FadeTransition(
-        opacity: animation,
-        child: ScaleTransition(
-          scale: Tween(
-            begin: .96,
-            end: 1.0,
-          ).animate(animation.drive(CurveTween(curve: cleanEase))),
-          child: child,
-        ),
+  final navigator = Navigator.of(context);
+  final route = RawDialogRoute<void>(
+    barrierLabel: '关闭面板',
+    barrierColor: const Color(0x230f1420),
+    transitionDuration: motionTime(context, 250),
+    transitionBuilder: (_, animation, secondary, child) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: Tween(
+          begin: .96,
+          end: 1.0,
+        ).animate(animation.drive(CurveTween(curve: cleanEase))),
+        child: child,
       ),
-      pageBuilder: (context, animation, secondary) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            10,
-            10,
-            10,
-            MediaQuery.viewInsetsOf(context).bottom + 10,
-          ),
-          child: _PlayerCanvas(studio: studio, scene: source),
+    ),
+    pageBuilder: (context, animation, secondary) => SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          10,
+          10,
+          MediaQuery.viewInsetsOf(context).bottom + 10,
         ),
+        child: _PlayerCanvas(studio: studio, scene: source),
       ),
     ),
   );
+  // Hide only the source route's mini player behind the translucent sheet.
+  // A detail page pushed from the sheet can still show its own controls.
+  final openSheets = _sheetCount(context);
+  if (openSheets != null) openSheets.value++;
+  try {
+    await navigator.push(route);
+    await route.completed;
+  } finally {
+    if (openSheets != null) openSheets.value--;
+  }
 }
 
 class _PlayerCanvas extends StatefulWidget {
@@ -855,12 +873,28 @@ class _PlayerSheetState extends State<PlayerSheet> {
               defaultTargetPlatform == TargetPlatform.android ||
               defaultTargetPlatform == TargetPlatform.iOS;
           final mode = _mode;
-          Widget cover(double size) => RecordArt(
+          void showCover() => setState(() => _mode = 0);
+          void toggleQueue() => setState(() {
+            if (mode == 2) {
+              _mode = _beforeQueue;
+            } else {
+              _beforeQueue = mode;
+              _mode = 2;
+            }
+          });
+
+          final lyricPlayer = MiniPlayer.lyrics(
+            studio: studio,
+            onOpen: touch ? showCover : null,
+            onQueue: touch ? toggleQueue : null,
+            showVolume: false,
+          );
+          Widget cover(double size, {double radius = 26}) => RecordArt(
             track,
             backend: studio.backend,
             online: true,
             size: size,
-            radius: 26,
+            radius: radius,
           );
           final queue = Column(
             children: [
@@ -891,7 +925,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                 1 => TrackLyrics(
                   studio: studio,
                   track: track,
-                  onBackToCover: touch ? () => setState(() => _mode = 0) : null,
+                  onBackToCover: showCover,
                 ),
                 2 => queue,
                 _ => GestureDetector(
@@ -1037,31 +1071,16 @@ class _PlayerSheetState extends State<PlayerSheet> {
             widget.canFloat,
             widget.scene,
             showTranslate: (!touch || mode == 1) && studio.hasLyricTranslation,
-            queue: !touch
-                ? Builder(
-                    builder: (button) => RoundTool(
-                      key: const ValueKey('sheet-queue'),
-                      label: '播放队列',
-                      icon: CupertinoIcons.music_note_list,
-                      onTap: () =>
-                          openQueuePopover(button, anchorRect(button), studio),
-                    ),
-                  )
-                : RoundTool(
+            queue: touch && mode != 1
+                ? RoundTool(
                     key: const ValueKey('sheet-queue'),
                     label: mode == 2 ? '关闭队列' : '播放队列',
                     selected: mode == 2,
                     icon: CupertinoIcons.music_note_list,
                     color: mode == 2 ? palette(context).accent : null,
-                    onTap: () => setState(() {
-                      if (mode == 2) {
-                        _mode = _beforeQueue;
-                      } else {
-                        _beforeQueue = mode;
-                        _mode = 2;
-                      }
-                    }),
-                  ),
+                    onTap: toggleQueue,
+                  )
+                : null,
           );
           final content = Column(
             children: [
@@ -1072,16 +1091,34 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   child: pane,
                 ),
               ),
-              metadata,
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: progress,
-              ),
-              transport,
-              const SizedBox(height: 16),
+              if (mode == 1) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: tools,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: MiniPlayer.mobileMaxWidth,
+                    ),
+                    child: SizedBox(width: double.infinity, child: lyricPlayer),
+                  ),
+                ),
+              ] else ...[
+                metadata,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 22),
+                  child: progress,
+                ),
+                transport,
+                const SizedBox(height: 16),
+              ],
             ],
           );
-          final needed = MediaQuery.textScalerOf(context).scale(1) > 1.5
+          final needed = mode == 1
+              ? 280.0
+              : MediaQuery.textScalerOf(context).scale(1) > 1.5
               ? 530.0
               : 430.0;
           final foreground = box.maxHeight >= needed
@@ -1117,7 +1154,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                             key: ValueKey(track.id),
                             playing: studio.playing,
                             timeline: studio.timeline,
-                            cover: cover(420),
+                            cover: cover(420, radius: 0),
                           ),
                         ),
                         title: softSwap(
@@ -1154,8 +1191,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                               ? LyricDensity.compact
                               : LyricDensity.standard,
                         ),
-                        progress: progress,
-                        transport: transport,
+                        player: lyricPlayer,
                         resize: widget.resize,
                       ),
               ],
@@ -1729,7 +1765,7 @@ class TrackLyrics extends StatefulWidget {
 }
 
 class _LyricsState extends State<TrackLyrics> {
-  late int _accountRevision = widget.studio.accountRevision;
+  late LyricRequestKey _key = widget.studio.lyricKeyFor(widget.track);
   late Future<List<LyricLine>> _lines = load();
   Future<List<LyricLine>> load({bool retry = false}) =>
       widget.studio.lyricsFor(widget.track, retry: retry).then(parseLyrics);
@@ -1737,16 +1773,14 @@ class _LyricsState extends State<TrackLyrics> {
   @override
   void initState() {
     super.initState();
-    widget.studio.addListener(_checkAccount);
+    widget.studio.addListener(_refreshLyrics);
   }
 
-  void _checkAccount() {
-    final revision = widget.studio.accountRevision;
-    if (widget.track.cloudLyricSource == null || revision == _accountRevision) {
-      return;
-    }
+  void _refreshLyrics() {
+    final key = widget.studio.lyricKeyFor(widget.track);
+    if (key == _key) return;
     setState(() {
-      _accountRevision = revision;
+      _key = key;
       _lines = load();
     });
   }
@@ -1755,20 +1789,19 @@ class _LyricsState extends State<TrackLyrics> {
   void didUpdateWidget(TrackLyrics oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.studio != oldWidget.studio) {
-      oldWidget.studio.removeListener(_checkAccount);
-      widget.studio.addListener(_checkAccount);
+      oldWidget.studio.removeListener(_refreshLyrics);
+      widget.studio.addListener(_refreshLyrics);
     }
-    if (widget.track.id != oldWidget.track.id ||
-        widget.track.cloudLyricSource != oldWidget.track.cloudLyricSource ||
-        widget.studio != oldWidget.studio) {
-      _accountRevision = widget.studio.accountRevision;
+    final key = widget.studio.lyricKeyFor(widget.track);
+    if (key != _key || widget.studio != oldWidget.studio) {
+      _key = key;
       _lines = load();
     }
   }
 
   @override
   void dispose() {
-    widget.studio.removeListener(_checkAccount);
+    widget.studio.removeListener(_refreshLyrics);
     super.dispose();
   }
 
@@ -1780,11 +1813,7 @@ class _LyricsState extends State<TrackLyrics> {
     child: Semantics(
       label: widget.onBackToCover == null ? null : '显示封面',
       child: FutureBuilder(
-        key: ValueKey((
-          widget.track.id,
-          widget.track.cloudLyricSource,
-          widget.track.cloudLyricSource == null ? null : _accountRevision,
-        )),
+        key: ValueKey(_key),
         future: _lines,
         builder: (context, result) {
           if (result.connectionState != ConnectionState.done) {

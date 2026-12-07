@@ -143,15 +143,21 @@ Future<Json> reportPlayback(ModuleContext context, Json query) async {
   final reports = <String, dynamic>{};
   for (final action in ['plv', 'pld']) {
     final ended = action == 'pld';
+    final actualPlayed = min(played, time);
+    final eventSeconds = ended
+        ? timestamp ~/ 1000
+        : max(0, (timestamp ~/ 1000) - actualPlayed.round());
     final event = {
       ...common,
       'musiceffect_id': ended ? '1001' : '',
       'app_mode': ended ? 1 : 2,
       'fee': ended ? 8 : 1,
       if (ended) ...{
-        'time': min(played, time),
-        'realtime': min(played, time),
-        'end': 'interrupt',
+        'time': actualPlayed,
+        'realtime': actualPlayed,
+        'end': query['end'] is String && (query['end'] as String).isNotEmpty
+            ? query['end']
+            : 'interrupt',
         'lyriceffect': 'default',
         'displayMode': 'classic',
       },
@@ -159,7 +165,7 @@ Future<Json> reportPlayback(ModuleContext context, Json query) async {
     final content = await encodePlaybackRecord(
       protocol,
       wireJson(meta),
-      '${timestamp ~/ 1000}\x01_$action\x01${wireJson(event)}',
+      '$eventSeconds\x01_$action\x01${wireJson(event)}',
     );
     final boundary = hexText(protocol.bytes(16));
     final name =

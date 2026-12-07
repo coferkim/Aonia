@@ -205,12 +205,31 @@ void main() {
       await tester.tap(keyed('sheet-cover'));
       await tester.pumpAndSettle();
       expect(find.text('海岸'), findsOneWidget);
-      await tester.tap(keyed('sheet-queue'));
+      expect(keyed('mini-glass'), findsOneWidget);
+      expect(keyed('sheet-play'), findsNothing);
+      await tapKey(tester, 'mini-play');
+      expect(studio.output.calls.last, 'pause');
+      await tapKey(tester, 'mini-play');
+      expect(studio.output.calls.last, 'resume');
+
+      await tapKey(tester, 'player-comments');
+      expect(find.text('歌曲评论'), findsOneWidget);
+      expect(keyed('comment-draft').hitTestable(), findsOneWidget);
+      expect(keyed('mini-glass'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('海岸'), findsOneWidget);
+      expect(keyed('mini-glass'), findsOneWidget);
+
+      await tester.tap(keyed('mini-queue'));
       await tester.pumpAndSettle();
       await tester.tap(keyed('track-cloud:103').hitTestable().last);
       await tester.pumpAndSettle();
       expect(studio.played.last, fixtureTracks.last.id);
       await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(keyed('mini-glass'), findsNothing);
       await tester.pumpAndSettle();
       expect(keyed('open-player'), findsOneWidget);
     },

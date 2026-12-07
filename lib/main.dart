@@ -178,6 +178,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
   bool _librarySelection = false;
   bool _failed = false;
   RoomDestination _page = RoomDestination.recommend;
+  bool _showFriends = false;
   int _searchRequest = 0;
   int _recommendReveal = 0;
   bool _focusSearch = false;
@@ -272,6 +273,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
       _accountRevision = studio.accountRevision;
       _collection = null;
       _librarySelection = false;
+      _showFriends = false;
     }
     if (_notice != studio.noticeNumber) {
       _notice = studio.noticeNumber;
@@ -289,6 +291,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
 
   void _select(RoomDestination page, {bool focusSearch = false}) =>
       setState(() {
+        if (_page != page || _collection != null) _showFriends = false;
         _page = page;
         _focusSearch = focusSearch;
         if (focusSearch) _searchRequest++;
@@ -325,6 +328,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
     final studio = _studio, colors = palette(context);
     final ready =
         studio != null && studio.ready && studio.loadError == null && !_failed;
+    final showMiniPlayer =
+        _collection != null || _page != RoomDestination.inbox || _showFriends;
     final overlay = colors.dark
         ? SystemUiOverlayStyle.light
         : SystemUiOverlayStyle.dark;
@@ -506,6 +511,12 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                     ),
                                                   RoomDestination.inbox =>
                                                     MessagesPage(
+                                                      showFriends: _showFriends,
+                                                      onShowFriendsChanged:
+                                                          (value) => setState(
+                                                            () => _showFriends =
+                                                                value,
+                                                          ),
                                                       showHeading:
                                                           !desktopItems,
                                                       key: ValueKey(
@@ -643,38 +654,42 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                   ),
                                                 ),
                                         ),
-                                        softSwap(
-                                          context,
-                                          child: studio.current == null
-                                              ? const SizedBox.shrink()
-                                              : Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
-                                                  child: SizedBox(
-                                                    width:
-                                                        math.min(
-                                                              box.maxWidth - 32,
-                                                              470,
-                                                            ) *
-                                                            (1 - morph) +
-                                                        (box.maxWidth -
-                                                                contentLeft -
-                                                                32) *
-                                                            morph,
-                                                    child: MiniPlayer(
-                                                      studio: studio,
-                                                      scene: _scene,
-                                                      onOpen: () => openPlayer(
-                                                        context,
-                                                        studio,
+                                        if (showMiniPlayer)
+                                          softSwap(
+                                            context,
+                                            child: studio.current == null
+                                                ? const SizedBox.shrink()
+                                                : Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                          bottom: 8,
+                                                        ),
+                                                    child: SizedBox(
+                                                      width:
+                                                          math.min(
+                                                                box.maxWidth -
+                                                                    32,
+                                                                MiniPlayer
+                                                                    .mobileMaxWidth,
+                                                              ) *
+                                                              (1 - morph) +
+                                                          (box.maxWidth -
+                                                                  contentLeft -
+                                                                  32) *
+                                                              morph,
+                                                      child: MiniPlayer(
+                                                        studio: studio,
                                                         scene: _scene,
+                                                        onOpen: () =>
+                                                            openPlayer(
+                                                              context,
+                                                              studio,
+                                                              scene: _scene,
+                                                            ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-                                        ),
+                                          ),
                                       ],
                                     ),
                             ),

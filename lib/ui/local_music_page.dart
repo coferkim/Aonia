@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 
 import '../library/local_music_library.dart';
+import '../library/native_audio.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
@@ -12,7 +13,7 @@ import 'frosted.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
 
-/// 本机曲库页：目录扫描、GBK 标签还原、按专辑/歌手分组、本地红心与离线播放。
+/// 本机曲库页：文件导入、目录扫描、按专辑/歌手分组与离线播放。
 class LocalMusicPage extends StatefulWidget {
   const LocalMusicPage({
     super.key,
@@ -20,25 +21,32 @@ class LocalMusicPage extends StatefulWidget {
     this.embedded = true,
     this.showHeading = true,
     this.initialTab = 0,
+    this.pickAudio = selectAudioFiles,
   });
 
   final StudioController studio;
   final bool embedded;
   final bool showHeading;
   final int initialTab;
+  final Future<List<AudioImport>> Function() pickAudio;
 
   @override
   State<LocalMusicPage> createState() => _LocalMusicPageState();
 }
+
+enum _LibraryWork { picking, scanning, importing }
 
 class _LocalMusicPageState extends State<LocalMusicPage> {
   static const _tabLabels = ['全部', '按专辑', '按歌手', '我喜欢'];
 
   final _search = TextEditingController();
   late int _tab = widget.initialTab.clamp(0, _tabLabels.length - 1);
-  String _query = '', _message = '', _scanName = '';
-  bool _busy = false, _cancelRequested = false;
-  double _scanFraction = 0;
+  String _query = '', _message = '', _fileName = '';
+  _LibraryWork? _work;
+  bool get _scanning => _work == _LibraryWork.scanning;
+  bool get _busy => _scanning || _work == _LibraryWork.importing;
+  bool _cancelRequested = false;
+  double _progress = 0;
   final _expanded = <String>{};
 
   Future<List<LocalTrack>>? _data;
@@ -80,7 +88,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
   }
 
   void _cancelScan() {
-    if (!_busy) return;
+    if (!_scanning || _cancelRequested) return;
     setState(() {
       _cancelRequested = true;
       _message = '正在停止扫描…';
@@ -89,23 +97,22 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
 
   Future<void> _scan() async {
     final source = _library;
-    if (source == null || _busy) return;
-    final path = await getDirectoryPath(confirmButtonText: '扫描此文件夹');
-    if (path == null || !mounted) return;
-    setState(() {
-      _busy = true;
-      _cancelRequested = false;
-      _scanFraction = 0;
-      _scanName = '';
-      _message = '正在查找音频文件…';
-    });
-    var last = DateTime.now();
+    if (source == null || _work != null) return;
+    setState(() => _work = _LibraryWork.picking);
     try {
+      final path = await getDirectoryPath(confirmButtonText: '扫描此文件夹');
+      if (path == null || !mounted) return;
+      setState(() {
+        _work = _LibraryWork.scanning;
+        _message = '正在查找音频文件…';
+      });
+      var last = DateTime.now();
       final result = await source.scanDirectory(
         Directory(path),
         keepGoing: () => mounted && !_cancelRequested,
         onProgress: (done, total, name) {
           if (!mounted ||
+              _cancelRequested ||
               DateTime.now().difference(last).inMilliseconds < 90) {
             return;
           }
@@ -113,12 +120,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
           setState(() {
             if (total == 0) {
               _message = '正在查找音频文件…已发现 $done 个';
-              _scanFraction = 0;
+              _progress = 0;
             } else {
               _message = '正在扫描 $done / $total';
-              _scanFraction = (done / total).clamp(0.0, 1.0);
+              _progress = (done / total).clamp(0.0, 1.0);
             }
-            _scanName = name;
+            _fileName = name;
           });
         },
       );
@@ -128,19 +135,54 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
           : '扫描完成：新增 ${result.added} 首'
                 '${result.skipped == 0 ? '' : '，跳过 ${result.skipped} 个重复或不可读文件'}';
       widget.studio.localLibraryChanged();
-      _reload();
     } catch (error) {
       if (mounted) _message = '扫描失败：$error';
     } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _cancelRequested = false;
-          _scanFraction = 0;
-          _scanName = '';
-        });
-      }
+      _endWork();
     }
+  }
+
+  Future<void> _importFiles() async {
+    final source = _library;
+    if (source == null || _work != null) return;
+    setState(() => _work = _LibraryWork.picking);
+    try {
+      final files = await widget.pickAudio();
+      if (!mounted || files.isEmpty) return;
+      setState(() => _work = _LibraryWork.importing);
+      final result = await source.importAudioFiles(
+        files,
+        onProgress: (done, total, name) {
+          if (!mounted) return;
+          setState(() {
+            _message = '正在导入 ${done + 1} / $total';
+            _progress = done / total;
+            _fileName = name;
+          });
+        },
+      );
+      if (!mounted) return;
+      _message = [
+        '已导入 ${result.added} 首',
+        if (result.duplicates > 0) '${result.duplicates} 首已在曲库',
+        if (result.failed > 0) '${result.failed} 首导入失败',
+      ].join('，');
+      widget.studio.localLibraryChanged();
+    } catch (error) {
+      if (mounted) _message = '导入失败：$error';
+    } finally {
+      _endWork();
+    }
+  }
+
+  void _endWork() {
+    if (!mounted) return;
+    setState(() {
+      _work = null;
+      _cancelRequested = false;
+      _progress = 0;
+      _fileName = '';
+    });
   }
 
   List<({String title, String artist, List<StudioTrack> songs})> _albums(
@@ -274,11 +316,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                       _HeroCard(
                         studio: studio,
                         favoritesOnly: favoritesOnly,
-                        previewTrack: visible.firstOrNull ?? allTracks.firstOrNull,
+                        previewTrack:
+                            visible.firstOrNull ?? allTracks.firstOrNull,
                         trackCount: scoped.length,
                         albumCount: albumCount,
                         artistCount: artistCount,
-                        busy: _busy,
+                        scanning: _scanning,
                         canPlay: visible.isNotEmpty,
                         canScan: _library != null,
                         onPlayAll: () => studio.play(visible.first, visible),
@@ -286,7 +329,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                           studio.setMode(QueueMode.shuffle);
                           studio.play(visible.first, visible);
                         },
-                        onScan: _busy ? _cancelScan : _scan,
+                        onScan: _scanning && !_cancelRequested
+                            ? _cancelScan
+                            : _work == null
+                            ? _scan
+                            : null,
+                        onImport: _work == null ? _importFiles : null,
                       ),
                       const SizedBox(height: 14),
                       LayoutBuilder(
@@ -332,11 +380,11 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                             ? null
                             : Padding(
                                 padding: const EdgeInsets.only(top: 10),
-                                child: _ScanStatusBanner(
+                                child: _LibraryStatusBanner(
                                   busy: _busy,
                                   message: _message,
-                                  fraction: _scanFraction,
-                                  fileName: _scanName,
+                                  fraction: _progress,
+                                  fileName: _fileName,
                                   onDismiss: _busy
                                       ? null
                                       : () => setState(() => _message = ''),
@@ -372,13 +420,15 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                               ? '还没有喜欢的本地歌曲，点击歌曲右侧红心即可收藏'
                               : _library == null
                               ? '本机曲库暂不可用'
-                              : '还没有导入本地音乐，选择一个文件夹扫描入库',
-                          action: favoritesOnly || _library == null
+                              : '导入音频文件或扫描音乐文件夹',
+                          action:
+                              favoritesOnly || _library == null || _work != null
                               ? null
-                              : '扫描音乐文件夹',
-                          onTap: favoritesOnly || _library == null
+                              : '选择音频文件',
+                          onTap:
+                              favoritesOnly || _library == null || _work != null
                               ? null
-                              : _scan,
+                              : _importFiles,
                         ),
                       )
                     : visible.isEmpty
@@ -475,10 +525,8 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                       _expanded.add(key);
                                     }
                                   }),
-                                  onPlay: () => studio.play(
-                                    disc.songs.first,
-                                    disc.songs,
-                                  ),
+                                  onPlay: () =>
+                                      studio.play(disc.songs.first, disc.songs),
                                 ),
                             ],
                           );
@@ -527,19 +575,21 @@ class _HeroCard extends StatelessWidget {
     required this.trackCount,
     required this.albumCount,
     required this.artistCount,
-    required this.busy,
+    required this.scanning,
     required this.canPlay,
     required this.canScan,
     required this.onPlayAll,
     required this.onShuffle,
     required this.onScan,
+    required this.onImport,
   });
 
   final StudioController studio;
-  final bool favoritesOnly, busy, canPlay, canScan;
+  final bool favoritesOnly, scanning, canPlay, canScan;
   final StudioTrack? previewTrack;
   final int trackCount, albumCount, artistCount;
-  final VoidCallback onPlayAll, onShuffle, onScan;
+  final VoidCallback onPlayAll, onShuffle;
+  final VoidCallback? onScan, onImport;
 
   @override
   Widget build(BuildContext context) {
@@ -638,13 +688,20 @@ class _HeroCard extends StatelessWidget {
                       ),
                       if (canScan)
                         ActionPill(
-                          busy ? '停止扫描' : '扫描目录',
+                          scanning ? '停止扫描' : '扫描目录',
                           key: const ValueKey('local-scan'),
-                          icon: busy
+                          icon: scanning
                               ? CupertinoIcons.stop_fill
                               : CupertinoIcons.folder_badge_plus,
-                          selected: busy,
+                          selected: scanning,
                           onTap: onScan,
+                        ),
+                      if (canScan)
+                        ActionPill(
+                          '导入文件',
+                          key: const ValueKey('local-import'),
+                          icon: CupertinoIcons.arrow_down_doc,
+                          onTap: onImport,
                         ),
                     ],
                   ),
@@ -658,8 +715,8 @@ class _HeroCard extends StatelessWidget {
   }
 }
 
-class _ScanStatusBanner extends StatelessWidget {
-  const _ScanStatusBanner({
+class _LibraryStatusBanner extends StatelessWidget {
+  const _LibraryStatusBanner({
     required this.busy,
     required this.message,
     required this.fraction,

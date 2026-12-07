@@ -24,6 +24,7 @@ import 'track.dart';
 export 'playback_memory.dart' show QueueMode;
 
 typedef Timeline = ({Duration position, Duration total});
+typedef LyricRequestKey = (String, CloudLyricSource?, int);
 
 class StudioController extends ChangeNotifier {
   StudioController(this.backend, {PlaybackMemory? memory})
@@ -52,7 +53,7 @@ class StudioController extends ChangeNotifier {
     ]);
   }
   final StudioBackend backend;
-  (String, CloudLyricSource?, int?)? _lyricKey;
+  LyricRequestKey? _lyricKey;
   Future<String>? _lyrics;
   bool lyricTranslation = true;
   String? _translatedTrackId;
@@ -71,9 +72,14 @@ class StudioController extends ChangeNotifier {
 
   void toggleLyricTranslation() => setLyricTranslation(!lyricTranslation);
 
+  LyricRequestKey lyricKeyFor(StudioTrack track) => (
+    track.id,
+    track.cloudLyricSource,
+    track.isLocal ? libraryRevision.value : accountRevision,
+  );
+
   Future<String> lyricsFor(StudioTrack track, {bool retry = false}) {
-    final source = track.cloudLyricSource;
-    final key = (track.id, source, source == null ? null : accountRevision);
+    final key = lyricKeyFor(track);
     if (_lyricKey != key || retry || _lyrics == null) {
       _lyricKey = key;
       if (track.id == current?.id && _hasLyricTranslation) {
@@ -84,7 +90,11 @@ class StudioController extends ChangeNotifier {
       _lyrics = future;
       unawaited(
         future.then((raw) {
-          if (_closed || _lyricKey != key) return;
+          if (_closed ||
+              !identical(_lyrics, future) ||
+              lyricKeyFor(track) != key) {
+            return;
+          }
           final available = hasChineseTranslation(parseLyrics(raw));
           final changed =
               _translatedTrackId != track.id ||
@@ -389,23 +399,81 @@ class StudioController extends ChangeNotifier {
       }
     }
   }
+
   Duration? _cachePosition;
   Duration _heard = Duration.zero;
+  Duration _unreportedHeard = Duration.zero;
+  StudioTrack? _heardTrack;
+  Duration _heardTotal = Duration.zero;
+  String? _heardLevel;
+  int _heardAccount = -1;
   bool _cacheSeeking = false;
 
-  void _resetListening() {
+  void _resetListening({bool report = false, bool completed = false}) {
+    if (report) _flushListeningReport(completed: completed);
     _cachePosition = null;
     _heard = Duration.zero;
+    _unreportedHeard = Duration.zero;
+    _heardTrack = null;
+    _heardTotal = Duration.zero;
+    _heardLevel = null;
+    _heardAccount = -1;
+  }
+
+  void _flushListeningReport({required bool completed, int minSeconds = 10}) {
+    final track = _heardTrack;
+    final seconds = _unreportedHeard.inSeconds;
+    final total = _heardTotal.inSeconds;
+    final level = _heardLevel;
+    final account = _heardAccount;
+    if (track == null ||
+        track.isLocal ||
+        seconds < minSeconds ||
+        account != accountRevision) {
+      return;
+    }
+    _unreportedHeard = Duration.zero;
+    _backgroundTasks = Future.wait<void>([
+      _backgroundTasks,
+      _submitListeningReport(
+        track: track,
+        playedSeconds: seconds,
+        totalSeconds: total,
+        level: level,
+        account: account,
+        completed: completed,
+      ),
+    ]);
+  }
+
+  Future<void> _submitListeningReport({
+    required StudioTrack track,
+    required int playedSeconds,
+    required int totalSeconds,
+    required String? level,
+    required int account,
+    required bool completed,
+  }) async {
+    try {
+      final user = await viewer;
+      if (user == null || account != accountRevision) return;
+      await SocialApi(backend.runFeature).reportPlay(
+        songId: track.remoteId,
+        playedSeconds: playedSeconds,
+        totalSeconds: totalSeconds > 0
+            ? totalSeconds
+            : track.duration.inSeconds,
+        level: level,
+        completed: completed,
+      );
+    } catch (_) {
+      // Listening telemetry must never disrupt playback.
+    }
   }
 
   void _observeListening(Duration position) {
-    final track = current, player = _caching;
-    if (track == null ||
-        player == null ||
-        trial ||
-        !playing ||
-        _switching ||
-        _cacheSeeking) {
+    final track = current;
+    if (track == null || trial || !playing || _switching || _cacheSeeking) {
       return;
     }
     final previous = _cachePosition;
@@ -413,10 +481,26 @@ class StudioController extends ChangeNotifier {
     if (previous == null) return;
     final step = position - previous;
     // Sample decoded progress. A skipped interval or a seek cannot qualify a song.
-    if (step <= Duration.zero || step > const Duration(seconds: 2)) return;
+    // Allow up to 3.5s per tick so 2.0x playback speed still counts cleanly.
+    if (step <= Duration.zero || step > const Duration(milliseconds: 3500)) {
+      return;
+    }
     final before = _heard.inSeconds;
     _heard += step;
-    if (_heard.inSeconds > before) {
+    if (!track.isLocal) {
+      if (_heardTrack?.id != track.id || _heardAccount != accountRevision) {
+        _heardTrack = track;
+        _heardAccount = accountRevision;
+        _unreportedHeard = Duration.zero;
+      }
+      _heardTotal = timeline.value.total > Duration.zero
+          ? timeline.value.total
+          : track.duration;
+      _heardLevel = streamLevel ?? quality;
+      _unreportedHeard += step;
+    }
+    final player = _caching;
+    if (player != null && _heard.inSeconds > before) {
       final level = player.cacheStreamFor(track);
       if (level != null) {
         unawaited(
@@ -549,9 +633,8 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _fetchLikeCount(StudioTrack track) async {
     try {
-      final count = await SocialApi(backend.runFeature).songRedCount(
-        track.remoteId,
-      );
+      final count = await SocialApi(backend.runFeature)
+          .songRedCount(track.remoteId);
       if (_closed || count == null) return;
       if (_likeCounts.length >= 200) {
         _likeCounts.remove(_likeCounts.keys.first);
@@ -564,6 +647,7 @@ class StudioController extends ChangeNotifier {
       _likeCountPending.remove(track.id);
     }
   }
+
   int _likesRevision = 0, _likeEdits = 0;
   int get accountRevision => _likesRevision;
   Future<bool>? _likeSync;
@@ -616,6 +700,9 @@ class StudioController extends ChangeNotifier {
     if (_closed || value == phase) return;
     _cachePosition = null;
     phase = value;
+    if (value == PlaybackPhase.completed) {
+      _flushListeningReport(completed: true, minSeconds: 5);
+    }
     if (value == PlaybackPhase.completed &&
         !_switching &&
         together.allowAutomaticAdvance) {
@@ -628,6 +715,9 @@ class StudioController extends ChangeNotifier {
       );
     }
     _changed();
+    if (value == PlaybackPhase.paused) {
+      _flushListeningReport(completed: false, minSeconds: 15);
+    }
     if (value == PlaybackPhase.paused || value == PlaybackPhase.completed) {
       unawaited(flush());
     }
@@ -758,9 +848,9 @@ class StudioController extends ChangeNotifier {
     bool resetDecoder = false,
   }) async {
     _preparingTrack = track;
-    _resetListening();
-    final account = accountRevision;
     final continuation = current?.id == track.id && resumeAt != null;
+    _resetListening(report: !continuation, completed: false);
+    final account = accountRevision;
     final previous = timeline.value;
     timeline.value = (position: Duration.zero, total: track.duration);
     _changed();
@@ -1216,6 +1306,7 @@ class StudioController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _flushListeningReport(completed: false, minSeconds: 10);
     final saved = flush();
     final accountWrites = accounts.settled;
     _closed = true;
@@ -1225,13 +1316,14 @@ class StudioController extends ChangeNotifier {
     for (final subscription in _events) {
       unawaited(subscription.cancel());
     }
-    _shutdown = Future.wait<void>([
-      saved,
-      accountWrites,
-      _commands,
-      _writes,
-      ?_volumeWrite,
-    ]).then((_) async {
+    _shutdown =
+        Future.wait<void>([
+          saved,
+          accountWrites,
+          _commands,
+          _writes,
+          ?_volumeWrite,
+        ]).then((_) async {
           await _backgroundTasks;
           await recentHistory.settled;
           await backend.close();

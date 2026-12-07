@@ -124,14 +124,12 @@ Future<Json?> readLibrary(
     case NeteaseEndpoint.lyric:
     case NeteaseEndpoint.lyricNew:
       if (!id.startsWith('local:')) return null;
-      final track = (await library.tracks())
-          .where((track) => track.id == id)
-          .firstOrNull;
-      return track == null
+      final lyrics = await library.lyricsFor(id);
+      return lyrics == null
           ? failure(404, '本地歌曲不存在')
           : answer({
               'code': 200,
-              'lrc': {'lyric': track.lyrics},
+              'lrc': {'lyric': lyrics},
             });
     case NeteaseEndpoint.songUrl:
     case NeteaseEndpoint.songUrlV1:

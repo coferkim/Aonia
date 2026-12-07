@@ -90,6 +90,7 @@ class NeteaseMusic {
   Map<String, String> get sessionCookies =>
       Map.unmodifiable(_transport.session.cookies);
   Future<void> Function(Json)? persistSession;
+  int get sessionGeneration => _transport.session.generation;
   Json get sessionSnapshot => _transport.session.snapshot;
   void restoreSnapshot(Json snapshot) {
     _transport.clear();

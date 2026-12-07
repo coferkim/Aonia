@@ -424,6 +424,53 @@ extension ProfileActivity on SocialApi {
     return _reportedTime(data);
   }
 
+  /// 上报单曲有效听歌时长，供网易云统计「累计听歌时长」与听歌记录。
+  /// 优先走新版 `scrobble_v1`（加密 NCBL 日志），失败时回退传统 `scrobble` 接口。
+  Future<bool> reportPlay({
+    required String songId,
+    required int playedSeconds,
+    int? totalSeconds,
+    String? sourceId,
+    String? level,
+    bool completed = false,
+  }) async {
+    if (socialId(songId) == null || playedSeconds <= 0) return false;
+    final total = totalSeconds != null && totalSeconds > 0
+        ? totalSeconds
+        : playedSeconds;
+    final clampedPlayed = playedSeconds > total ? total : playedSeconds;
+    final src = (sourceId != null && socialId(sourceId) != null)
+        ? sourceId
+        : songId;
+    try {
+      final reply = await call(NeteaseEndpoint.scrobbleV1, {
+        'id': songId,
+        'sourceid': src,
+        'time': clampedPlayed,
+        'total': total,
+        if (level != null && level.isNotEmpty) 'level': level,
+        'end': completed ? 'playend' : 'interrupt',
+      });
+      final body = reply['body'];
+      if (reply['status'] == 200 && body is Map && body['code'] == 200) {
+        return true;
+      }
+    } catch (_) {
+      // Fall through to legacy scrobble endpoint.
+    }
+    try {
+      final fallback = await call(NeteaseEndpoint.scrobble, {
+        'id': songId,
+        'sourceid': src,
+        'time': clampedPlayed,
+      });
+      final body = fallback['body'];
+      return fallback['status'] == 200 && body is Map && body['code'] == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<HeardTrack>> footprints() async {
     final data = _map(
       (await _body(NeteaseEndpoint.recordRecentSong, {'limit': 100}))['data'],

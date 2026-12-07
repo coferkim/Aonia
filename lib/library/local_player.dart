@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'local_music_library.dart';
 
+export 'local_music_library.dart' show AudioImport;
+
 enum PlaybackPhase { stopped, playing, paused, completed }
 
 abstract interface class PlaybackPositionProbe {
@@ -25,12 +27,6 @@ abstract interface class AudioOutput {
   Future<void> close();
 }
 
-class AudioImport {
-  const AudioImport(this.name, this.openRead);
-  final String name;
-  final Stream<List<int>> Function() openRead;
-}
-
 class LocalPlayer {
   LocalPlayer(this.library, this.output, this.pick);
   final LocalMusicLibrary library;
@@ -46,7 +42,11 @@ class LocalPlayer {
     final files = await pick();
     return [
       for (final file in files)
-        await library.importAudio(file.name, file.openRead),
+        await library.importAudio(
+          file.name,
+          file.openRead,
+          originalFile: file.originalFile,
+        ),
     ];
   }
 

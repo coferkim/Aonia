@@ -22,6 +22,13 @@ const _formats = {
 };
 final _digest = RegExp(r'^[a-f0-9]{64}$');
 
+class AudioImport {
+  const AudioImport(this.name, this.openRead, {this.originalFile});
+  final String name;
+  final Stream<List<int>> Function() openRead;
+  final File? originalFile;
+}
+
 /// 常驻扫描 worker：哈希 + 标签解析都在本隔离区内完成（不嵌套开新 isolate）。
 /// 启动消息为 `[主端口, 已知内容哈希快照]`，快照内的文件跳过标签解析。
 void _scanWorker(List<dynamic> bootstrap) {
@@ -36,14 +43,16 @@ void _scanWorker(List<dynamic> bootstrap) {
     String? digest;
     Map<String, dynamic>? tags;
     try {
-      digest = (await sha256.bind(File(path).openRead()).first).toString();
+      final file = File(path);
+      digest = (await sha256.bind(file.openRead()).first).toString();
       if (!known.contains(digest)) {
         final parsed = readTagsSync(path, withCover: true);
+        final sidecar = await readSidecarLyrics(file);
         tags = {
           'title': parsed.title,
           'artist': parsed.artist,
           'album': parsed.album,
-          'lyrics': parsed.lyrics,
+          'lyrics': sidecar.isEmpty ? parsed.lyrics : sidecar,
           'durationMs': parsed.duration.inMilliseconds,
           'cover': parsed.cover,
         };
@@ -113,12 +122,8 @@ class LocalTrack {
         value['durationMs'] is! int ||
         value['durationMs'] < 0 ||
         value['favorite'] is! bool ||
-        [
-          'title',
-          'artist',
-          'album',
-          'lyrics',
-        ].any((key) => value[key] is! String)) {
+        (value['lyrics'] != null && value['lyrics'] is! String) ||
+        ['title', 'artist', 'album'].any((key) => value[key] is! String)) {
       throw const FormatException('本机曲库索引损坏');
     }
     return LocalTrack._(
@@ -127,7 +132,7 @@ class LocalTrack {
       repairTagText(value['title']),
       repairTagText(value['artist']),
       repairTagText(value['album']),
-      repairTagText(value['lyrics']),
+      repairTagText(value['lyrics'] as String? ?? ''),
       value['durationMs'],
       value['favorite'],
       root,
@@ -260,6 +265,7 @@ class LocalMusicLibrary {
     album: album,
     lyrics: lyrics,
     duration: duration,
+    originalFile: source,
   );
 
   Future<LocalTrack> importAudio(
@@ -270,7 +276,46 @@ class LocalMusicLibrary {
     String album = '',
     String lyrics = '',
     Duration duration = Duration.zero,
+    File? originalFile,
+  }) async => (await _importAudio(
+    AudioImport(name, openRead, originalFile: originalFile),
+    title: title,
+    artist: artist,
+    album: album,
+    lyrics: lyrics,
+    duration: duration,
+  )).track;
+
+  Future<({int added, int duplicates, int failed})> importAudioFiles(
+    List<AudioImport> files, {
+    void Function(int done, int total, String name)? onProgress,
+  }) async {
+    var added = 0, duplicates = 0, failed = 0;
+    for (final (index, file) in files.indexed) {
+      onProgress?.call(index, files.length, file.name);
+      try {
+        final result = await _importAudio(file);
+        if (result.added) {
+          added++;
+        } else {
+          duplicates++;
+        }
+      } on Exception {
+        failed++;
+      }
+    }
+    return (added: added, duplicates: duplicates, failed: failed);
+  }
+
+  Future<({LocalTrack track, bool added})> _importAudio(
+    AudioImport file, {
+    String? title,
+    String artist = '',
+    String album = '',
+    String lyrics = '',
+    Duration duration = Duration.zero,
   }) => _serialized(() async {
+    final name = file.name;
     final dot = name.lastIndexOf('.');
     final extension = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
     if (!_formats.contains(extension) || duration.isNegative) {
@@ -280,41 +325,69 @@ class LocalMusicLibrary {
     await _media.create(recursive: true);
     final stage = File.fromUri(_media.uri.resolve(_temporary()));
     try {
-      await openRead().pipe(stage.openWrite());
+      await file.openRead().pipe(stage.openWrite());
       if (await stage.length() == 0) throw const FormatException('音频文件为空');
       final hash = (await sha256.bind(stage.openRead()).single).toString();
-      final existing = tracks
-          .where((track) => track.digest == hash)
-          .firstOrNull;
-      final tags = existing == null
-          ? await tagsFromFile(stage, withCover: true)
+      final index = tracks.indexWhere((track) => track.digest == hash);
+      final existing = index < 0 ? null : tracks[index];
+      final needLyrics = existing?.lyrics.isNotEmpty != true && lyrics.isEmpty;
+      final needCover =
+          existing == null ||
+          existing._hasCover != true ||
+          !await File.fromUri(existing._coverUri).exists();
+      final sidecar = needLyrics && file.originalFile != null
+          ? await readSidecarLyrics(file.originalFile!)
+          : '';
+      final tags = needCover || (needLyrics && sidecar.isEmpty)
+          ? await tagsFromFile(stage, withCover: needCover)
           : emptyTags;
-      final track =
-          existing ??
-          LocalTrack._(
-            hash,
-            extension,
-            title?.trim().isNotEmpty == true
-                ? title!.trim()
-                : tags.title.isEmpty
-                ? name.substring(0, dot)
-                : tags.title,
-            artist.trim().isEmpty ? tags.artist : artist.trim(),
-            album.trim().isEmpty ? tags.album : album.trim(),
-            lyrics.isEmpty ? tags.lyrics : lyrics,
-            (duration == Duration.zero ? tags.duration : duration)
-                .inMilliseconds,
-            false,
-            _root,
-            tags.cover != null,
-          );
+      final readLyrics = lyrics.isNotEmpty
+          ? lyrics
+          : sidecar.isNotEmpty
+          ? sidecar
+          : tags.lyrics;
+      final LocalTrack track;
+      if (existing == null) {
+        track = LocalTrack._(
+          hash,
+          extension,
+          title?.trim().isNotEmpty == true
+              ? title!.trim()
+              : tags.title.isEmpty
+              ? name.substring(0, dot)
+              : tags.title,
+          artist.trim().isEmpty ? tags.artist : artist.trim(),
+          album.trim().isEmpty ? tags.album : album.trim(),
+          readLyrics,
+          (duration == Duration.zero ? tags.duration : duration).inMilliseconds,
+          false,
+          _root,
+          tags.cover != null,
+        );
+      } else if (existing.source.isNotEmpty ||
+          tags.cover != null ||
+          (existing.lyrics.isEmpty && readLyrics.isNotEmpty)) {
+        track = LocalTrack._read({
+          ...existing.toJson(),
+          'lyrics': existing.lyrics.isEmpty ? readLyrics : existing.lyrics,
+          if (tags.cover != null) 'hasCover': true,
+          'source': '',
+          'modified': 0,
+          'size': 0,
+        }, _root);
+      } else {
+        track = existing;
+      }
       final destination = _file(track);
       if (!await destination.exists()) await stage.rename(destination.path);
+      if (tags.cover != null) await _writeCover(track, tags.cover!);
       if (existing == null) {
-        if (tags.cover != null) await _writeCover(track, tags.cover!);
         await _save([...tracks, track]);
+      } else if (!identical(existing, track)) {
+        tracks[index] = track;
+        await _save(tracks);
       }
-      return track;
+      return (track: track, added: existing == null);
     } finally {
       if (await stage.exists()) await stage.delete();
     }
@@ -589,6 +662,30 @@ class LocalMusicLibrary {
   Future<LocalTrack?> track(String id) => _serialized(
     () async => (await _read()).where((item) => item.id == id).firstOrNull,
   );
+
+  /// 补读旧索引中遗漏的歌词，只处理用户正在打开的曲目。
+  Future<String?> lyricsFor(String id) => _serialized(() async {
+    final tracks = await _read();
+    final index = tracks.indexWhere((track) => track.id == id);
+    if (index < 0) return null;
+    final track = tracks[index];
+    if (track.lyrics.isNotEmpty) return track.lyrics;
+    final uri = await audioUri(track);
+    if (uri == null) return '';
+    final file = File.fromUri(uri);
+    final sidecar = track.source.isEmpty ? '' : await readSidecarLyrics(file);
+    final lyrics = sidecar.isEmpty
+        ? (await tagsFromFile(file)).lyrics
+        : sidecar;
+    if (lyrics.isNotEmpty) {
+      tracks[index] = LocalTrack._read({
+        ...track.toJson(),
+        'lyrics': lyrics,
+      }, _root);
+      await _save(tracks);
+    }
+    return lyrics;
+  });
 
   Future<List<LocalPlaylist>> _readPlaylists() async {
     if (!await _playlists.exists()) return [];

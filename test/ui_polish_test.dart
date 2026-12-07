@@ -93,7 +93,9 @@ void main() {
         greaterThanOrEqualTo(6),
       );
 
-      final scrim = tester.widget<WindowChrome>(find.byType(WindowChrome)).scrim!;
+      final scrim = tester
+          .widget<WindowChrome>(find.byType(WindowChrome))
+          .scrim!;
       expect(scrim.color.a, 0);
       if (Platform.isWindows) {
         expect(keyed('window-caption-scrim'), findsOneWidget);
@@ -110,8 +112,8 @@ void main() {
 
       // Verify player sheet header & metadata round buttons have clear gaps.
       expect(
-        tester.getRect(keyed('detach-player')).left -
-            tester.getRect(keyed('sheet-queue')).right,
+        tester.getRect(keyed('sheet-fullscreen')).left -
+            tester.getRect(keyed('detach-player')).right,
         greaterThanOrEqualTo(8),
       );
       expect(
@@ -131,7 +133,7 @@ void main() {
       );
 
       // Stacked popover blends on top of the player sheet barrier.
-      await tapKey(tester, 'sheet-queue');
+      await tapKey(tester, 'mini-queue');
       expect(
         scrim.color,
         Color.alphaBlend(const Color(0x2408101a), const Color(0x230f1420)),
@@ -305,7 +307,8 @@ void main() {
       await mouse.moveTo(tester.getCenter(card));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 110));
-      final midGap = tester.getRect(sleeve1).left - tester.getRect(sleeve0).left;
+      final midGap =
+          tester.getRect(sleeve1).left - tester.getRect(sleeve0).left;
       expect(midGap, greaterThan(restGap));
 
       await tester.pumpAndSettle();
@@ -418,8 +421,8 @@ void main() {
 
         final disc = tester.getRect(keyed('full-vinyl-disc'));
         final lyrics = tester.getRect(keyed('lyrics-lines'));
-        expect(keyed('full-progress'), findsOneWidget);
-        expect(find.byType(TransportControls), findsOneWidget);
+        expect(keyed('mini-progress'), findsOneWidget);
+        expect(keyed('mini-play').hitTestable(), findsOneWidget);
         expect(
           lyrics.right,
           lessThan(disc.left - 24),
@@ -517,7 +520,12 @@ void main() {
       final variants = <Widget>[
         const WorkspaceSkeleton(),
         const TrackListSkeleton(count: 6, numbered: true, scrollable: true),
-        const TrackListSkeleton(count: 6, compact: true, split: true, scrollable: true),
+        const TrackListSkeleton(
+          count: 6,
+          compact: true,
+          split: true,
+          scrollable: true,
+        ),
         const CoverGridSkeleton(rows: 2, caption: true, scrollable: true),
         const SidebarPlaylistsSkeleton(),
         const FmCardSkeleton(),
@@ -547,7 +555,10 @@ void main() {
             await tester.pump(const Duration(milliseconds: 80));
             expect(tester.takeException(), isNull);
             expect(find.byType(SkeletonShimmer), findsOneWidget);
-            expect(find.byType(ShaderMask), reduced ? findsNothing : findsOneWidget);
+            expect(
+              find.byType(ShaderMask),
+              reduced ? findsNothing : findsOneWidget,
+            );
             final bones = find.byType(SkeletonBone);
             expect(bones, findsWidgets);
             final firstBone = tester.getSize(bones.first);
@@ -797,7 +808,10 @@ void main() {
       expect(cardBg().color!.a, greaterThan(0));
       expect(cardBorder().border!.top.color.a, greaterThan(0));
       expect(cellTransform(firstCell).transform.entry(0, 2), lessThan(-.03));
-      expect(cellTransform(neighborCell).transform.entry(0, 2), greaterThan(.04));
+      expect(
+        cellTransform(neighborCell).transform.entry(0, 2),
+        greaterThan(.04),
+      );
       final restingMatrix = cellTransform(firstCell).transform.storage.toList();
       await tester.pump(const Duration(seconds: 3));
       expect(tester.hasRunningAnimations, isFalse);
@@ -1097,54 +1111,50 @@ void main() {
     },
   );
 
-  test(
-    'AdOffer.parse extracts real ad receipt fields and rejects responses missing reqUid or contextInfo',
-    () {
-      final valid = AdOffer.parse({
-        'extra': {'reqId': 'req-400002'},
-        'ads': {
-          '400002_0': [
-            {
-              'title': '品牌激励广告',
-              'description': '观看 5 秒领取 30 分钟免费听歌',
-              'duration': 5,
-              'extJson':
-                  '{"contextInfo":{"req_id":"req-400002","slot":"400002_0"},"creativeType":36,"rightsGainMethod":2,"appInfo":{"pkg":"aonia"}}',
-            },
-          ],
-        },
-      });
-      expect(valid, isNotNull);
-      expect(valid!.reqUid, 'req-400002');
-      expect(valid.title, '品牌激励广告');
-      expect(valid.viewSeconds, 5);
-      expect(valid.extraClaimFields['creativeType'], 36);
-      expect(valid.extraClaimFields['rightsGainMethod'], 2);
-      expect(valid.extraClaimFields['appInfo'], {'pkg': 'aonia'});
+  test('AdOffer.parse extracts real ad receipt fields and rejects responses missing reqUid or contextInfo', () {
+    final valid = AdOffer.parse({
+      'extra': {'reqId': 'req-400002'},
+      'ads': {
+        '400002_0': [
+          {
+            'title': '品牌激励广告',
+            'description': '观看 5 秒领取 30 分钟免费听歌',
+            'duration': 5,
+            'extJson': '{"contextInfo":{"req_id":"req-400002","slot":"400002_0"},"creativeType":36,"rightsGainMethod":2,"appInfo":{"pkg":"aonia"}}',
+          },
+        ],
+      },
+    });
+    expect(valid, isNotNull);
+    expect(valid!.reqUid, 'req-400002');
+    expect(valid.title, '品牌激励广告');
+    expect(valid.viewSeconds, 5);
+    expect(valid.extraClaimFields['creativeType'], 36);
+    expect(valid.extraClaimFields['rightsGainMethod'], 2);
+    expect(valid.extraClaimFields['appInfo'], {'pkg': 'aonia'});
 
-      final missingContext = AdOffer.parse({
-        'extra': {'reqId': 'req-only'},
-        'ads': {
-          '400002_0': [
-            {'title': '缺少凭据的广告'},
-          ],
-        },
-      });
-      expect(missingContext, isNull);
+    final missingContext = AdOffer.parse({
+      'extra': {'reqId': 'req-only'},
+      'ads': {
+        '400002_0': [
+          {'title': '缺少凭据的广告'},
+        ],
+      },
+    });
+    expect(missingContext, isNull);
 
-      final status = AdListeningStatus.parse({
-        'code': 200,
-        'data': {
-          'freeListenRemainTime': 1800,
-          'rightsGainDuration': 30,
-          'todayRemainCount': 4,
-        },
-      });
-      expect(status.remainingLabel, '剩余 30 分钟');
-      expect(status.rewardStep, const Duration(minutes: 30));
-      expect(status.remainingCount, 4);
-    },
-  );
+    final status = AdListeningStatus.parse({
+      'code': 200,
+      'data': {
+        'freeListenRemainTime': 1800,
+        'rightsGainDuration': 30,
+        'todayRemainCount': 4,
+      },
+    });
+    expect(status.remainingLabel, '剩余 30 分钟');
+    expect(status.rewardStep, const Duration(minutes: 30));
+    expect(status.remainingCount, 4);
+  });
 
   testWidgets(
     'ordinary users see free-listen ad reward banner and claim flow while VIP users do not',
@@ -1302,10 +1312,7 @@ void main() {
       expect(find.text('已领取 30 分钟免费听歌时长'), findsOneWidget);
       await tester.ensureVisible(keyed('ad-remaining-label'));
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Text>(keyed('ad-remaining-label')).data,
-        '剩余 40 分钟',
-      );
+      expect(tester.widget<Text>(keyed('ad-remaining-label')).data, '剩余 40 分钟');
 
       // Verify Settings also exposes settings-ad-reward for standard user
       await tester.pumpWidget(
@@ -1350,11 +1357,7 @@ void main() {
                 'status': 200,
                 'body': {
                   'code': 200,
-                  'profile': {
-                    'userId': 902,
-                    'nickname': '黑胶会员',
-                    'vipType': 11,
-                  },
+                  'profile': {'userId': 902, 'nickname': '黑胶会员', 'vipType': 11},
                 },
               };
             case NeteaseEndpoint.vipInfo:
@@ -1627,15 +1630,15 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
-      final landscapeFade = tester.widget<AnimatedOpacity>(
+      expect(
         find
-            .ancestor(
-              of: keyed('landscape-transport-rail'),
-              matching: find.byType(AnimatedOpacity),
+            .descendant(
+              of: keyed('full-player-rail'),
+              matching: keyed('mini-play'),
             )
-            .first,
+            .hitTestable(),
+        findsOneWidget,
       );
-      expect(landscapeFade.opacity, 1);
 
       await tester.tap(keyed('exit-fullscreen'));
       await tester.pumpAndSettle();
@@ -1741,7 +1744,7 @@ void main() {
       // Portrait must NOT switch to the vinyl style.
       expect(keyed('full-vinyl-disc'), findsNothing);
       expect(keyed('portrait-song-header'), findsOneWidget);
-      expect(keyed('full-progress'), findsOneWidget);
+      expect(keyed('mini-progress'), findsOneWidget);
 
       tester.view.physicalSize = const Size(844, 390);
       for (final style in FullVinylStyle.values) {
@@ -1752,16 +1755,13 @@ void main() {
           style == FullVinylStyle.classic ? findsNothing : findsOneWidget,
         );
         expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
-        final rail = keyed('landscape-transport-rail');
-        for (final control in [
-          keyed('full-progress'),
-          find.byType(TransportControls),
-        ]) {
+        final rail = keyed('full-player-rail');
+        for (final control in [keyed('mini-progress'), keyed('mini-play')]) {
           expect(control, findsOneWidget);
           expect(find.descendant(of: rail, matching: control), findsOneWidget);
         }
         backend.output.calls.clear();
-        await tester.tap(keyed('full-progress'));
+        await tester.tap(keyed('mini-progress'));
         await tester.pumpAndSettle();
         expect(
           backend.output.calls.where((call) => call.startsWith('seek:')),
@@ -1863,10 +1863,7 @@ void main() {
             'picUrl': 'https://example.test/ad.jpg',
             'reqId': 'adx_req=very-long-tracking-blob',
             'creativeType': 2,
-            'listeningRightsInfo': {
-              'rightsGainMethod': 4,
-              'clickStayTime': 8,
-            },
+            'listeningRightsInfo': {'rightsGainMethod': 4, 'clickStayTime': 8},
             'extJson': jsonEncode({
               'contextInfo': {
                 'req_id': '3dd755228d1a4874b42036864e8b6f3c',
@@ -1890,7 +1887,10 @@ void main() {
           if (endpoint == NeteaseEndpoint.adListeningRights) {
             return {
               'status': 200,
-              'body': {'code': 200, 'data': {'rightsRemainingTime': 0}},
+              'body': {
+                'code': 200,
+                'data': {'rightsRemainingTime': 0},
+              },
             };
           }
           if (endpoint == NeteaseEndpoint.adGet) {
@@ -1921,12 +1921,17 @@ void main() {
               },
             };
           }
-          return {'status': 200, 'body': {'code': 200}};
+          return {
+            'status': 200,
+            'body': {'code': 200},
+          };
         };
       final studio = StudioController(backend);
       addTearDown(studio.dispose);
       await tester.pumpWidget(
-        CupertinoApp(home: AdRewardPage(studio: studio, uid: '18000642663')),
+        CupertinoApp(
+          home: AdRewardPage(studio: studio, uid: '18000642663'),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('网易云安全验证'), findsOneWidget);
@@ -2006,7 +2011,10 @@ void main() {
               },
             };
           }
-          return {'status': 200, 'body': {'code': 200}};
+          return {
+            'status': 200,
+            'body': {'code': 200},
+          };
         };
       final studio = StudioController(backend);
       addTearDown(studio.dispose);
@@ -2095,10 +2103,7 @@ void main() {
         if (high) {
           expect(shadows.every((s) => s.color.a == 0), isTrue);
         } else {
-          expect(
-            shadows.map((s) => s.blurRadius).toList(),
-            [8.0, 20.0, 38.0],
-          );
+          expect(shadows.map((s) => s.blurRadius).toList(), [8.0, 20.0, 38.0]);
           expect(shadows.first.color.a, greaterThan(.5));
           expect(shadows.first.color.a, greaterThan(shadows[1].color.a));
           expect(shadows[1].color.a, greaterThan(shadows[2].color.a));
