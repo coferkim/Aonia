@@ -82,6 +82,10 @@ class LocalTrack {
   final Uri _root;
   final bool? _hasCover;
   Uri get _coverUri => _root.resolve('covers/$digest.art');
+  Uri get coverUri => _coverUri;
+  bool get hasCover => _hasCover == true;
+  bool get needsMetadataEnrichment =>
+      artist.isEmpty || album.isEmpty || lyrics.isEmpty || _hasCover != true;
   Future<Uri?> artwork() async {
     if (_hasCover == false) return null;
     if (_hasCover == true && await File.fromUri(_coverUri).exists()) {
@@ -152,6 +156,7 @@ class LocalTrack {
     'al': {'name': album},
     'dt': durationMs,
     'local': true,
+    'hasCover': _hasCover == true,
   };
 }
 
@@ -325,7 +330,13 @@ class LocalMusicLibrary {
     await _media.create(recursive: true);
     final stage = File.fromUri(_media.uri.resolve(_temporary()));
     try {
-      await file.openRead().pipe(stage.openWrite());
+      final sink = stage.openWrite();
+      try {
+        await sink.addStream(file.openRead());
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
       if (await stage.length() == 0) throw const FormatException('音频文件为空');
       final hash = (await sha256.bind(stage.openRead()).single).toString();
       final index = tracks.indexWhere((track) => track.digest == hash);
@@ -348,15 +359,26 @@ class LocalMusicLibrary {
           : tags.lyrics;
       final LocalTrack track;
       if (existing == null) {
+        final parsedName = parseFilenameMetadata(name);
+        final resolvedTitle = title?.trim().isNotEmpty == true
+            ? title!.trim()
+            : tags.title.isNotEmpty
+            ? tags.title
+            : parsedName.title.isNotEmpty
+            ? parsedName.title
+            : name.substring(0, dot);
+        final resolvedArtist = artist.trim().isNotEmpty
+            ? artist.trim()
+            : tags.artist.isNotEmpty
+            ? tags.artist
+            : (tags.title.isEmpty && (title?.trim().isEmpty ?? true))
+            ? parsedName.artist
+            : '';
         track = LocalTrack._(
           hash,
           extension,
-          title?.trim().isNotEmpty == true
-              ? title!.trim()
-              : tags.title.isEmpty
-              ? name.substring(0, dot)
-              : tags.title,
-          artist.trim().isEmpty ? tags.artist : artist.trim(),
+          resolvedTitle,
+          resolvedArtist,
           album.trim().isEmpty ? tags.album : album.trim(),
           readLyrics,
           (duration == Duration.zero ? tags.duration : duration).inMilliseconds,
@@ -535,12 +557,22 @@ class LocalMusicLibrary {
     final stat = await source.stat();
     if (stat.size == 0) throw const FormatException('音频文件为空');
     final cover = tags['cover'] as List<int>?;
-    final title = tags['title'] as String;
+    final rawTitle = (tags['title'] as String).trim();
+    final rawArtist = (tags['artist'] as String).trim();
+    final parsedName = parseFilenameMetadata(name);
+    final resolvedTitle = rawTitle.isNotEmpty
+        ? rawTitle
+        : parsedName.title.isNotEmpty
+        ? parsedName.title
+        : name.substring(0, dot);
+    final resolvedArtist = rawArtist.isNotEmpty
+        ? rawArtist
+        : (rawTitle.isEmpty ? parsedName.artist : '');
     final track = LocalTrack._(
       digest,
       extension,
-      title.isEmpty ? name.substring(0, dot) : title,
-      tags['artist'] as String,
+      resolvedTitle,
+      resolvedArtist,
       tags['album'] as String,
       tags['lyrics'] as String,
       tags['durationMs'] as int,
@@ -707,6 +739,77 @@ class LocalMusicLibrary {
   Future<LocalTrack?> track(String id) => _serialized(
     () async => (await _read()).where((item) => item.id == id).firstOrNull,
   );
+
+  /// Updates cached local metadata (title, artist, album, lyrics, cover art)
+  /// without modifying the user's original external audio file.
+  Future<LocalTrack?> updateTrackMetadata(
+    String id, {
+    String? title,
+    String? artist,
+    String? album,
+    String? lyrics,
+    List<int>? coverBytes,
+    bool overwriteExisting = false,
+  }) => _serialized(() async {
+    final tracks = await _read();
+    final index = tracks.indexWhere((track) => track.id == id);
+    if (index < 0) return null;
+    final old = tracks[index];
+    final nextTitle =
+        (title != null &&
+            title.trim().isNotEmpty &&
+            (overwriteExisting || old.title.trim().isEmpty))
+        ? title.trim()
+        : old.title;
+    final nextArtist =
+        (artist != null &&
+            artist.trim().isNotEmpty &&
+            (overwriteExisting || old.artist.trim().isEmpty))
+        ? artist.trim()
+        : old.artist;
+    final nextAlbum =
+        (album != null &&
+            album.trim().isNotEmpty &&
+            (overwriteExisting || old.album.trim().isEmpty))
+        ? album.trim()
+        : old.album;
+    final nextLyrics =
+        (lyrics != null &&
+            lyrics.trim().isNotEmpty &&
+            (overwriteExisting || old.lyrics.trim().isEmpty))
+        ? lyrics.trim()
+        : old.lyrics;
+    final writeCover =
+        coverBytes != null &&
+        coverBytes.isNotEmpty &&
+        isSupportedImageBytes(coverBytes) &&
+        (overwriteExisting ||
+            old._hasCover != true ||
+            !await File.fromUri(old._coverUri).exists());
+    final nextHasCover = writeCover ? true : old._hasCover;
+
+    final updated = LocalTrack._read({
+      ...old.toJson(),
+      'title': nextTitle,
+      'artist': nextArtist,
+      'album': nextAlbum,
+      'lyrics': nextLyrics,
+      'hasCover': ?nextHasCover,
+    }, _root);
+    if (writeCover) {
+      await _writeCover(updated, coverBytes);
+    }
+    if (nextTitle != old.title ||
+        nextArtist != old.artist ||
+        nextAlbum != old.album ||
+        nextLyrics != old.lyrics ||
+        nextHasCover != old._hasCover ||
+        writeCover) {
+      tracks[index] = updated;
+      await _save(tracks);
+    }
+    return updated;
+  });
 
   /// 补读旧索引中遗漏的歌词，只处理用户正在打开的曲目。
   Future<String?> lyricsFor(String id) => _serialized(() async {

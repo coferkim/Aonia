@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -15,28 +16,132 @@ import 'track.dart';
 bool validRoom(dynamic value) =>
     value != null && RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch('$value');
 
+String formatTogetherClock(Duration duration) {
+  final totalSeconds = math.max(0, duration.inSeconds);
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  String two(int n) => n.toString().padLeft(2, '0');
+  return hours > 0
+      ? '$hours:${two(minutes)}:${two(seconds)}'
+      : '${two(minutes)}:${two(seconds)}';
+}
+
+String formatTogetherSummary(Duration duration) {
+  final totalSeconds = math.max(0, duration.inSeconds);
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return minutes > 0 ? '$hours 小时 $minutes 分钟' : '$hours 小时';
+  }
+  if (minutes > 0) {
+    return seconds > 0 ? '$minutes 分 $seconds 秒' : '$minutes 分钟';
+  }
+  return '$seconds 秒';
+}
+
+class TogetherSummary {
+  const TogetherSummary({
+    required this.thisDurationSeconds,
+    required this.totalDurationSeconds,
+    required this.thisListenCount,
+    required this.totalListenCount,
+  });
+
+  final int thisDurationSeconds;
+  final int totalDurationSeconds;
+  final int thisListenCount;
+  final int totalListenCount;
+
+  static TogetherSummary? parse(dynamic raw) {
+    if (raw is! Map) return null;
+    int readInt(dynamic v) => v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+    final thisDur = readInt(raw['thisDuration']);
+    final totalDur = readInt(raw['totalDuration']);
+    final thisCnt = readInt(raw['thisListenCount']);
+    final totalCnt = readInt(raw['totalListenCount']);
+    if (thisDur <= 0 && totalDur <= 0 && thisCnt <= 0 && totalCnt <= 0) {
+      return null;
+    }
+    return TogetherSummary(
+      thisDurationSeconds: math.max(0, thisDur),
+      totalDurationSeconds: math.max(thisDur, totalDur),
+      thisListenCount: math.max(0, thisCnt),
+      totalListenCount: math.max(thisCnt, totalCnt),
+    );
+  }
+}
+
 class TogetherRoom {
-  const TogetherRoom(this.id, this.creator, this.members);
+  const TogetherRoom(
+    this.id,
+    this.creator,
+    this.members, {
+    this.createdAtMs,
+    this.status,
+    this.partnerDevice,
+  });
+
   final String id;
   final String? creator;
   final List<SocialUser> members;
+  final int? createdAtMs;
+  final String? status;
+  final String? partnerDevice;
+
+  bool get connected => status == 'CONNECTED' || members.length >= 2;
+
+  SocialUser? partnerFor(String? uid) {
+    if (uid == null) return members.length >= 2 ? members.last : null;
+    for (final member in members) {
+      if (member.id != uid) return member;
+    }
+    return null;
+  }
+
   static TogetherRoom? parse(Map data) {
     final info = data['roomInfo'] ?? data;
     if (data['inRoom'] == false || info is! Map || !validRoom(info['roomId'])) {
       return null;
     }
     final users = info['roomUsers'];
-    return TogetherRoom('${info['roomId']}', socialId(info['creatorId']), [
-      if (users is List)
-        for (final raw in users.whereType<Map>())
-          ?SocialUser.parse(raw['user'] ?? raw),
-    ]);
+    final createdRaw = info['roomCreateTime'];
+    final createdAt = createdRaw is num
+        ? createdRaw.toInt()
+        : int.tryParse('$createdRaw');
+    final deviceMap = data['anotherDeviceInfo'];
+    final rawOs = deviceMap is Map ? '${deviceMap['osType'] ?? ''}'.trim() : '';
+    final deviceLabel = switch (rawOs.toLowerCase()) {
+      'iphone' || 'ios' => 'iPhone',
+      'android' => 'Android',
+      'pc' || 'windows' => '桌面端',
+      'mac' || 'macos' => 'Mac',
+      _ => rawOs.isEmpty ? null : rawOs,
+    };
+    return TogetherRoom(
+      '${info['roomId']}',
+      socialId(info['creatorId']),
+      [
+        if (users is List)
+          for (final raw in users.whereType<Map>())
+            ?SocialUser.parse(raw['user'] ?? raw),
+      ],
+      createdAtMs: createdAt != null && createdAt > 1500000000000
+          ? createdAt
+          : null,
+      status: data['status'] is String ? data['status'] as String : null,
+      partnerDevice: deviceLabel,
+    );
   }
 
   bool sameAudience(TogetherRoom? other) =>
       other != null &&
       id == other.id &&
       creator == other.creator &&
+      status == other.status &&
+      partnerDevice == other.partnerDevice &&
+      createdAtMs == other.createdAtMs &&
       listEquals(
         [for (final member in members) (member.id, member.name)],
         [for (final member in other.members) (member.id, member.name)],
@@ -47,6 +152,7 @@ class TogetherRoom {
     '/listen-together/share/',
     {'roomId': id, 'inviterId': viewer, 'songId': ?song},
   );
+
   static ({String room, String inviter})? parseInvite(String text) {
     final uri = Uri.tryParse(text.trim());
     if (uri == null ||
@@ -67,17 +173,60 @@ class Together extends ChangeNotifier {
   Together(this.studio);
   final StudioController studio;
   bool enabled = false, initialized = false, closed = false, _polling = false;
-  int epoch = 0, sequence = 1, _readRevision = 0, _localRevision = 0;
+  bool _reconnecting = false, _forceNextSync = false;
+  int epoch = 0,
+      sequence = 1,
+      _playlistVersion = 0,
+      _readRevision = 0,
+      _localRevision = 0;
+  int _serverClockOffsetMs = 0;
+  int _sessionFallbackStartMs = 0;
   String? owner, error, _lastSong, _lastQueue, _remoteQueue;
   bool? _playing;
   TogetherRoom? room;
+  TogetherSummary? lastSummary;
+  final Map<String, ({int totalSeconds, int totalSongs})> _partnerStats = {};
+  final Set<String> _sessionSongs = {};
+
   bool get allowAutomaticAdvance =>
       room?.creator == null || owner == room?.creator;
+
+  bool get reconnecting => _reconnecting;
+
+  SocialUser? get partner => room?.partnerFor(owner);
+
+  int get serverNowMs =>
+      DateTime.now().millisecondsSinceEpoch + _serverClockOffsetMs;
+
+  /// Elapsed duration of the active listen-together room session.
+  Duration get sessionDuration {
+    final activeRoom = room;
+    if (activeRoom == null) return Duration.zero;
+    final startMs = activeRoom.createdAtMs ?? _sessionFallbackStartMs;
+    if (startMs <= 0) return Duration.zero;
+    final elapsedMs = math.max(0, serverNowMs - startMs);
+    return Duration(milliseconds: elapsedMs);
+  }
+
+  /// Cumulative listen-together duration with the current partner (historical
+  /// saved seconds + active session elapsed seconds).
+  Duration get totalDuration {
+    final activeRoom = room;
+    if (activeRoom == null) return Duration.zero;
+    final peerId = partner?.id;
+    final priorSeconds = peerId == null
+        ? 0
+        : (_partnerStats[peerId]?.totalSeconds ?? 0);
+    return Duration(seconds: priorSeconds) + sessionDuration;
+  }
+
+  int get sessionSongCount => _sessionSongs.length;
+
   final _clock = Stopwatch()..start();
   ({String song, bool playing, int? progress, int? stamp})? _lastRemote;
   ({String song, bool playing, int progress, int at})? _localChange;
   int _observedAt = 0;
-  Timer? _playTimer, _heartbeatTimer, _roomTimer;
+  Timer? _playTimer, _heartbeatTimer, _roomTimer, _reconnectTimer;
   Future<void>? _playPoll;
   Future<void> _commands = Future.value();
   Future<void>? _restore;
@@ -90,6 +239,16 @@ class Together extends ChangeNotifier {
             ),
           ),
         );
+  late final _statsStore = studio.memory == null
+      ? null
+      : AtomicStore(
+          File.fromUri(
+            studio.memory!.store.file.parent.uri.resolve(
+              'together-stats.json',
+            ),
+          ),
+        );
+
   bool _active(int token) => enabled && !closed && epoch == token;
   void _emit() {
     if (!closed) notifyListeners();
@@ -99,11 +258,76 @@ class Together extends ChangeNotifier {
     if (_preference != null && await _preference.file.exists()) {
       enabled = (await _preference.file.readAsString()).trim() == 'on';
     }
+    if (_statsStore != null && await _statsStore.file.exists()) {
+      try {
+        final raw = jsonDecode(await _statsStore.file.readAsString());
+        if (raw is Map) {
+          for (final entry in raw.entries) {
+            final value = entry.value;
+            if (value is Map) {
+              final secs = (value['totalSeconds'] as num?)?.toInt() ?? 0;
+              final songs = (value['totalSongs'] as num?)?.toInt() ?? 0;
+              if (secs > 0 || songs > 0) {
+                _partnerStats['${entry.key}'] = (
+                  totalSeconds: secs,
+                  totalSongs: songs,
+                );
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
     initialized = true;
+  }
+
+  Future<void> _saveStats() async {
+    final store = _statsStore;
+    if (store == null || closed) return;
+    try {
+      await store.write(
+        utf8.encode(
+          jsonEncode({
+            for (final entry in _partnerStats.entries)
+              entry.key: {
+                'totalSeconds': entry.value.totalSeconds,
+                'totalSongs': entry.value.totalSongs,
+              },
+          }),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _recordSessionSong(String? songId) {
+    if (room != null && songId != null && songId.isNotEmpty) {
+      _sessionSongs.add(songId);
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (!enabled || closed || _reconnectTimer != null) return;
+    _reconnecting = true;
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!enabled || closed) {
+        _cancelReconnect();
+        return;
+      }
+      unawaited(reconnectIfEnabled());
+    });
+  }
+
+  void _cancelReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    if (_reconnecting) {
+      _reconnecting = false;
+    }
   }
 
   Future<void> start() async {
     final token = ++epoch;
+    _cancelReconnect();
     _installRoom(null);
     owner = null;
     error = null;
@@ -114,12 +338,48 @@ class Together extends ChangeNotifier {
       final viewer = await studio.viewer;
       if (!_active(token) || viewer == null) return;
       owner = viewer.id;
+      _forceNextSync = true;
       await refresh();
     } catch (_) {
-      if (_active(token)) error = '一起听状态暂时不可用';
+      if (_active(token)) {
+        error = '一起听状态暂时不可用，等待重连…';
+        _scheduleReconnect();
+      }
     } finally {
       _emit();
     }
+  }
+
+  /// Called when the app returns to the foreground or when recovering from a
+  /// network outage. If Together is enabled in Settings, restores the active
+  /// room and snaps both playback queue and progress to the live room state.
+  Future<void> reconnectIfEnabled() async {
+    await (_restore ??= _prefs());
+    if (!enabled || closed) return;
+    if (owner == null) {
+      await start();
+      return;
+    }
+    _forceNextSync = true;
+    try {
+      await refresh();
+    } catch (_) {
+      if (enabled && !closed) {
+        _syncError('连接中断，正在重连…');
+        _scheduleReconnect();
+      }
+    }
+  }
+
+  /// Manual one-tap sync of queue and exact playback progress.
+  Future<void> resyncNow() async {
+    if (!enabled || closed) return;
+    _forceNextSync = true;
+    if (owner == null) {
+      await start();
+      return;
+    }
+    await refresh();
   }
 
   Future<void> setEnabled(bool value) async {
@@ -127,6 +387,7 @@ class Together extends ChangeNotifier {
     if (closed || value == enabled) return;
     enabled = value;
     final token = ++epoch;
+    _cancelReconnect();
     _installRoom(null);
     error = null;
     _emit();
@@ -156,16 +417,25 @@ class Together extends ChangeNotifier {
       _remoteQueue = null;
       _lastRemote = null;
       _localChange = null;
+      _playlistVersion = 0;
+      sequence = 1;
+      _sessionSongs.clear();
+      _sessionFallbackStartMs = next == null
+          ? 0
+          : DateTime.now().millisecondsSinceEpoch;
+      if (next != null) {
+        _recordSessionSong(studio.current?.remoteId);
+      }
     }
     room = next;
     if (wasInRoom != (next != null)) studio.roomSpeedChanged();
     if (next != null) {
       _playTimer ??= Timer.periodic(
         const Duration(seconds: 2),
-        (_) => _background(_pollPlayback),
+        (_) => _background(_pollRoomState),
       );
       _heartbeatTimer ??= Timer.periodic(
-        const Duration(seconds: 8),
+        const Duration(seconds: 15),
         (_) => _background(_heartbeat),
       );
       _roomTimer ??= Timer.periodic(
@@ -179,12 +449,17 @@ class Together extends ChangeNotifier {
     final token = epoch, id = room?.id;
     unawaited(
       work().catchError((Object _) {
-        if (_active(token) && id == room?.id) _syncError('暂时无法同步房间');
+        if (_active(token) && id == room?.id) {
+          _forceNextSync = true;
+          _syncError('连接暂时中断，正在自动重连…');
+          _scheduleReconnect();
+        }
       }),
     );
   }
 
   void _syncError(String? message) {
+    if (message == null) _cancelReconnect();
     if (message == error) return;
     error = message;
     _emit();
@@ -193,25 +468,37 @@ class Together extends ChangeNotifier {
   Future<void> refresh() async {
     final token = epoch, revision = ++_readRevision;
     if (!_active(token) || owner == null) return;
+    final hadError = error != null || _reconnecting;
     final data = await _call(NeteaseEndpoint.listentogetherStatus, {});
     if (!_active(token) || revision != _readRevision) return;
     final next = TogetherRoom.parse(data);
     if (data['inRoom'] == true && next == null) {
       throw const FeatureFailure('房间资料不完整');
     }
-    final changed =
-        next?.id != room?.id || next != null && !next.sameAudience(room);
+    final isNewRoom = next?.id != room?.id;
+    final changed = isNewRoom || (next != null && !next.sameAudience(room));
     _installRoom(next);
     if (changed) _emit();
     if (next == null) {
       _syncError(null);
       return;
     }
+    if (isNewRoom || hadError) {
+      _forceNextSync = true;
+    }
     bool active() =>
         _active(token) && next.id == room?.id && revision == _readRevision;
     await _commands;
     if (!active()) return;
-    await Future.wait([_syncQueue(next.id, active), _pollPlayback()]);
+    // Calibrate server clock on initial join or reconnect so elapsed playback
+    // progress stays accurate to the sub-second across disconnects.
+    if (isNewRoom || hadError) {
+      await _heartbeat().catchError((Object _) {});
+      if (!active()) return;
+    }
+    await _pollRoomState(forceSync: _forceNextSync);
+    if (active() && error != null && !hadError) return;
+    if (active()) _cancelReconnect();
   }
 
   Future<void> createOrJoin([String? invitation]) async {
@@ -225,6 +512,7 @@ class Together extends ChangeNotifier {
     if (invitation != null && invite == null) {
       throw const FeatureFailure('请输入完整的网易云一起听邀请链接');
     }
+    lastSummary = null;
     final data = await _call(
       invite == null
           ? NeteaseEndpoint.listentogetherRoomCreate
@@ -240,7 +528,10 @@ class Together extends ChangeNotifier {
       _installRoom(next);
       _emit();
     }
-    if (next == null || invite != null) await refresh();
+    if (next == null || invite != null) {
+      _forceNextSync = true;
+      await refresh();
+    }
     if (!_active(token)) return;
     if (room == null) throw const FeatureFailure('未能获取房间，请刷新状态');
     if (invite == null) {
@@ -248,34 +539,66 @@ class Together extends ChangeNotifier {
     }
   }
 
-  Future<void> _syncQueue(String id, bool Function() active) async {
-    final localQueue = _lastQueue;
-    final data = await _call(NeteaseEndpoint.listentogetherSyncPlaylistGet, {
-      'roomId': id,
-    });
-    if (!active() || localQueue != _lastQueue) return;
+  List<String> _cloudQueueIds() => [
+    for (final track in studio.queue.take(1000))
+      if (!track.isLocal) track.remoteId,
+  ];
+
+  int _extractMaxVersion(dynamic playlist) {
+    if (playlist is! Map) return 0;
+    final versions = playlist['version'];
+    var maxVer = 0;
+    if (versions is List) {
+      for (final entry in versions.whereType<Map>()) {
+        final v = entry['version'];
+        final parsed = v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+        if (parsed > maxVer) maxVer = parsed;
+      }
+    }
+    return maxVer;
+  }
+
+  Future<void> _applyRemotePlaylist(
+    Map data,
+    bool Function() active,
+    String? localQueueBefore,
+  ) async {
     final playlist = data['playlist'];
-    final display = playlist is Map ? playlist['displayList'] : null;
+    if (playlist is! Map) return;
+    final remoteVer = _extractMaxVersion(playlist);
+    if (remoteVer > _playlistVersion) {
+      _playlistVersion = remoteVer;
+    }
+    final display = playlist['displayList'];
     final ids = display is Map ? display['result'] : display;
     if (ids is! List || ids.isEmpty) return;
     final valid = ids.map(socialId).whereType<String>().take(1000).toList();
     final signature = valid.join(',');
-    if (valid.isEmpty || signature == _remoteQueue) return;
-    final known = {for (final track in studio.queue) track.remoteId: track};
+    if (valid.isEmpty) return;
+    final currentSig = _cloudQueueIds().join(',');
+    if (signature == _remoteQueue && signature == currentSig) return;
+    if (!active() || localQueueBefore != _lastQueue) return;
+
+    final known = {
+      for (final track in studio.queue)
+        if (!track.isLocal) track.remoteId: track,
+    };
     final missing = valid
         .where((key) => !known.containsKey(key))
         .toSet()
         .toList();
     for (var start = 0; start < missing.length; start += 200) {
       final fetched = await _songs(missing.skip(start).take(200).toList());
-      if (!active() || localQueue != _lastQueue) return;
+      if (!active() || localQueueBefore != _lastQueue) return;
       known.addEntries(fetched.map((song) => MapEntry(song.remoteId, song)));
     }
     final songs = [for (final key in valid) ?known[key]];
     if (songs.isEmpty) return;
-    bool current() => active() && localQueue == _lastQueue;
-    await studio.adoptRoomQueue(songs, current);
-    if (current()) {
+    bool stillCurrent() => active() && localQueueBefore == _lastQueue;
+    if (signature != currentSig) {
+      await studio.adoptRoomQueue(songs, stillCurrent);
+    }
+    if (stillCurrent()) {
       _remoteQueue = signature;
       _remember();
     }
@@ -300,27 +623,46 @@ class Together extends ChangeNotifier {
 
   Future<void> leave() async {
     final token = epoch, id = room?.id;
+    final peerId = partner?.id;
+    final fallbackSecs = sessionDuration.inSeconds;
+    final fallbackSongs = _sessionSongs.length;
     if (!_active(token) || id == null) return;
     final data = await _call(NeteaseEndpoint.listentogetherEnd, {'roomId': id});
     if (!_active(token)) return;
     if (data['success'] == false) throw const FeatureFailure('未能结束房间');
+    final summary = TogetherSummary.parse(data['shareInfo']);
+    lastSummary = summary;
+    if (peerId != null) {
+      final prior = _partnerStats[peerId];
+      final nextSecs = summary != null && summary.totalDurationSeconds > 0
+          ? summary.totalDurationSeconds
+          : (prior?.totalSeconds ?? 0) + fallbackSecs;
+      final nextSongs = summary != null && summary.totalListenCount > 0
+          ? summary.totalListenCount
+          : (prior?.totalSongs ?? 0) + fallbackSongs;
+      _partnerStats[peerId] = (totalSeconds: nextSecs, totalSongs: nextSongs);
+      unawaited(_saveStats());
+    }
     epoch++;
+    _cancelReconnect();
     _installRoom(null);
     _emit();
   }
 
   void _remember() {
-    _lastSong = studio.current?.remoteId;
+    _lastSong = studio.current != null && !studio.current!.isLocal
+        ? studio.current!.remoteId
+        : null;
     _playing = studio.playing;
-    _lastQueue = studio.queue
-        .take(1000)
-        .map((track) => track.remoteId)
-        .join(',');
+    _lastQueue = _cloudQueueIds().join(',');
   }
 
   void playbackChanged({bool seek = false, bool force = false}) {
     final id = room?.id,
-        song = studio.current?.remoteId,
+        currentTrack = studio.current,
+        song = currentTrack != null && !currentTrack.isLocal
+            ? currentTrack.remoteId
+            : null,
         token = epoch,
         uid = owner;
     if (!_active(token) ||
@@ -332,10 +674,7 @@ class Together extends ChangeNotifier {
         uid == null) {
       return;
     }
-    final queue = studio.queue
-            .map((track) => track.remoteId)
-            .take(1000)
-            .join(','),
+    final queue = _cloudQueueIds().join(','),
         changed = force || queue != _lastQueue;
     final former = _lastSong,
         playing = studio.playing,
@@ -352,6 +691,7 @@ class Together extends ChangeNotifier {
     _lastSong = song;
     _playing = playing;
     _lastQueue = queue;
+    _recordSessionSong(song);
     ++_localRevision;
     if (command != null) {
       _localChange = (
@@ -364,6 +704,19 @@ class Together extends ChangeNotifier {
     _commands = _commands
         .then((_) async {
           if (!_active(token) || room?.id != id) return;
+          if (changed && queue.isNotEmpty) {
+            final nextVersion = ++_playlistVersion;
+            await _call(NeteaseEndpoint.listentogetherSyncListCommand, {
+              'roomId': id,
+              'commandType': 'REPLACE',
+              'userId': uid,
+              'version': nextVersion,
+              'displayList': queue,
+              'randomList': queue,
+            });
+            if (_active(token) && room?.id == id) _remoteQueue = queue;
+          }
+          if (!_active(token) || room?.id != id) return;
           if (command != null) {
             await _call(NeteaseEndpoint.listentogetherPlayCommand, {
               'roomId': id,
@@ -375,23 +728,16 @@ class Together extends ChangeNotifier {
               'clientSeq': sequence++,
             });
           }
-          if (!_active(token) || room?.id != id) return;
-          if (changed && queue.isNotEmpty) {
-            await _call(NeteaseEndpoint.listentogetherSyncListCommand, {
-              'roomId': id,
-              'commandType': 'REPLACE',
-              'userId': uid,
-              'version': DateTime.now().millisecondsSinceEpoch,
-              'displayList': queue,
-              'randomList': queue,
-            });
-            if (_active(token) && room?.id == id) _remoteQueue = queue;
+          if (_active(token) && room?.id == id) {
+            _syncError(null);
           }
         })
         .catchError((Object _) {
           if (_active(token) && room?.id == id) {
             _lastQueue = null;
-            _syncError('播放同步暂时中断');
+            _forceNextSync = true;
+            _syncError('播放同步暂时中断，正在重连…');
+            _scheduleReconnect();
           }
         });
   }
@@ -403,21 +749,32 @@ class Together extends ChangeNotifier {
     try {
       await _commands;
       if (!_active(token) || room?.id != id) return;
-      final song = studio.current?.remoteId;
+      final track = studio.current;
+      final song = track != null && !track.isLocal ? track.remoteId : null;
       if (song != null) {
-        await _call(NeteaseEndpoint.listentogetherHeatbeat, {
+        final data = await _call(NeteaseEndpoint.listentogetherHeatbeat, {
           'roomId': id,
           'songId': song,
           'playStatus': studio.playing ? 'PLAY' : 'PAUSE',
           'progress': studio.timeline.value.position.inMilliseconds,
         });
+        final serverTime = data['time'] is num
+            ? (data['time'] as num).toInt()
+            : int.tryParse('${data['time']}');
+        if (serverTime != null && serverTime > 1500000000000) {
+          _serverClockOffsetMs =
+              serverTime - DateTime.now().millisecondsSinceEpoch;
+        }
       }
     } finally {
       _polling = false;
     }
   }
 
-  Future<void> _pollPlayback() {
+  /// Polls BOTH the room's synced playlist AND latest playCommand in a single
+  /// `listentogetherSyncPlaylistGet` request (with fallback to `roomCheck` for
+  /// legacy/mocked schemas).
+  Future<void> _pollRoomState({bool forceSync = false}) {
     if (_playPoll case final pending?) return pending;
     final id = room?.id, token = epoch, revision = _localRevision;
     if (id == null || !_active(token)) return Future.value();
@@ -426,13 +783,35 @@ class Together extends ChangeNotifier {
     final task = () async {
       await _commands;
       if (!active() || studio.switchingTrack) return;
+      final localQueueBefore = _lastQueue;
       final before = _clock.elapsedMilliseconds;
-      final data = await _call(NeteaseEndpoint.listentogetherRoomCheck, {
+      final data = await _call(NeteaseEndpoint.listentogetherSyncPlaylistGet, {
         'roomId': id,
       });
       if (!active() || studio.switchingTrack) return;
-      final state = _playState(data);
-      if (state != null) await _applyRemote(state, active, before);
+
+      // 1. Always sync playlist first so the target song is already in queue.
+      await _applyRemotePlaylist(data, active, localQueueBefore);
+      if (!active() || studio.switchingTrack) return;
+
+      // 2. Read playback command from syncPlaylistGet (`data.playCommand`),
+      //    falling back to `listentogetherRoomCheck` only if absent.
+      var state = _playState(data);
+      if (state == null) {
+        final fallback = await _call(NeteaseEndpoint.listentogetherRoomCheck, {
+          'roomId': id,
+        });
+        if (!active() || studio.switchingTrack) return;
+        state = _playState(fallback);
+      }
+
+      if (state != null) {
+        final shouldForce = forceSync || _forceNextSync;
+        await _applyRemote(state, active, before, forceSync: shouldForce);
+        if (active() && shouldForce) _forceNextSync = false;
+      } else if (active()) {
+        _syncError(null);
+      }
     }();
     late final Future<void> pending;
     pending = task.whenComplete(() {
@@ -444,10 +823,12 @@ class Together extends ChangeNotifier {
   Map? _playState(Map data) {
     final info = data['roomInfo'];
     for (final state in [
+      data['playCommand'],
       data['playStatusInfo'],
       data['playInfo'],
       data['commandInfo'],
       if (info is Map) ...[
+        info['playCommand'],
         info['playStatusInfo'],
         info['playInfo'],
         info['commandInfo'],
@@ -471,19 +852,29 @@ class Together extends ChangeNotifier {
   Future<void> _applyRemote(
     Map state,
     bool Function() active,
-    int before,
-  ) async {
+    int before, {
+    bool forceSync = false,
+  }) async {
     final id = socialId(
           state['targetSongId'] ?? state['songId'] ?? state['currentSongId'],
         ),
         status = state['playStatus'];
     if (id == null || !['PLAY', 'PAUSE'].contains(status)) return;
+
+    // Keep clientSeq strictly ahead of the server's latest command sequence so
+    // subsequent bidirectional commands from either user are never dropped.
+    final remoteClientSeq = int.tryParse('${state['clientSeq']}');
+    if (remoteClientSeq != null && remoteClientSeq >= sequence) {
+      sequence = remoteClientSeq + 1;
+    }
+
     final raw = int.tryParse('${state['progress']}');
+    final stamp = int.tryParse('${state['serverSeq'] ?? state['updateTime']}');
     final snapshot = (
       song: id,
       playing: status == 'PLAY',
       progress: raw != null && raw >= 0 ? raw : null,
-      stamp: int.tryParse('${state['serverSeq'] ?? state['updateTime']}'),
+      stamp: stamp,
     );
     final old = _lastRemote;
     if (old?.stamp != null &&
@@ -492,7 +883,12 @@ class Together extends ChangeNotifier {
       return;
     }
     final now = _clock.elapsedMilliseconds;
-    if (_localChange case final local?) {
+    final senderId = socialId(state['userId']);
+    final fromPartner =
+        senderId != null && owner != null && senderId != owner;
+    if (forceSync || fromPartner) {
+      _localChange = null;
+    } else if (_localChange case final local?) {
       final elapsed = now - local.at;
       final confirmed =
           snapshot.song == local.song &&
@@ -500,14 +896,18 @@ class Together extends ChangeNotifier {
           snapshot.progress != null &&
           (snapshot.progress! - local.progress - (local.playing ? elapsed : 0))
                   .abs() <
-              1500;
-      if (!confirmed && elapsed < 4000) return;
+              2000;
+      if (!confirmed && elapsed < 3500) return;
       _localChange = null;
     }
-    if (old != snapshot) {
+    final isNewSnapshot = old != snapshot;
+    if (isNewSnapshot) {
       _lastRemote = snapshot;
       _observedAt = (before + now) ~/ 2;
     }
+    final commandType = '${state['commandType'] ?? ''}'.toUpperCase();
+    final explicitSeek = isNewSnapshot && commandType == 'SEEK';
+
     final track = studio.current?.remoteId == id
         ? studio.current
         : studio.queue.where((song) => song.remoteId == id).firstOrNull ??
@@ -517,12 +917,21 @@ class Together extends ChangeNotifier {
       _syncError('未能读取房间歌曲');
       return;
     }
+
     Duration? target() {
       final base = snapshot.progress;
       if (base == null) return null;
-      final elapsed = snapshot.playing
-          ? _clock.elapsedMilliseconds - _observedAt
-          : 0;
+      final int elapsed;
+      if (!snapshot.playing) {
+        elapsed = 0;
+      } else if (stamp != null && stamp > 1500000000000) {
+        // Real NetEase serverSeq is epoch ms when the PLAY/SEEK command occurred.
+        // Using server-calibrated clock keeps progress synced even across long
+        // disconnects without needing any fresh command from the partner!
+        elapsed = math.max(0, serverNowMs - stamp);
+      } else {
+        elapsed = math.max(0, _clock.elapsedMilliseconds - _observedAt);
+      }
       final time = base + elapsed;
       return Duration(
         milliseconds: track.duration > Duration.zero
@@ -541,8 +950,16 @@ class Together extends ChangeNotifier {
             track.duration - position < const Duration(seconds: 2))) {
       return;
     }
-    await studio.applyRoomPlayback(track, snapshot.playing, target, active);
+
+    await studio.applyRoomPlayback(
+      track,
+      snapshot.playing,
+      target,
+      active,
+      forceSync: forceSync || explicitSeek,
+    );
     if (active()) {
+      _recordSessionSong(id);
       _remember();
       _syncError(
         studio.current?.remoteId == id && studio.playing == snapshot.playing
@@ -559,6 +976,7 @@ class Together extends ChangeNotifier {
     _playTimer?.cancel();
     _heartbeatTimer?.cancel();
     _roomTimer?.cancel();
+    _reconnectTimer?.cancel();
     _clock.stop();
     super.dispose();
   }

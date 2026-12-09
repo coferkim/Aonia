@@ -99,6 +99,13 @@ class _AoniaAppState extends State<AoniaApp> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      room.currentState?._onAppResumed();
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     scrim.dispose();
@@ -285,6 +292,13 @@ class _ListeningRoomState extends State<_ListeningRoom>
       });
     }
     setState(() {});
+  }
+
+  void _onAppResumed() {
+    final studio = _studio;
+    if (studio != null && studio.together.enabled) {
+      unawaited(studio.together.reconnectIfEnabled());
+    }
   }
 
   void _push(Widget page) =>

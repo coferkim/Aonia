@@ -1042,6 +1042,8 @@ void main() {
       expect(keyed('segment-60Hz'), findsOneWidget);
       expect(keyed('segment-144Hz'), findsOneWidget);
 
+      await tester.ensureVisible(keyed('segment-144Hz'));
+      await tester.pumpAndSettle();
       await tester.tap(keyed('segment-144Hz'));
       await tester.pumpAndSettle();
       expect(appearance.refreshRate, 144);

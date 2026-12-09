@@ -137,6 +137,7 @@ class StudioTrack {
     this.art,
     this.mvId,
     this.cloudLyricSource,
+    this.hasLocalCover = false,
   });
   final String id, title, artist, album;
   final List<ArtistCredit> credits;
@@ -144,6 +145,7 @@ class StudioTrack {
 
   final String? art, mvId;
   final CloudLyricSource? cloudLyricSource;
+  final bool hasLocalCover;
 
   bool get hasMv => mvId != null;
   bool get isLocal => id.startsWith('local:');
@@ -153,6 +155,7 @@ class StudioTrack {
   Map<String, dynamic> toRecord() => {
     'id': remoteId,
     if (isLocal) 'local': true,
+    if (isLocal && hasLocalCover) 'hasCover': true,
     'name': title,
     'dt': duration.inMilliseconds,
     'ar': credits.isEmpty
@@ -244,6 +247,7 @@ class StudioTrack {
               uploadId: upload,
               catalogId: ArtistCredit.identifier(source['catalog']),
             ),
+      hasLocalCover: isLocal && record['hasCover'] == true,
     );
   }
 }

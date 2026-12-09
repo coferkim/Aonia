@@ -67,6 +67,14 @@ Future<void> songTools(
             key: const ValueKey('tool-comments'),
             compact: true,
           ),
+        if (track.isLocal)
+          MenuLine(
+            '匹配封面与歌词',
+            CupertinoIcons.sparkles,
+            () => Navigator.pop(context, 'enrich_local'),
+            key: const ValueKey('tool-enrich-local'),
+            compact: true,
+          ),
         if (playbackOptions) ...[
           if (!track.isLocal) ...[
             MenuLine(
@@ -158,6 +166,10 @@ Future<void> songTools(
         await openSongMv(context, studio, track);
       case 'comments':
         await openSocial(context, SongCommentsPage(studio: studio, song: track));
+      case 'enrich_local':
+        studio.notifyUser('正在匹配封面与歌词…');
+        final matched = await studio.enrichLocalTrack(track, force: true);
+        studio.notifyUser(matched ? '已更新歌曲封面与歌词' : '未匹配到更多歌曲信息');
       case 'fx':
         await pickAudioFx(context, studio, anchor);
       case 'quality':

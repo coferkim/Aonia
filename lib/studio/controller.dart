@@ -215,6 +215,71 @@ class StudioController extends ChangeNotifier {
     refreshLibrary();
   }
 
+  bool _enrichingLocalLibrary = false;
+
+  Future<bool> enrichLocalTrack(StudioTrack track, {bool force = false}) async {
+    if (!track.isLocal || _closed) return false;
+    final native = backend;
+    final library = localLibrary;
+    if (native is! NativeStudio || library == null) return false;
+    final updated = await native.enrichLocalTrack(track.id, force: force);
+    if (!updated || _closed) return false;
+    await _syncLocalTrackInQueue(track.id);
+    localLibraryChanged();
+    return true;
+  }
+
+  Future<int> enrichMissingLocalTracks({bool force = false}) async {
+    if (_closed || _enrichingLocalLibrary) return 0;
+    final native = backend;
+    final library = localLibrary;
+    if (native is! NativeStudio || library == null) return 0;
+    _enrichingLocalLibrary = true;
+    var count = 0;
+    try {
+      final all = await library.tracks();
+      final targets = [
+        for (final track in all)
+          if (force || track.needsMetadataEnrichment) track,
+      ];
+      for (final track in targets) {
+        if (_closed) break;
+        if (await native.enrichLocalTrack(track.id, force: force)) {
+          count++;
+          await _syncLocalTrackInQueue(track.id);
+          localLibraryChanged();
+        }
+      }
+    } finally {
+      _enrichingLocalLibrary = false;
+    }
+    return count;
+  }
+
+  Future<void> _syncLocalTrackInQueue(String id) async {
+    final library = localLibrary;
+    if (library == null || _closed) return;
+    final fresh = await library.track(id);
+    if (fresh == null || _closed) return;
+    final refreshed = StudioTrack.fromCloud(fresh.song);
+    if (refreshed == null) return;
+    var dirty = false;
+    if (current?.id == id) {
+      current = refreshed;
+      dirty = true;
+    }
+    if (queue.any((item) => item.id == id)) {
+      queue = List.unmodifiable([
+        for (final item in queue) item.id == id ? refreshed : item,
+      ]);
+      dirty = true;
+    }
+    if (dirty) {
+      _changed();
+      unawaited(flush());
+    }
+  }
+
   Future<bool> deleteLocalTrack(StudioTrack track) async {
     if (!track.isLocal) return false;
     final library = localLibrary;
@@ -1063,8 +1128,9 @@ class StudioController extends ChangeNotifier {
     StudioTrack track,
     bool playing,
     Duration? Function() target,
-    bool Function() active,
-  ) => _command(() async {
+    bool Function() active, {
+    bool forceSync = false,
+  }) => _command(() async {
     if (!active()) return;
     _roomPlayback = true;
     try {
@@ -1094,9 +1160,10 @@ class StudioController extends ChangeNotifier {
         return;
       }
       final position = target();
+      final toleranceMs = !playing ? 0 : (forceSync || changing ? 450 : 1500);
       if (position != null &&
           (timeline.value.position - position).abs() >
-              Duration(milliseconds: playing ? 650 : 0)) {
+              Duration(milliseconds: toleranceMs)) {
         await _seek(position, report: false);
       } else if (changing) {
         await flush();

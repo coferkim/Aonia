@@ -33,6 +33,7 @@ import 'queue_modes.dart';
 import 'record_widgets.dart';
 import 'record_sleeve.dart';
 import 'recognition_page.dart';
+import 'together_page.dart';
 import 'song_comments.dart';
 import 'social_widgets.dart';
 import 'social_profile.dart' show ProfilePage;
@@ -271,11 +272,35 @@ class _SheetHeader extends StatelessWidget {
               spacing: gap,
               children: [
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(compact ? 19 : 21, weight: FontWeight.w700),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(compact ? 19 : 21, weight: FontWeight.w700),
+                        ),
+                      ),
+                      ListenableBuilder(
+                        listenable: studio.together,
+                        builder: (context, _) {
+                          if (studio.together.room == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Flexible(
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 10),
+                              child: TogetherLivePill(
+                                key: const ValueKey('sheet-together-pill'),
+                                studio: studio,
+                                compact: bounds.maxWidth < 520,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ),
                 reveal(
@@ -1162,9 +1187,9 @@ class _PlayerSheetState extends State<PlayerSheet> {
                                 : (track.hasMv ? 186.0 : 138.0)) +
                             (likeLabel == null
                                 ? 0.0
-                                : (likeLabel.length * 8.0 + 14.0).clamp(
-                                    28.0,
-                                    72.0,
+                                : (likeLabel.length * 3.5 + 10.0).clamp(
+                                    8.0,
+                                    22.0,
                                   )),
                         score: TrackLyrics(
                           key: ValueKey(track.id),
@@ -1206,20 +1231,25 @@ class _SheetLikeButton extends StatelessWidget {
     final label = countText == null
         ? (liked ? '取消喜欢' : '喜欢这首歌')
         : '${liked ? '取消喜欢' : '喜欢这首歌'}，$countText';
+    final width = countText == null
+        ? 40.0
+        : (36.0 + countText!.length * 3.5).clamp(44.0, 58.0);
     return SpringTap(
       label: label,
       selected: liked,
       radius: 20,
       onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: countText == null ? 0 : 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              softSwap(
+      child: SizedBox(
+        width: width,
+        height: 40,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Align(
+              alignment: countText == null
+                  ? Alignment.center
+                  : const Alignment(-0.34, -0.22),
+              child: softSwap(
                 context,
                 child: Icon(
                   liked ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
@@ -1228,21 +1258,29 @@ class _SheetLikeButton extends StatelessWidget {
                   color: colors.accent,
                 ),
               ),
-              if (countText != null) ...[
-                const SizedBox(width: 4),
-                Text(
-                  countText!,
-                  key: const ValueKey('sheet-like-count'),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: mono(
-                    12,
-                    color: liked ? colors.accent : colors.muted,
-                  ).copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (countText != null)
+              Positioned(
+                right: 1,
+                bottom: 2,
+                child: IgnorePointer(
+                  child: Text(
+                    countText!,
+                    key: const ValueKey('sheet-like-count'),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: mono(
+                      9.5,
+                      color: liked ? colors.accent : colors.muted,
+                    ).copyWith(
+                      fontWeight: FontWeight.w700,
+                      height: 1.0,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
                 ),
-              ],
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

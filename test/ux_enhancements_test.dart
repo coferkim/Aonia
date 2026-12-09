@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aonia/api/netease.dart';
 import 'package:aonia/features/social.dart';
+import 'package:aonia/library/audio_tags.dart';
 import 'package:aonia/library/local_player.dart';
+import 'package:aonia/studio/album_art_cache.dart';
 import 'package:aonia/studio/backend.dart';
 import 'package:aonia/studio/controller.dart';
 import 'package:aonia/studio/playback_memory.dart';
 import 'package:aonia/studio/song_download.dart';
+import 'package:aonia/studio/together.dart';
 import 'package:aonia/studio/track.dart';
 import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/appearance_page.dart';
@@ -18,6 +22,7 @@ import 'package:aonia/ui/record_widgets.dart' show TrackRow;
 import 'package:aonia/ui/sheets.dart';
 import 'package:aonia/ui/social_profile.dart';
 import 'package:aonia/ui/song_comments.dart';
+import 'package:aonia/ui/together_page.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
@@ -62,6 +67,14 @@ void main() {
       expect(find.byType(PlayerSheet), findsOneWidget);
       expect(keyed('sheet-like-count'), findsOneWidget);
       expect(find.text('46w+'), findsOneWidget);
+      final heartIcon = find.descendant(
+        of: keyed('sheet-like'),
+        matching: find.byType(Icon),
+      );
+      final heartRect = tester.getRect(heartIcon);
+      final countRect = tester.getRect(keyed('sheet-like-count'));
+      expect(countRect.center.dx, greaterThan(heartRect.center.dx));
+      expect(countRect.center.dy, greaterThan(heartRect.center.dy));
 
       await tapKey(tester, 'close-sheet');
       await tapKey(tester, 'track-cloud:102');
@@ -1082,10 +1095,12 @@ void main() {
         await tester.scrollUntilVisible(
           keyed('settings-download-dir'),
           200,
-          scrollable: find.descendant(
-            of: keyed('settings-scroll'),
-            matching: find.byType(Scrollable),
-          ),
+          scrollable: find
+              .descendant(
+                of: keyed('settings-scroll'),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         await tester.pumpAndSettle();
         expect(find.text(customPath), findsOneWidget);
@@ -1100,16 +1115,280 @@ void main() {
       }
     },
   );
+
+  test(
+    'LocalMusicLibrary imports Stream<Uint8List> cleanly, parses filename artist, writes/reads FLAC & MP3 tags, and enriches missing metadata online',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-meta-fix-');
+      addTearDown(() async {
+        if (root.existsSync()) {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      });
+
+      // 1. Minimal valid JPEG cover + minimal valid FLAC & MP3 files.
+      final fakeJpeg = Uint8List.fromList([
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
+        0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9,
+      ]);
+      // Build a minimal valid FLAC container (fLaC + 34-byte STREAMINFO + dummy frame).
+      final streamInfo = Uint8List(34)
+        ..[0] = 0x10 // min block size 4096
+        ..[2] = 0x10 // max block size 4096
+        ..[10] = 0x0A // 44100 Hz sample rate (0x0AC440 >> 4)
+        ..[11] = 0xC4
+        ..[12] = 0x42 // 2 channels, 16 bps
+        ..[13] = 0xF0
+        ..[17] = 0x80; // non-zero total samples
+      final flacBytes = Uint8List.fromList([
+        ...'fLaC'.codeUnits,
+        0x80, 0x00, 0x00, 34, // last block, STREAMINFO, len=34
+        ...streamInfo,
+        0xFF, 0xF8, 0x69, 0x0C, 0x00, 0x00,
+      ]);
+      final flacFile = File.fromUri(root.uri.resolve('tagged.flac'))
+        ..writeAsBytesSync(flacBytes);
+      final wroteFlac = await writeAudioTags(
+        flacFile,
+        title: '晴天',
+        artist: '周杰伦',
+        album: '叶惠美',
+        lyrics: '[00:01.00]故事的小黄花',
+        coverBytes: fakeJpeg,
+      );
+      expect(wroteFlac, isTrue);
+      final flacTags = await tagsFromFile(flacFile, withCover: true);
+      expect(flacTags.title, '晴天');
+      expect(flacTags.artist, '周杰伦');
+      expect(flacTags.album, '叶惠美');
+      expect(flacTags.lyrics, contains('故事的小黄花'));
+      expect(flacTags.cover, isNotNull);
+
+      // Untagged MP3 write & read roundtrip (title, artist, album, lyrics, cover).
+      final mp3File = File.fromUri(root.uri.resolve('untagged.mp3'))
+        ..writeAsBytesSync([0xFF, 0xFB, 0x90, 0x64, ...List<int>.filled(413, 0)]);
+      final wroteMp3 = await writeAudioTags(
+        mp3File,
+        title: '夜曲',
+        artist: '周杰伦',
+        album: '十一月的萧邦',
+        lyrics: '[00:02.00]一群嗜血的蚂蚁',
+        coverBytes: fakeJpeg,
+      );
+      expect(wroteMp3, isTrue);
+      final mp3Tags = await tagsFromFile(mp3File, withCover: true);
+      expect(mp3Tags.title, '夜曲');
+      expect(mp3Tags.artist, '周杰伦');
+      expect(mp3Tags.album, '十一月的萧邦');
+      expect(mp3Tags.lyrics, contains('一群嗜血的蚂蚁'));
+      expect(mp3Tags.cover, isNotNull);
+
+      // 2. Regression for XFile.openRead() returning Stream<Uint8List> (previously threw TypeError in pipe()).
+      final library = LocalMusicLibrary(
+        Directory.fromUri(root.uri.resolve('music/')),
+      );
+      final uint8Import = AudioImport(
+        'Call your name _Gv_ - 澤野弘之 _ R!N_Gemie.flac',
+        () => Stream<Uint8List>.value(flacBytes),
+      );
+      final importRes = await library.importAudioFiles([uint8Import]);
+      expect(importRes.added, 1);
+      expect(importRes.failed, 0);
+
+      final importedTrack = (await library.tracks()).single;
+      // Filename fallback extracted clean title + artist even before online matching.
+      expect(importedTrack.title, 'Call your name _Gv_');
+      expect(importedTrack.artist, '澤野弘之 / R!N_Gemie');
+
+      // 3. Online NetEase metadata enrichment populates cover, artist, album, and lyrics.
+      final artClient = MockClient(
+        (request) async => http.Response.bytes(fakeJpeg, 200),
+      );
+      final backend = _ProfileLocalStudio(
+        root,
+        library,
+        (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.cloudsearch => ok({
+            'result': {
+              'songs': [
+                {
+                  'id': 515269424,
+                  'name': 'Call your name <Gv>',
+                  'dt': 259720,
+                  'ar': [
+                    {'id': 1, 'name': '澤野弘之'},
+                    {'id': 2, 'name': 'Gemie'},
+                  ],
+                  'al': {
+                    'name': '进击的巨人 OST',
+                    'picUrl': 'https://p3.music.126.net/demo/cover.jpg',
+                  },
+                },
+              ],
+            },
+          }),
+          NeteaseEndpoint.lyric => ok({
+            'lrc': {'lyric': '[00:10.00]She lost her brother a month ago'},
+            'tlyric': {'lyric': '[00:10.00]一个月前她失去了哥哥'},
+          }),
+          _ => fixtureDiscovery(endpoint, args),
+        },
+        albumArt: AlbumArtCache(root, client: artClient),
+      );
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      final matchedCount = await studio.enrichMissingLocalTracks();
+      expect(matchedCount, 1);
+
+      final enriched = (await library.track(importedTrack.id))!;
+      expect(enriched.artist, contains('澤野弘之'));
+      expect(enriched.album, '进击的巨人 OST');
+      expect(enriched.hasCover, isTrue);
+      expect(await enriched.artwork(), isNotNull);
+      expect(enriched.lyrics, contains('She lost her brother'));
+      expect(enriched.lyrics, contains('一个月前她失去了哥哥'));
+    },
+  );
+
+  testWidgets(
+    'AppearancePage places custom RGB theme color inside Display & Theme right below preset swatches',
+    (tester) async {
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(home: AppearancePage(studio: studio)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final swatchY = tester.getBottomLeft(keyed('tint-rose')).dy;
+      final rgbY = tester.getTopLeft(keyed('theme-rgb')).dy;
+      final glassY = tester.getTopLeft(find.text('玻璃浓度')).dy;
+      expect(rgbY, greaterThan(swatchY));
+      expect(rgbY, lessThan(glassY));
+    },
+  );
+
+  testWidgets(
+    'Together syncs playCommand & queue via syncPlaylistGet, restores elapsed progress on reconnect, and displays live duration in PlayerSheet and TogetherPage',
+    (tester) async {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final roomCreatedMs = nowMs - 185 * 1000; // 3m05s ago
+      final cmdSentMs = nowMs - 15000; // PLAY sent 15s ago at 20s -> live pos ~35s
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(peer),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': {
+              'inRoom': true,
+              'status': 'CONNECTED',
+              'anotherDeviceInfo': {'antherUserId': 10, 'osType': 'iphone'},
+              'roomInfo': {
+                'roomId': 'room-sync-1',
+                'creatorId': 10,
+                'roomCreateTime': roomCreatedMs,
+                'roomUsers': [viewer, peer],
+              },
+            },
+          }),
+          NeteaseEndpoint.listentogetherHeatbeat => ok({
+            'data': {'result': true, 'timeSpan': 30, 'time': nowMs},
+          }),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({
+            'data': {
+              'playCommand': {
+                'userId': 10,
+                'commandType': 'PLAY',
+                'formerSongId': '-1',
+                'targetSongId': '102',
+                'progress': 20000,
+                'playStatus': 'PLAY',
+                'clientSeq': 7,
+                'serverSeq': cmdSentMs,
+              },
+              'playlist': {
+                'displayList': {
+                  'changed': true,
+                  'result': ['101', '102', '103'],
+                },
+                'version': [
+                  {'userId': 10, 'version': 4},
+                ],
+              },
+            },
+          }),
+          NeteaseEndpoint.songDetail => ok({'songs': fixtureRecords}),
+          _ => fixtureDiscovery(endpoint, args),
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      await studio.together.setEnabled(true);
+
+      // Queue, track, live elapsed progress (~35s), and monotonic clientSeq (>7) all synced.
+      expect(
+        studio.queue.map((t) => t.remoteId).toList(),
+        ['101', '102', '103'],
+      );
+      expect(studio.current?.remoteId, '102');
+      expect(studio.playing, isTrue);
+      expect(studio.timeline.value.position.inMilliseconds, closeTo(35000, 2500));
+      expect(studio.together.sequence, greaterThan(7));
+      expect(studio.together.sessionDuration.inSeconds, greaterThanOrEqualTo(180));
+      expect(formatTogetherClock(const Duration(minutes: 3, seconds: 5)), '03:05');
+      expect(
+        formatTogetherSummary(const Duration(hours: 1, minutes: 12)),
+        '1 小时 12 分钟',
+      );
+
+      // PlayerSheet shows live Together pill in header.
+      await tester.pumpWidget(
+        CupertinoApp(home: PlayerSheet(studio: studio)),
+      );
+      await tester.pump();
+      expect(keyed('sheet-together-pill'), findsOneWidget);
+
+      // TogetherPage displays live session duration, total duration, synced queue count, and resync button.
+      await tester.pumpWidget(
+        CupertinoApp(home: TogetherPage(studio)),
+      );
+      await tester.pump();
+      expect(keyed('together-session-duration'), findsOneWidget);
+      expect(keyed('together-total-duration'), findsOneWidget);
+      expect(keyed('together-queue-count'), findsOneWidget);
+      expect(keyed('together-resync'), findsOneWidget);
+      expect(find.text('3 首'), findsOneWidget);
+      expect(find.text('iPhone'), findsOneWidget);
+
+      // Tear down timers cleanly before FakeAsync ends.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }
 
 class _ProfileLocalStudio extends NativeStudio {
-  _ProfileLocalStudio(Directory root, LocalMusicLibrary library, this.handler)
-    : super(
-        root,
-        TestAudio(),
-        online: () => NeteaseMusic.local(library.directory),
-        library: library,
-      );
+  _ProfileLocalStudio(
+    Directory root,
+    LocalMusicLibrary library,
+    this.handler, {
+    super.albumArt,
+  }) : super(
+         root,
+         TestAudio(),
+         online: () => NeteaseMusic.local(library.directory),
+         library: library,
+       );
   final Future<Json> Function(NeteaseEndpoint, Json) handler;
 
   @override

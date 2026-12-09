@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../api/netease.dart';
 import '../features/service.dart';
+import '../library/audio_tags.dart';
 import 'controller.dart';
 import 'stream_options.dart';
 import 'track.dart';
@@ -375,6 +376,9 @@ Future<String?> downloadSong(
       if (token.isCancelled) throw const DownloadCancelled();
       if (await stage.length() == 0) throw const FeatureFailure('未收到音频文件');
       await stage.rename(target.path);
+      if (const {'flac', 'mp3', 'm4a', 'mp4'}.contains(format)) {
+        await _embedDownloadedTags(studio, track, target);
+      }
       emit(
         SongDownloadProgress(
           title: track.title,
@@ -424,5 +428,44 @@ Future<String?> downloadSong(
       autoDismiss: true,
     );
     rethrow;
+  }
+}
+
+Future<void> _embedDownloadedTags(
+  StudioController studio,
+  StudioTrack track,
+  File target,
+) async {
+  try {
+    Uint8List? coverBytes;
+    try {
+      final artUri = await studio.backend
+          .artwork(track, online: true)
+          .timeout(const Duration(seconds: 8));
+      if (artUri != null) {
+        final artFile = File.fromUri(artUri);
+        if (await artFile.exists()) {
+          coverBytes = await artFile.readAsBytes();
+        }
+      }
+    } catch (_) {}
+
+    String lyrics = '';
+    try {
+      lyrics = await studio.backend
+          .lyrics(track)
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+
+    await writeAudioTags(
+      target,
+      title: track.title,
+      artist: track.artist.isNotEmpty ? track.artist : null,
+      album: track.album.isNotEmpty ? track.album : null,
+      lyrics: lyrics.isNotEmpty ? lyrics : null,
+      coverBytes: coverBytes,
+    );
+  } catch (_) {
+    // Metadata embedding is best-effort and must never fail a finished download.
   }
 }

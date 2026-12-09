@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../features/social.dart';
 import '../studio/controller.dart';
+import '../studio/together.dart';
 import 'account_manager_page.dart';
 import 'ad_rewards.dart';
 import 'appearance.dart';
@@ -19,6 +20,7 @@ import 'feature_layout.dart';
 import 'refresh_rate.dart';
 import 'release_settings.dart';
 import 'spatial_playlists_page.dart';
+import 'together_page.dart';
 
 class AppearancePage extends StatelessWidget {
   const AppearancePage({super.key, this.studio});
@@ -64,6 +66,8 @@ class AppearancePage extends StatelessWidget {
                         _TintSwatch(model, tint),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  _CustomTintInput(model),
                   const SizedBox(height: 17),
                   const _SettingLabel('玻璃浓度'),
                   ModeSelector(
@@ -172,25 +176,45 @@ class AppearancePage extends StatelessWidget {
                   children: [
                     ListenableBuilder(
                       listenable: controller.together,
-                      builder: (context, _) => StudioRow(
-                        title: '一起听 · 实验功能',
-                        detail: '尚不完善',
-                        leading: Icon(
-                          CupertinoIcons.headphones,
-                          color: palette(context).muted,
-                        ),
-                        trailing: CupertinoSwitch(
-                          value: controller.together.enabled,
-                          activeTrackColor: palette(context).accent,
-                          onChanged: (value) async {
-                            try {
-                              await controller.together.setEnabled(value);
-                            } catch (_) {
-                              controller.notifyUser('未能保存一起听设置');
-                            }
-                          },
-                        ),
-                      ),
+                      builder: (context, _) {
+                        final together = controller.together;
+                        final detail = together.room != null
+                            ? '正在与 ${together.partner?.name ?? '好友'} 一起听 · ${formatTogetherSummary(together.sessionDuration)}'
+                            : together.enabled
+                            ? '已开启 · 断联重连自动同步播放进度'
+                            : '开启后可与好友同步播放进度与队列';
+                        return StudioRow(
+                          key: const ValueKey('settings-together'),
+                          title: '一起听',
+                          detail: detail,
+                          leading: Icon(
+                            CupertinoIcons.headphones,
+                            color: together.room != null
+                                ? palette(context).accent
+                                : palette(context).muted,
+                          ),
+                          onTap: !together.enabled
+                              ? null
+                              : () => Navigator.push(
+                                  context,
+                                  featureRoute(
+                                    context,
+                                    TogetherPage(controller),
+                                  ),
+                                ),
+                          trailing: CupertinoSwitch(
+                            value: together.enabled,
+                            activeTrackColor: palette(context).accent,
+                            onChanged: (value) async {
+                              try {
+                                await together.setEnabled(value);
+                              } catch (_) {
+                                controller.notifyUser('未能保存一起听设置');
+                              }
+                            },
+                          ),
+                        );
+                      },
                     ),
                     const _SettingDivider(),
                     StudioRow(
@@ -585,22 +609,30 @@ class _TintSwatch extends StatelessWidget {
   }
 }
 
-class _CustomAppearance extends StatefulWidget {
-  const _CustomAppearance(this.model);
+class _CustomTintInput extends StatefulWidget {
+  const _CustomTintInput(this.model);
   final Appearance model;
 
   @override
-  State<_CustomAppearance> createState() => _CustomAppearanceState();
+  State<_CustomTintInput> createState() => _CustomTintInputState();
 }
 
-class _CustomAppearanceState extends State<_CustomAppearance> {
-  late final color = TextEditingController(
+class _CustomTintInputState extends State<_CustomTintInput> {
+  late final TextEditingController color = TextEditingController(
     text: widget.model.rgb == null
         ? ''
         : '#${widget.model.rgb!.toRadixString(16).padLeft(6, '0').toUpperCase()}',
   );
   String? error;
-  bool loading = false;
+
+  @override
+  void didUpdateWidget(_CustomTintInput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.model.rgb == null && color.text.isNotEmpty) {
+      color.clear();
+      error = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -613,6 +645,82 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
     setState(() => error = next == null ? '颜色格式：#3B82F6 或 59,130,246' : null);
     if (next != null) widget.model.setRgb(next);
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final previewRgb = Appearance.parseRgb(color.text) ?? widget.model.rgb;
+    final previewColor = previewRgb != null
+        ? Color(0xff000000 | previewRgb)
+        : colors.accent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SettingLabel('自定义主题色 · RGB'),
+        Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: previewColor,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: widget.model.rgb != null ? colors.ink : colors.line,
+                  width: widget.model.rgb != null ? 1.5 : 1,
+                ),
+              ),
+              child: widget.model.rgb == null
+                  ? null
+                  : Icon(
+                      CupertinoIcons.checkmark,
+                      size: 13,
+                      color: previewColor.computeLuminance() > .20
+                          ? const Color(0xff191b20)
+                          : white,
+                    ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: GlassInput(
+                key: const ValueKey('theme-rgb'),
+                controller: color,
+                placeholder: '#RRGGBB 或 R,G,B',
+                decoration: fieldDecoration(context),
+                onChanged: (_) => setState(() => error = null),
+                onSubmitted: (_) => apply(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            RoundTool(
+              label: '应用颜色',
+              icon: CupertinoIcons.checkmark,
+              fill: colors.accentWash,
+              onTap: apply,
+            ),
+          ],
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(error!, style: type(13, color: colors.error)),
+          ),
+      ],
+    );
+  }
+}
+
+class _CustomAppearance extends StatefulWidget {
+  const _CustomAppearance(this.model);
+  final Appearance model;
+
+  @override
+  State<_CustomAppearance> createState() => _CustomAppearanceState();
+}
+
+class _CustomAppearanceState extends State<_CustomAppearance> {
+  String? error;
+  bool loading = false;
 
   Future<void> pick() async {
     if (loading) return;
@@ -649,32 +757,10 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
   Widget build(BuildContext context) {
     final model = widget.model;
     return _SettingsSection(
-      '颜色与字体',
+      '字体与排版',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _SettingLabel('自定义颜色 · RGB'),
-          Row(
-            children: [
-              Expanded(
-                child: GlassInput(
-                  key: const ValueKey('theme-rgb'),
-                  controller: color,
-                  placeholder: '#RRGGBB 或 R,G,B',
-                  decoration: fieldDecoration(context),
-                  onSubmitted: (_) => apply(),
-                ),
-              ),
-              const SizedBox(width: 8),
-              RoundTool(
-                label: '应用颜色',
-                icon: CupertinoIcons.checkmark,
-                fill: palette(context).accentWash,
-                onTap: apply,
-              ),
-            ],
-          ),
-          const SizedBox(height: 11),
           StudioRow(
             title: '界面字体',
             detail: model.fontName ?? '系统默认',

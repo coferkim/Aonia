@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../api/netease.dart';
 import '../features/service.dart';
 import '../features/social.dart';
+import '../library/audio_tags.dart';
 import '../library/fx_audio.dart';
 import '../library/local_player.dart';
 import '../library/native_audio.dart';
@@ -89,6 +90,8 @@ class NativeStudio
   late final MediaCache mediaCache;
   late final SpatialProcessor spatial;
   final _verificationKey = Object();
+  final _enrichedLocalIds = <String>{};
+  final _enrichingLocal = <String, Future<bool>>{};
   NeteaseMusic? _service;
   NeteaseMusic get _cloud => _service ??=
       online?.call() ??
@@ -326,7 +329,13 @@ class NativeStudio
   Future<String> lyrics(StudioTrack track) async {
     if (track.isLocal) {
       final library = localLibrary;
-      return await library?.lyricsFor(track.id) ?? '';
+      if (library == null) return '';
+      final localLyrics = await library.lyricsFor(track.id) ?? '';
+      if (localLyrics.isNotEmpty) return localLyrics;
+      if (await enrichLocalTrack(track.id)) {
+        return await library.lyricsFor(track.id) ?? '';
+      }
+      return '';
     }
     final cloud = _cloud;
     final session = cloud.sessionGeneration;
@@ -447,6 +456,285 @@ class NativeStudio
             : null;
       },
     );
+  }
+
+  /// Attempts to enrich a local track with missing artist, album, cover art,
+  /// or lyrics by first parsing filename conventions and then matching online
+  /// via NetEase Cloud Music (`cloudsearch` + `lyric` + cover image).
+  Future<bool> enrichLocalTrack(String id, {bool force = false}) async {
+    final library = localLibrary;
+    if (library == null) return false;
+    if (!force && _enrichedLocalIds.contains(id)) return false;
+    final pending = _enrichingLocal[id];
+    if (pending != null) return pending;
+    final task = _doEnrichLocalTrack(library, id, force: force).whenComplete(
+      () {
+        _enrichingLocal.remove(id);
+      },
+    );
+    _enrichingLocal[id] = task;
+    return task;
+  }
+
+  Future<bool> _doEnrichLocalTrack(
+    LocalMusicLibrary library,
+    String id, {
+    required bool force,
+  }) async {
+    final local = await library.track(id);
+    if (local == null) return false;
+
+    var updatedAny = false;
+    var effectiveTitle = local.title.trim();
+    var effectiveArtist = local.artist.trim();
+    final filenameWasCombined =
+        effectiveArtist.isEmpty && effectiveTitle.contains(' - ');
+
+    // Step 1: offline filename split for already-indexed untagged files
+    // (e.g. "坏女孩 - Six Teen" -> title="坏女孩", artist="Six Teen").
+    if (filenameWasCombined) {
+      final parsed = parseFilenameMetadata(effectiveTitle);
+      if (parsed.title.isNotEmpty && parsed.artist.isNotEmpty) {
+        effectiveTitle = parsed.title;
+        effectiveArtist = parsed.artist;
+        await library.updateTrackMetadata(
+          id,
+          title: parsed.title,
+          artist: parsed.artist,
+          overwriteExisting: true,
+        );
+        updatedAny = true;
+      }
+    }
+
+    final coverExists =
+        local.hasCover && await File.fromUri(local.coverUri).exists();
+    final needArtist = force || effectiveArtist.isEmpty;
+    final needAlbum = force || local.album.trim().isEmpty;
+    final needLyrics = force || local.lyrics.trim().isEmpty;
+    final needCover = force || !coverExists;
+    if (!needArtist && !needAlbum && !needLyrics && !needCover) {
+      _enrichedLocalIds.add(id);
+      return updatedAny;
+    }
+
+    _enrichedLocalIds.add(id);
+
+    // Step 2: online NetEase cloudsearch matching using clean title, artist, and duration.
+    final cleanTitle = _cleanSearchTerm(effectiveTitle);
+    final cleanArtist = _cleanSearchTerm(effectiveArtist);
+    if (cleanTitle.isEmpty) return updatedAny;
+
+    final artistTokens = effectiveArtist
+        .split(RegExp(r'[/、,&]+'))
+        .map(_cleanSearchTerm)
+        .where((part) => part.isNotEmpty)
+        .toList();
+    final queries = <String>[
+      if (cleanArtist.isNotEmpty) '$cleanTitle $cleanArtist',
+      if (artistTokens.isNotEmpty &&
+          '$cleanTitle ${artistTokens.first}' != '$cleanTitle $cleanArtist')
+        '$cleanTitle ${artistTokens.first}',
+      cleanTitle,
+    ];
+
+    StudioTrack? bestMatch;
+    var bestScore = -999;
+    for (final query in queries) {
+      final candidates = await _searchOnlineCandidates(query);
+      for (final candidate in candidates) {
+        final score = _scoreLocalMatch(
+          candidate,
+          title: effectiveTitle,
+          artist: effectiveArtist,
+          durationMs: local.durationMs,
+        );
+        if (score > bestScore) {
+          bestScore = score;
+          bestMatch = candidate;
+        }
+      }
+      if (bestScore >= 85) break;
+    }
+
+    if (bestMatch == null || bestScore < 50) return updatedAny;
+
+    String? matchedLyrics;
+    if (needLyrics) {
+      try {
+        final lyricReply = await runFeature(NeteaseEndpoint.lyric, {
+          'id': bestMatch.remoteId,
+        });
+        final lyricBody = lyricReply['body'];
+        if (lyricReply['status'] == 200 &&
+            lyricBody is Map &&
+            lyricBody['code'] == 200) {
+          final raw = _lyricText(lyricBody);
+          if (raw.trim().isNotEmpty) matchedLyrics = raw;
+        }
+      } catch (_) {}
+    }
+
+    List<int>? matchedCover;
+    if (needCover) {
+      try {
+        final artUri = await artwork(bestMatch, online: true);
+        if (artUri != null) {
+          final file = File.fromUri(artUri);
+          if (await file.exists()) {
+            final bytes = await file.readAsBytes();
+            if (isSupportedImageBytes(bytes)) matchedCover = bytes;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final titleHasPlaceholder =
+        effectiveTitle.contains('_') &&
+        _normalizeMatchKey(bestMatch.title) ==
+            _normalizeMatchKey(effectiveTitle);
+    final artistHasPlaceholder =
+        effectiveArtist.contains('_') &&
+        _normalizeMatchKey(bestMatch.artist) ==
+            _normalizeMatchKey(effectiveArtist);
+    final shouldUpdateTitle =
+        force || filenameWasCombined || titleHasPlaceholder;
+    final shouldUpdateArtist = needArtist || artistHasPlaceholder;
+    final nextArtist = shouldUpdateArtist && bestMatch.artist.trim().isNotEmpty
+        ? bestMatch.artist.trim()
+        : null;
+    final nextAlbum = needAlbum && bestMatch.album.trim().isNotEmpty
+        ? bestMatch.album.trim()
+        : null;
+    final nextTitle = shouldUpdateTitle && bestMatch.title.trim().isNotEmpty
+        ? bestMatch.title.trim()
+        : null;
+
+    if (nextTitle != null ||
+        nextArtist != null ||
+        nextAlbum != null ||
+        matchedLyrics != null ||
+        matchedCover != null) {
+      await library.updateTrackMetadata(
+        id,
+        title: nextTitle,
+        artist: nextArtist,
+        album: nextAlbum,
+        lyrics: matchedLyrics,
+        coverBytes: matchedCover,
+        overwriteExisting:
+            force ||
+            filenameWasCombined ||
+            titleHasPlaceholder ||
+            artistHasPlaceholder,
+      );
+      updatedAny = true;
+    }
+    return updatedAny;
+  }
+
+  Future<List<StudioTrack>> _searchOnlineCandidates(String term) async {
+    try {
+      final reply = await runFeature(NeteaseEndpoint.cloudsearch, {
+        'keywords': term,
+        'type': 1,
+        'limit': 10,
+      });
+      final body = reply['body'];
+      if (reply['status'] != 200 || body is! Map || body['code'] != 200) {
+        return const [];
+      }
+      final result = body['result'];
+      final songs = result is Map ? result['songs'] : null;
+      if (songs is! List) return const [];
+      return songs
+          .map(StudioTrack.fromCloud)
+          .whereType<StudioTrack>()
+          .where((track) => !track.isLocal)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static String _cleanSearchTerm(String text) => text
+      .replaceAll('_', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  static String _normalizeMatchKey(String text) => text
+      .toLowerCase()
+      .replaceAll(
+        RegExp(r'[\s_\-/\\()\[\]（）【】<>《》·,，.。!！?？:：;；"\x27]+'),
+        '',
+      )
+      .trim();
+
+  static int _scoreLocalMatch(
+    StudioTrack candidate, {
+    required String title,
+    required String artist,
+    required int durationMs,
+  }) {
+    final normTitle = _normalizeMatchKey(title);
+    final normCandTitle = _normalizeMatchKey(candidate.title);
+    if (normTitle.isEmpty || normCandTitle.isEmpty) return -100;
+
+    var score = 0;
+    if (normCandTitle == normTitle) {
+      score += 60;
+    } else if (normTitle.length >= 2 &&
+        normCandTitle.length >= 2 &&
+        (normCandTitle.contains(normTitle) ||
+            normTitle.contains(normCandTitle))) {
+      score += 40;
+    } else {
+      final words = title
+          .toLowerCase()
+          .split(RegExp(r'[\s_\-/()（）<>]+'))
+          .where((w) => w.length >= 2)
+          .toList();
+      if (words.isEmpty) return -50;
+      final hits = words
+          .where((w) => normCandTitle.contains(_normalizeMatchKey(w)))
+          .length;
+      if (hits == 0) return -50;
+      score += ((hits / words.length) * 32).round();
+    }
+
+    if (artist.trim().isNotEmpty) {
+      final normArtist = _normalizeMatchKey(artist);
+      final normCandArtist = _normalizeMatchKey(candidate.artist);
+      if (normArtist.isNotEmpty && normCandArtist.isNotEmpty) {
+        if (normCandArtist == normArtist) {
+          score += 40;
+        } else {
+          final tokens = artist
+              .split(RegExp(r'[/、,&_]+'))
+              .map(_normalizeMatchKey)
+              .where((t) => t.length >= 2)
+              .toList();
+          final matched = tokens.any(normCandArtist.contains) ||
+              normArtist.contains(normCandArtist);
+          score += matched ? 30 : -15;
+        }
+      }
+    }
+
+    final candMs = candidate.duration.inMilliseconds;
+    if (durationMs > 0 && candMs > 0) {
+      final diff = (candMs - durationMs).abs();
+      if (diff <= 2500) {
+        score += 50;
+      } else if (diff <= 6000) {
+        score += 35;
+      } else if (diff <= 12000) {
+        score += 15;
+      } else if (diff > 30000) {
+        score -= 35;
+      }
+    }
+    return score;
   }
 
   @override

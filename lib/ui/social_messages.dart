@@ -82,30 +82,44 @@ class _MessagesPageState extends State<MessagesPage> {
                       ),
                       ListenableBuilder(
                         listenable: widget.studio.together,
-                        builder: (context, _) => reveal(
-                          context,
-                          mode == 0
-                              ? Padding(
-                                  padding: const EdgeInsets.only(left: 8),
-                                  child: RoundTool(
-                                    key: const ValueKey('open-together'),
-                                    label: widget.studio.together.enabled
-                                        ? '一起听'
-                                        : '一起听（未开启）',
-                                    icon: CupertinoIcons.headphones,
-                                    size: 36,
-                                    iconSize: 18,
-                                    color: widget.studio.together.enabled
-                                        ? palette(context).accent
-                                        : palette(context).muted,
-                                    onTap: () => openSocial(
-                                      context,
-                                      TogetherPage(widget.studio),
-                                    ),
-                                  ),
-                                )
-                              : null,
-                        ),
+                        builder: (context, _) {
+                          final inRoom = widget.studio.together.room != null;
+                          return reveal(
+                            context,
+                            mode == 0
+                                ? Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: inRoom
+                                        ? TogetherLivePill(
+                                            key: const ValueKey(
+                                              'open-together',
+                                            ),
+                                            studio: widget.studio,
+                                            compact: true,
+                                          )
+                                        : RoundTool(
+                                            key: const ValueKey(
+                                              'open-together',
+                                            ),
+                                            label: widget.studio.together.enabled
+                                                ? '一起听'
+                                                : '一起听（未开启）',
+                                            icon: CupertinoIcons.headphones,
+                                            size: 36,
+                                            iconSize: 18,
+                                            color:
+                                                widget.studio.together.enabled
+                                                ? palette(context).accent
+                                                : palette(context).muted,
+                                            onTap: () => openSocial(
+                                              context,
+                                              TogetherPage(widget.studio),
+                                            ),
+                                          ),
+                                  )
+                                : null,
+                          );
+                        },
                       ),
                     ],
                   ),

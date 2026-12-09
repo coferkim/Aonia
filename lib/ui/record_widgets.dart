@@ -45,6 +45,7 @@ class _RecordArtState extends State<RecordArt> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.track.id != widget.track.id ||
         oldWidget.track.art != widget.track.art ||
+        oldWidget.track.hasLocalCover != widget.track.hasLocalCover ||
         oldWidget.online != widget.online ||
         oldWidget.backend != widget.backend) {
       _file = _resolve();

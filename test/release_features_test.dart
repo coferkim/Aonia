@@ -172,7 +172,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      const sections = ['显示与主题', '自动缓存', '颜色与字体', '账号', '软件更新', '实验与开发'];
+      const sections = ['显示与主题', '自动缓存', '下载', '字体与排版', '账号', '软件更新', '实验与开发'];
       var previous = 0.0;
       for (final section in sections) {
         final top = tester.getTopLeft(find.text(section)).dy;

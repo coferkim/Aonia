@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -34,7 +35,7 @@ class LocalMusicPage extends StatefulWidget {
   State<LocalMusicPage> createState() => _LocalMusicPageState();
 }
 
-enum _LibraryWork { picking, scanning, importing }
+enum _LibraryWork { picking, scanning, importing, enriching }
 
 class _LocalMusicPageState extends State<LocalMusicPage> {
   static const _tabLabels = ['全部', '按专辑', '按歌手', '我喜欢'];
@@ -44,8 +45,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
   String _query = '', _message = '', _fileName = '';
   _LibraryWork? _work;
   bool get _scanning => _work == _LibraryWork.scanning;
-  bool get _busy => _scanning || _work == _LibraryWork.importing;
+  bool get _busy =>
+      _scanning ||
+      _work == _LibraryWork.importing ||
+      _work == _LibraryWork.enriching;
   bool _cancelRequested = false;
+  bool _autoEnriched = false;
   double _progress = 0;
   final _expanded = <String>{};
 
@@ -72,7 +77,14 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
   Future<List<LocalTrack>> _load() async {
     final source = _library;
     if (source == null) return const [];
-    return source.tracks();
+    final tracks = await source.tracks();
+    if (!_autoEnriched &&
+        mounted &&
+        tracks.any((track) => track.needsMetadataEnrichment)) {
+      _autoEnriched = true;
+      unawaited(widget.studio.enrichMissingLocalTracks());
+    }
+    return tracks;
   }
 
   void _reload() => setState(() {
@@ -146,6 +158,9 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
           : '扫描完成：新增 ${result.added} 首'
                 '${result.skipped == 0 ? '' : '，跳过 ${result.skipped} 个重复或不可读文件'}';
       widget.studio.localLibraryChanged();
+      if (result.added > 0) {
+        unawaited(widget.studio.enrichMissingLocalTracks());
+      }
     } catch (error) {
       if (mounted) _message = '扫描失败：$error';
     } finally {
@@ -179,8 +194,32 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
         if (result.failed > 0) '${result.failed} 首导入失败',
       ].join('，');
       widget.studio.localLibraryChanged();
+      if (result.added > 0) {
+        unawaited(widget.studio.enrichMissingLocalTracks());
+      }
     } catch (error) {
       if (mounted) _message = '导入失败：$error';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Future<void> _enrichAll() async {
+    if (_library == null || _work != null) return;
+    setState(() {
+      _work = _LibraryWork.enriching;
+      _message = '正在匹配封面、作者与歌词…';
+      _progress = 0;
+      _fileName = '';
+    });
+    try {
+      final matched = await widget.studio.enrichMissingLocalTracks(force: true);
+      if (!mounted) return;
+      _message = matched > 0
+          ? '已为 $matched 首歌曲补全封面、作者与歌词'
+          : '未找到更多可匹配的歌曲信息';
+    } catch (error) {
+      if (mounted) _message = '匹配失败：$error';
     } finally {
       _endWork();
     }
@@ -346,6 +385,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                             ? _scan
                             : null,
                         onImport: _work == null ? _importFiles : null,
+                        onEnrich: _work == null ? _enrichAll : null,
                       ),
                       const SizedBox(height: 14),
                       LayoutBuilder(
@@ -602,6 +642,7 @@ class _HeroCard extends StatelessWidget {
     required this.onShuffle,
     required this.onScan,
     required this.onImport,
+    required this.onEnrich,
   });
 
   final StudioController studio;
@@ -609,7 +650,7 @@ class _HeroCard extends StatelessWidget {
   final StudioTrack? previewTrack;
   final int trackCount, albumCount, artistCount;
   final VoidCallback onPlayAll, onShuffle;
-  final VoidCallback? onScan, onImport;
+  final VoidCallback? onScan, onImport, onEnrich;
 
   @override
   Widget build(BuildContext context) {
@@ -722,6 +763,13 @@ class _HeroCard extends StatelessWidget {
                           key: const ValueKey('local-import'),
                           icon: CupertinoIcons.arrow_down_doc,
                           onTap: onImport,
+                        ),
+                      if (canScan && canPlay)
+                        ActionPill(
+                          '补全信息',
+                          key: const ValueKey('local-enrich'),
+                          icon: CupertinoIcons.sparkles,
+                          onTap: onEnrich,
                         ),
                     ],
                   ),
