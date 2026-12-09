@@ -94,6 +94,56 @@ String formatDownloadBytes(int bytes) {
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }
 
+String formatDownloadDirectoryLabel(String? raw) {
+  final value = raw?.trim();
+  if (value == null || value.isEmpty) return '';
+  if (!value.startsWith('content://')) return value;
+  final uri = Uri.tryParse(value);
+  if (uri == null) return value;
+  final segments = uri.pathSegments;
+  final treeIndex = segments.indexOf('tree');
+  final encodedDoc = treeIndex >= 0 && treeIndex + 1 < segments.length
+      ? segments[treeIndex + 1]
+      : (segments.isNotEmpty ? segments.last : '');
+  String decoded;
+  try {
+    decoded = Uri.decodeComponent(encodedDoc);
+  } catch (_) {
+    decoded = encodedDoc;
+  }
+  final colon = decoded.indexOf(':');
+  if (colon > 0) {
+    final volume = decoded.substring(0, colon);
+    final rel = decoded.substring(colon + 1);
+    final prefix = volume == 'primary' ? '内部存储' : '存储设备 ($volume)';
+    return rel.isEmpty ? prefix : '$prefix/$rel';
+  }
+  return decoded.isEmpty ? value : decoded;
+}
+
+Future<String?> pickDownloadDirectory({String? initialDirectory}) async {
+  if (Platform.isAndroid) {
+    const channel = MethodChannel('aonia/download');
+    final picked = await channel.invokeMethod<String>('pickDirectory');
+    final trimmed = picked?.trim();
+    return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+  return getDirectoryPath(
+    confirmButtonText: '设为下载目录',
+    initialDirectory: initialDirectory,
+  );
+}
+
+String _audioMime(String format) => switch (format.toLowerCase()) {
+  'flac' => 'audio/flac',
+  'mp3' => 'audio/mpeg',
+  'm4a' || 'mp4' => 'audio/mp4',
+  'ogg' => 'audio/ogg',
+  'wav' => 'audio/wav',
+  'aac' => 'audio/aac',
+  _ => 'application/octet-stream',
+};
+
 Future<String> _uniqueDownloadPath(
   Directory dir,
   String stem,
@@ -180,7 +230,19 @@ Future<String?> downloadSong(
     final stem = String.fromCharCodes(base.runes.take(100));
     final name = '$stem${directory == null ? '' : ' (${track.remoteId})'}.$format';
 
-    if (Platform.isAndroid && directory == null && httpClient == null) {
+    final configuredDir = studio.downloadDirectory?.trim();
+    final hasCustomDir = configuredDir != null && configuredDir.isNotEmpty;
+    final useAndroidTree =
+        Platform.isAndroid &&
+        directory == null &&
+        httpClient == null &&
+        hasCustomDir &&
+        configuredDir.startsWith('content://');
+
+    if (Platform.isAndroid &&
+        directory == null &&
+        httpClient == null &&
+        !hasCustomDir) {
       const channel = MethodChannel('aonia/download');
       final downloadId = await channel.invokeMethod<dynamic>('save', {
         'url': url,
@@ -288,14 +350,18 @@ Future<String?> downloadSong(
     }
 
     String? path;
-    if (directory != null) {
+    if (useAndroidTree) {
+      path = File.fromUri(
+        Directory.systemTemp.uri.resolve(
+          'aonia_dl_${DateTime.now().microsecondsSinceEpoch}.$format',
+        ),
+      ).path;
+    } else if (directory != null) {
       path = File.fromUri(
         directory.uri.resolveUri(Uri(pathSegments: [name])),
       ).path;
-    } else if (!Platform.isAndroid &&
-        studio.downloadDirectory != null &&
-        studio.downloadDirectory!.isNotEmpty) {
-      final targetDir = Directory(studio.downloadDirectory!);
+    } else if (hasCustomDir) {
+      final targetDir = Directory(configuredDir);
       await targetDir.create(recursive: true);
       path = await _uniqueDownloadPath(targetDir, stem, format);
     } else {
@@ -379,6 +445,21 @@ Future<String?> downloadSong(
       if (const {'flac', 'mp3', 'm4a', 'mp4'}.contains(format)) {
         await _embedDownloadedTags(studio, track, target);
       }
+      if (useAndroidTree) {
+        const channel = MethodChannel('aonia/download');
+        try {
+          await channel.invokeMethod<String>('saveToTree', {
+            'treeUri': configuredDir,
+            'name': name,
+            'mime': _audioMime(format),
+            'sourcePath': target.path,
+          });
+        } on PlatformException catch (error) {
+          throw FeatureFailure(error.message ?? '无法写入自定义下载目录，请重新选择');
+        } finally {
+          if (await target.exists()) await target.delete();
+        }
+      }
       emit(
         SongDownloadProgress(
           title: track.title,
@@ -389,7 +470,9 @@ Future<String?> downloadSong(
           totalBytes: totalBytes ?? received,
           batchIndex: batchIndex,
           batchTotal: batchTotal,
-          detail: '歌曲已保存 · ${formatDownloadBytes(received)}',
+          detail: useAndroidTree
+              ? '已保存到自定义目录 · ${formatDownloadBytes(received)}'
+              : '歌曲已保存 · ${formatDownloadBytes(received)}',
         ),
         autoDismiss: true,
       );

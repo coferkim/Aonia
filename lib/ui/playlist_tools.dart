@@ -537,7 +537,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.only(left: 13, right: 4),
+              padding: const EdgeInsets.only(left: 12, right: 6),
               child: Row(
                 children: [
                   Expanded(
@@ -554,6 +554,8 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                           )
                         : Text(
                             '我的歌单',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: type(
                               12,
                               weight: FontWeight.w600,
@@ -562,13 +564,13 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                           ),
                   ),
                   if (uid != null) ...[
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 2),
                     Builder(
                       builder: (button) => RoundTool(
                         label: '歌单列表选项',
                         icon: CupertinoIcons.ellipsis,
                         size: 28,
-                        iconSize: 16,
+                        iconSize: 15,
                         onTap: () async {
                           final anchor = anchorRect(button);
                           final next = await glassPopover<int>(
@@ -607,13 +609,13 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                     ),
                   ],
                   if (uid != null || studio.localLibrary != null) ...[
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 2),
                     Builder(
                       builder: (button) => RoundTool(
                         label: '新建歌单',
                         icon: CupertinoIcons.plus,
-                        size: 34,
-                        iconSize: 16,
+                        size: 28,
+                        iconSize: 15,
                         onTap: () async {
                           final anchor = anchorRect(button);
                           if (studio.localLibrary == null) {

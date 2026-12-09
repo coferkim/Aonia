@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:aonia/api/netease.dart';
 import 'package:aonia/features/social.dart';
@@ -18,7 +17,9 @@ import 'package:aonia/ui/appearance_page.dart';
 import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/download_widgets.dart';
 import 'package:aonia/ui/local_music_page.dart';
+import 'package:aonia/ui/recognition_page.dart';
 import 'package:aonia/ui/record_widgets.dart' show TrackRow;
+import 'package:aonia/ui/search_control.dart';
 import 'package:aonia/ui/sheets.dart';
 import 'package:aonia/ui/social_messages.dart';
 import 'package:aonia/ui/social_post.dart';
@@ -28,6 +29,7 @@ import 'package:aonia/ui/together_page.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -401,13 +403,17 @@ void main() {
       expect(studio.current?.id, track.id);
 
       await tester.tap(find.text('全部'));
-      await tester.ensureVisible(keyed('local-import'));
+      await tester.ensureVisible(keyed('local-more'));
       await tester.pumpAndSettle();
-      await tester.tap(keyed('local-import'));
+      await tester.tap(keyed('local-more'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('local-menu-import'));
       await tester.pumpAndSettle();
       expect(picked, 1);
       expect(find.text('单独导入'), findsNothing);
-      await tester.tap(keyed('local-import'));
+      await tester.tap(keyed('local-more'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('local-menu-import'));
       await waitUntil(() => find.text('单独导入').evaluate().isNotEmpty);
       expect(picked, 2);
       expect(find.text('已导入 1 首，1 首已在曲库，1 首导入失败'), findsOneWidget);
@@ -1664,6 +1670,334 @@ void main() {
       await tester.pump();
     },
   );
+
+  test(
+    'Together auto-skips VIP/unavailable track, recovers from slow transient load without pausing partner, and guards local playNext',
+    () async {
+      final commands = <Json>[];
+      var failTrack101Once = false;
+      var vipBlocked101 = true;
+      final backend = _VipAndSlowTestStudio(
+        playHook: (track) async {
+          if (track.remoteId == '101' && failTrack101Once) {
+            failTrack101Once = false;
+            throw const StudioError('网络超时');
+          }
+          if (track.remoteId == '101' && vipBlocked101) {
+            throw const UnavailableTrack();
+          }
+        },
+        handler: (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(peer),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': {
+              'inRoom': true,
+              'status': 'CONNECTED',
+              'roomInfo': {
+                'roomId': 'room_vip_test',
+                'creatorId': 10,
+                'roomUsers': [viewer, peer],
+              },
+            },
+          }),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({
+            'data': {
+              'playlist': {
+                'displayList': {
+                  'result': [101, 102, 103],
+                },
+                'version': [
+                  {'userId': 10, 'version': 1},
+                ],
+              },
+              'playCommand': {
+                'userId': 10,
+                'targetSongId': 101,
+                'playStatus': 'PLAY',
+                'progress': 3000,
+                'clientSeq': 1,
+                'serverSeq': DateTime.now().millisecondsSinceEpoch,
+              },
+            },
+          }),
+          NeteaseEndpoint.songDetail => ok({'songs': fixtureRecords}),
+          NeteaseEndpoint.listentogetherPlayCommand => () {
+            commands.add(args);
+            return ok({});
+          }(),
+          _ => ok({}),
+        },
+      );
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      // 1. Track 101 is VIP/unavailable -> Together automatically skips to 102 and pushes GOTO 102 PLAY!
+      await studio.together.setEnabled(true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(studio.current?.remoteId, '102');
+      expect(studio.playing, isTrue);
+      expect(
+        commands.any(
+          (cmd) => cmd['targetSongId'] == '102' && cmd['playStatus'] == 'PLAY',
+        ),
+        isTrue,
+      );
+
+      // 2. Local music playNext / play is cleanly guarded while inside Together room.
+      const localSong = StudioTrack(
+        id: 'local:demo-1',
+        title: '本地歌曲',
+        artist: '本地作者',
+        album: '',
+        duration: Duration(minutes: 3),
+      );
+      final queueBefore = studio.queue.map((t) => t.id).toList();
+      await studio.playNext(localSong);
+      expect(studio.queue.map((t) => t.id).toList(), queueBefore);
+      expect(studio.notice, contains('一起听房间'));
+
+      // 3. Transient slow-network load error does NOT pause the partner and recovers on retry!
+      commands.clear();
+      vipBlocked101 = false;
+      failTrack101Once = true;
+      await studio.together.resyncNow();
+      expect(
+        commands.any((cmd) => cmd['playStatus'] == 'PAUSE'),
+        isFalse,
+        reason: 'Transient load failure must never push a spurious PAUSE',
+      );
+      await studio.together.resyncNow();
+      expect(studio.current?.remoteId, '101');
+      expect(studio.playing, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Narrow sidebar SearchControl keeps breathing room between label and search icon',
+    (tester) async {
+      await tester.pumpWidget(
+        const CupertinoApp(
+          home: Center(
+            child: SizedBox(
+              width: 112,
+              child: SearchControl(
+                id: 'narrow-sidebar-search',
+                compact: true,
+                collapsedLabel: '我的歌单',
+                hint: '筛选歌单',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final labelRect = tester.getRect(find.text('我的歌单'));
+      final iconRect = tester.getRect(keyed('narrow-sidebar-search-open'));
+      expect(iconRect.left - labelRect.right, greaterThanOrEqualTo(6));
+    },
+  );
+
+  testWidgets(
+    'LocalMusicPage uses playlist-style header controls and supports batch select, favorite, and delete',
+    (tester) async {
+      late Directory root;
+      late LocalMusicLibrary library;
+      late StudioController studio;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('aonia-local-batch-');
+        library = LocalMusicLibrary(
+          Directory.fromUri(root.uri.resolve('lib/')),
+        );
+        final f1 = File.fromUri(root.uri.resolve('第一首 - 歌手甲.wav'));
+        final f2 = File.fromUri(root.uri.resolve('第二首 - 歌手乙.wav'));
+        await f1.writeAsBytes(List<int>.filled(64, 1));
+        await f2.writeAsBytes(List<int>.filled(64, 2));
+        await library.importAudioFiles([
+          AudioImport('第一首 - 歌手甲.wav', f1.openRead, originalFile: f1),
+          AudioImport('第二首 - 歌手乙.wav', f2.openRead, originalFile: f2),
+        ]);
+        final backend = _ProfileLocalStudio(root, library, (ep, args) async {
+          if (ep == NeteaseEndpoint.loginStatus) return login(viewer);
+          return ok({});
+        });
+        studio = StudioController(backend);
+        await studio.initialize();
+        await library.tracks();
+      });
+      addTearDown(() async {
+        studio.dispose();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (await root.exists()) {
+          try {
+            await root.delete(recursive: true);
+          } catch (_) {}
+        }
+      });
+
+      Future<void> waitUntil(bool Function() ready) async {
+        for (var i = 0; i < 80 && !ready(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump();
+        }
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+
+      await tester.pumpWidget(
+        CupertinoApp(home: LocalMusicPage(studio: studio, embedded: false)),
+      );
+      await waitUntil(() => find.text('第一首').evaluate().isNotEmpty);
+
+      // Playlist-style header buttons: circular play + more menu (no cluttered pill bar).
+      expect(keyed('local-play'), findsOneWidget);
+      expect(keyed('local-more'), findsOneWidget);
+      expect(keyed('local-batch-toggle'), findsOneWidget);
+
+      // Enter batch mode, select all, batch favorite, then batch delete.
+      await tester.tap(keyed('local-batch-toggle'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(keyed('local-batch-select-all'), findsOneWidget);
+      await tester.tap(keyed('local-batch-select-all'));
+      await tester.pump();
+      expect(find.text('已选 2'), findsOneWidget);
+
+      await tester.tap(keyed('local-batch-like'));
+      await waitUntil(() => find.text('已喜欢 2 首歌曲').evaluate().isNotEmpty);
+      expect(studio.localFavoriteIds.length, 2);
+
+      // Re-enter batch mode and batch delete both tracks.
+      await tester.tap(keyed('local-batch-toggle'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(keyed('local-batch-select-all'));
+      await tester.pump();
+      await tester.tap(keyed('local-batch-delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(keyed('feature-confirm'));
+      await tester.pump();
+      await waitUntil(
+        () =>
+            find.text('已从本地音乐移除 2 首歌曲').evaluate().isNotEmpty &&
+            find.text('导入音频文件或扫描音乐文件夹').evaluate().isNotEmpty,
+      );
+      final remaining = await tester.runAsync(library.tracks);
+      expect(remaining, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'Mobile settings supports choosing custom download directory and formats SAF URIs cleanly',
+    (tester) async {
+      expect(
+        formatDownloadDirectoryLabel(
+          'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FAonia',
+        ),
+        '内部存储/Music/Aonia',
+      );
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      await studio.setDownloadDirectory(
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FAonia',
+      );
+
+      final appearance = Appearance();
+      addTearDown(appearance.dispose);
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: AppearanceScope(
+            appearance: appearance,
+            child: AppearancePage(studio: studio),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scrollable = find.descendant(
+        of: find.byType(AppearancePage),
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(
+        keyed('settings-pick-download-dir'),
+        300,
+        scrollable: scrollable,
+      );
+      expect(keyed('settings-pick-download-dir'), findsOneWidget);
+      expect(keyed('settings-clear-download-dir'), findsOneWidget);
+      expect(find.text('内部存储/Music/Aonia'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'RecognitionPage switches to microphone/humming mode, pauses playback, and calls captureMic',
+    (tester) async {
+      const channel = MethodChannel('aonia/recognition');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final methods = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        if (call.method == 'captureMic') return 'QUJDRA==';
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.audioMatch) {
+            return ok({
+              'data': {
+                'result': [
+                  {'song': fixtureRecords.first},
+                ],
+              },
+            });
+          }
+          return ok({});
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      expect(studio.playing, isTrue);
+
+      await tester.pumpWidget(CupertinoApp(home: RecognitionPage(studio)));
+      await tester.tap(find.text('麦克风 / 哼唱'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('recognize-start'));
+      await tester.pumpAndSettle();
+
+      expect(methods, contains('captureMic'));
+      expect(methods, isNot(contains('capture')));
+      expect(studio.playing, isFalse);
+      expect(keyed('track-cloud:101'), findsOneWidget);
+    },
+  );
+}
+
+class _VipAndSlowTestStudio extends TestStudio {
+  _VipAndSlowTestStudio({
+    required this.playHook,
+    required Future<Json> Function(NeteaseEndpoint, Json) handler,
+  }) {
+    featureCall = handler;
+  }
+
+  final Future<void> Function(StudioTrack track) playHook;
+
+  @override
+  Future<void> play(StudioTrack track) async {
+    await playHook(track);
+    await super.play(track);
+  }
 }
 
 class _ProfileLocalStudio extends NativeStudio {

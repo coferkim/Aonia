@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../features/social.dart';
 import '../studio/controller.dart';
+import '../studio/song_download.dart';
 import '../studio/together.dart';
 import 'account_manager_page.dart';
 import 'ad_rewards.dart';
@@ -256,30 +257,30 @@ class _DownloadSection extends StatelessWidget {
       defaultTargetPlatform == TargetPlatform.iOS;
 
   Future<void> _pick(BuildContext context) async {
-    final picked = await getDirectoryPath(
-      confirmButtonText: '设为下载目录',
-      initialDirectory: studio.downloadDirectory,
-    );
-    if (picked == null) return;
-    await studio.setDownloadDirectory(picked);
-    studio.notifyUser('已设置下载目录');
+    try {
+      final picked = await pickDownloadDirectory(
+        initialDirectory: studio.downloadDirectory,
+      );
+      if (picked == null) return;
+      await studio.setDownloadDirectory(picked);
+      studio.notifyUser('已设置下载目录');
+    } on PlatformException catch (error) {
+      studio.notifyUser(error.message ?? '无法打开文件夹选择器');
+    } catch (_) {
+      studio.notifyUser('无法选择下载目录');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
-    if (_mobile) {
-      return StudioRow(
-        key: const ValueKey('settings-download-dir'),
-        leading: Icon(CupertinoIcons.folder, color: colors.muted),
-        title: '下载目录',
-        detail: '系统「下载 (Downloads)」文件夹',
-      );
-    }
     return ListenableBuilder(
       listenable: studio,
       builder: (context, _) {
         final dir = studio.downloadDirectory;
+        final display = dir == null
+            ? (_mobile ? '默认 · 系统「下载 (Downloads)」文件夹' : '未设置 · 每次下载时询问保存位置')
+            : formatDownloadDirectoryLabel(dir);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -287,7 +288,7 @@ class _DownloadSection extends StatelessWidget {
               key: const ValueKey('settings-download-dir'),
               leading: Icon(CupertinoIcons.folder, color: colors.muted),
               title: '下载目录',
-              detail: dir ?? '未设置 · 每次下载时询问保存位置',
+              detail: display,
               onTap: () => _pick(context),
             ),
             const SizedBox(height: 10),
@@ -303,12 +304,14 @@ class _DownloadSection extends StatelessWidget {
                 ),
                 if (dir != null)
                   ActionPill(
-                    '恢复每次询问',
+                    _mobile ? '恢复系统下载目录' : '恢复每次询问',
                     key: const ValueKey('settings-clear-download-dir'),
                     icon: CupertinoIcons.arrow_counterclockwise,
                     onTap: () async {
                       await studio.setDownloadDirectory(null);
-                      studio.notifyUser('已恢复为每次下载时询问');
+                      studio.notifyUser(
+                        _mobile ? '已恢复为系统「下载」文件夹' : '已恢复为每次下载时询问',
+                      );
                     },
                   ),
               ],

@@ -19,6 +19,7 @@ struct Capture : std::enable_shared_from_this<Capture> {
   HWND window;
   int serial = 0;
   int32_t candidate_token = 0;
+  bool microphone = false;
   flutter::MethodChannel<flutter::EncodableValue>* channel;
   ComPtr<ICoreWebView2Controller> controller;
   std::unique_ptr<Reply> reply;
@@ -40,7 +41,13 @@ struct Capture : std::enable_shared_from_this<Capture> {
     bool finished = false;
     const HRESULT status = session->audio->Poll(&pcm, &finished);
     if (status == S_FALSE) return;
-    if (FAILED(status)) { session->End({}, status == HRESULT_FROM_WIN32(ERROR_TIMEOUT) ? "没有捕获到设备播放的音乐" : "输出设备已断开或不支持捕获"); return; }
+    if (FAILED(status)) {
+      const char* msg = status == HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+          ? (session->microphone ? "没有采集到麦克风声音，请靠近麦克风重试" : "没有捕获到设备播放的音乐")
+          : (session->microphone ? "麦克风设备已断开或不支持捕获" : "输出设备已断开或不支持捕获");
+      session->End({}, msg);
+      return;
+    }
     if (finished) session->StopAudio();
     const auto sample = (finished ? L"15:" : L"8:") + pcm;
     ComPtr<ICoreWebView2> browser;
@@ -93,7 +100,9 @@ struct Capture : std::enable_shared_from_this<Capture> {
       CoTaskMemFree(result);
       if (text == L"!ready" && !session->audio) {
         session->audio = std::make_unique<PlaybackCapture>();
-        if (FAILED(session->audio->Start()) || !SetPropW(session->window, L"Aonia.PlaybackCapture", session.get()) || !SetTimer(session->window, timer_id, 16, Tick)) session->End({}, "无法捕获默认播放设备，请检查系统音频输出");
+        if (FAILED(session->audio->Start(session->microphone)) || !SetPropW(session->window, L"Aonia.PlaybackCapture", session.get()) || !SetTimer(session->window, timer_id, 16, Tick)) {
+          session->End({}, session->microphone ? "无法打开默认麦克风，请检查系统麦克风权限与设备" : "无法捕获默认播放设备，请检查系统音频输出");
+        }
       } else if (const bool early = text.rfind(L"8:", 0) == 0;
                  early || text.rfind(L"15:", 0) == 0) {
         const auto fingerprint = text.substr(early ? 2 : 3);
@@ -114,17 +123,20 @@ struct Capture : std::enable_shared_from_this<Capture> {
         } else {
           session->End(encoded);
         }
-      } else session->End({}, text == L"!silence" ? "设备没有播放可捕获的音乐" : "未能生成播放音频指纹");
+      } else session->End({}, text == L"!silence"
+          ? (session->microphone ? "未检测到足够音量，请靠近麦克风再试" : "设备没有播放可捕获的音乐")
+          : "未能生成音频指纹");
       return S_OK;
     });
     if (FAILED(browser->add_WebMessageReceived(message.Get(), &registration))) return E_FAIL;
     return browser->Navigate(page);
   }
 
-  void Start(std::unique_ptr<Reply> result, int32_t request_token) {
+  void Start(std::unique_ptr<Reply> result, int32_t request_token, bool use_mic) {
     if (reply) { result->Error("busy", "已有识别正在进行"); return; }
     reply = std::move(result);
     candidate_token = request_token;
+    microphone = use_mic;
     const int token = ++serial;
     auto weak = weak_from_this();
     PWSTR local = nullptr;
@@ -156,10 +168,10 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> RecognitionChan
   auto channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(messenger, "aonia/recognition", &flutter::StandardMethodCodec::GetInstance());
   auto capture = std::make_shared<Capture>(window, channel.get());
   channel->SetMethodCallHandler([capture](const auto& call, auto result) {
-    if (call.method_name() == "capture") {
+    if (call.method_name() == "capture" || call.method_name() == "captureMic") {
       const auto token = call.arguments() ? std::get_if<int32_t>(call.arguments()) : nullptr;
       if (!token) { result->Error("invalid", "无效的识别请求"); return; }
-      capture->Start(std::move(result), *token);
+      capture->Start(std::move(result), *token, call.method_name() == "captureMic");
     }
     else if (call.method_name() == "cancel") { capture->End({}, "已取消识别"); result->Success(); }
     else result->NotImplemented();

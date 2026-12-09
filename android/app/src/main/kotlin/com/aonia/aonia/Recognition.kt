@@ -6,6 +6,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.projection.MediaProjectionManager
 import android.media.projection.MediaProjectionConfig
 import android.os.Build
@@ -13,6 +16,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.os.SystemClock
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -22,6 +27,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 class Recognition(private val activity: Activity) {
     private val host = "recognition.aonia.invalid"
@@ -31,6 +40,8 @@ class Recognition(private val activity: Activity) {
     private var serial = 0
     private var consent = false
     private var waitingPermission = false
+    private var micMode = false
+    @Volatile private var micRunning = false
     private var ready = false
     private val pendingPcm = mutableListOf<String>()
     private var onCandidate: ((String) -> Unit)? = null
@@ -40,6 +51,7 @@ class Recognition(private val activity: Activity) {
     fun capture(reply: MethodChannel.Result, candidate: (String) -> Unit) {
         if (result != null || consent || waitingPermission) { reply.error("busy", "请先完成当前授权", null); return }
         if (Build.VERSION.SDK_INT < 29) { reply.error("unsupported", "识别设备播放需要 Android 10 或更高版本", null); return }
+        micMode = false
         result = reply
         onCandidate = candidate
         try {
@@ -49,11 +61,137 @@ class Recognition(private val activity: Activity) {
             } else requestConsent()
         } catch (_: Exception) { waitingPermission = false; consent = false; cancel("无法请求设备音频权限") }
     }
+
+    fun captureMic(reply: MethodChannel.Result, candidate: (String) -> Unit) {
+        if (result != null || consent || waitingPermission) { reply.error("busy", "请先完成当前授权", null); return }
+        micMode = true
+        result = reply
+        onCandidate = candidate
+        try {
+            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                waitingPermission = true
+                activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), permissionCode)
+            } else startMicCapture()
+        } catch (_: Exception) { waitingPermission = false; cancel("无法请求麦克风权限") }
+    }
+
     fun granted() {
         waitingPermission = false
         if (result == null) return
-        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) cancel("设备播放捕获需要系统录音权限")
-        else try { requestConsent() } catch (_: Exception) { consent = false; cancel("无法请求设备音频授权") }
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            cancel(if (micMode) "麦克风识曲需要系统录音权限" else "设备播放捕获需要系统录音权限")
+        } else if (micMode) {
+            startMicCapture()
+        } else {
+            try { requestConsent() } catch (_: Exception) { consent = false; cancel("无法请求设备音频授权") }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startMicCapture() {
+        val token = serial
+        try {
+            open()
+            micRunning = true
+            thread(name = "Aonia mic recognition") {
+                var recorder: AudioRecord? = null
+                var sampleRate = 48000
+                for (candidateRate in intArrayOf(48000, 44100, 16000, 8000)) {
+                    val minBuf = AudioRecord.getMinBufferSize(candidateRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    if (minBuf <= 0) continue
+                    val attempt = runCatching {
+                        AudioRecord(
+                            MediaRecorder.AudioSource.MIC,
+                            candidateRate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            maxOf(8192, minBuf * 2)
+                        )
+                    }.getOrNull()
+                    if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                        recorder = attempt
+                        sampleRate = candidateRate
+                        break
+                    }
+                    runCatching { attempt?.release() }
+                }
+                val input = recorder
+                if (input == null) {
+                    activity.runOnUiThread {
+                        if (token == serial && result != null) cancel("无法打开麦克风设备，请检查权限或占用状态")
+                    }
+                    return@thread
+                }
+                try {
+                    input.startRecording()
+                    val captureSeconds = 15
+                    val previewSeconds = 8
+                    val targetRate = 8000
+                    val totalSamples = captureSeconds * targetRate
+                    val previewSamples = previewSeconds * targetRate
+                    val output = ByteBuffer.allocate(totalSamples * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                    val chunk = ShortArray(2048)
+                    val deadline = SystemClock.elapsedRealtime() + (captureSeconds + 6) * 1000L
+                    var written = 0
+                    var phase = 0
+                    var acc = 0L
+                    var accCount = 0
+                    var previewSent = false
+                    while (micRunning && token == serial && written < totalSamples && SystemClock.elapsedRealtime() < deadline) {
+                        val read = input.read(chunk, 0, chunk.size)
+                        if (read < 0) break
+                        if (read == 0) { Thread.sleep(10); continue }
+                        for (i in 0 until read) {
+                            acc += chunk[i].toLong()
+                            accCount++
+                            phase += targetRate
+                            if (phase >= sampleRate) {
+                                val averaged = (acc.toDouble() / accCount).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                output.putShort(averaged.toShort())
+                                written++
+                                phase -= sampleRate
+                                acc = 0L
+                                accCount = 0
+                                if (!previewSent && written == previewSamples && micRunning && token == serial) {
+                                    previewSent = true
+                                    val encoded8 = Base64.encodeToString(output.array(), 0, previewSamples * Short.SIZE_BYTES, Base64.NO_WRAP)
+                                    activity.runOnUiThread {
+                                        if (token == serial && result != null) {
+                                            pendingPcm.add("8:$encoded8")
+                                            feed()
+                                        }
+                                    }
+                                }
+                                if (written >= totalSamples) break
+                            }
+                        }
+                    }
+                    if (!micRunning || token != serial) return@thread
+                    if (written < totalSamples) {
+                        activity.runOnUiThread {
+                            if (token == serial && result != null) cancel("麦克风录音超时，请重试")
+                        }
+                        return@thread
+                    }
+                    val encoded15 = Base64.encodeToString(output.array(), Base64.NO_WRAP)
+                    activity.runOnUiThread {
+                        if (token == serial && result != null) {
+                            pendingPcm.add("15:$encoded15")
+                            feed()
+                        }
+                    }
+                } catch (_: Exception) {
+                    activity.runOnUiThread {
+                        if (token == serial && result != null) cancel("麦克风音频采集失败，请重试")
+                    }
+                } finally {
+                    runCatching { input.stop() }
+                    runCatching { input.release() }
+                }
+            }
+        } catch (_: Exception) {
+            cancel("无法启动麦克风识曲")
+        }
     }
     private fun requestConsent() {
         val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -92,12 +230,13 @@ class Recognition(private val activity: Activity) {
     fun cancel(message: String = "已取消识别") = finish(null, message)
     private fun finish(value: String?, message: String?) {
         serial++
+        micRunning = false
         val reply = result
         result = null
         pendingPcm.clear()
         onCandidate = null
         ready = false
-        if (Build.VERSION.SDK_INT >= 29) activity.stopService(Intent(activity, PlaybackCaptureService::class.java))
+        if (!micMode && Build.VERSION.SDK_INT >= 29) activity.stopService(Intent(activity, PlaybackCaptureService::class.java))
         web?.let { view ->
             view.removeJavascriptInterface("AoniaFingerprint")
             (view.parent as? ViewGroup)?.removeView(view)
@@ -138,7 +277,7 @@ class Recognition(private val activity: Activity) {
                         val fingerprint = value.substring(2)
                         if (validFingerprint(fingerprint)) onCandidate?.invoke(fingerprint)
                     } else if (value.startsWith("15:") && validFingerprint(value.substring(3))) finish(value.substring(3), null)
-                    else cancel(if (value == "!silence") "未捕获到音乐：设备静音或播放应用不允许捕获" else "未能生成播放音频指纹")
+                    else cancel(if (value == "!silence") (if (micMode) "未检测到足够音量，请靠近麦克风重试" else "未捕获到音乐：设备静音或播放应用不允许捕获") else "未能生成音频指纹")
                 }
             }
         }, "AoniaFingerprint")

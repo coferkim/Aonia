@@ -22,9 +22,15 @@
         samples[index] = view.getInt16(index * 2, true) / 32768;
         peak = Math.max(peak, Math.abs(samples[index]));
       }
-      if (peak < .001) {
+      if (peak < .0006) {
         if (seconds === 15) send('!silence');
         return;
+      }
+      if (peak < .55) {
+        const gain = Math.min(.7 / peak, 12);
+        for (let index = 0; index < samples.length; ++index) {
+          samples[index] = Math.max(-1, Math.min(1, samples[index] * gain));
+        }
       }
       send(`${seconds}:${await GenerateFP(samples)}`);
     } catch { if (seconds === 15) send('!fingerprint'); } });

@@ -6,10 +6,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.DocumentsContract
 import io.flutter.plugin.common.MethodChannel
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
+import java.io.File
 
 class MainActivity : AudioServiceActivity() {
     private val updates by lazy { AndroidUpdate(this) }
@@ -18,6 +20,8 @@ class MainActivity : AudioServiceActivity() {
     private val securityVerifyDelegate = lazy { SecurityVerify(this) }
     private val securityVerify by securityVerifyDelegate
     private val activityChannels = mutableListOf<MethodChannel>()
+    private val pickDownloadDirCode = 18947
+    private var pendingDirResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The media service and each Activity use the same engine and live player.
@@ -48,6 +52,19 @@ class MainActivity : AudioServiceActivity() {
     @Deprecated("Android activity result bridge")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickDownloadDirCode) {
+            val reply = pendingDirResult
+            pendingDirResult = null
+            val treeUri = if (resultCode == RESULT_OK) data?.data else null
+            if (treeUri != null) {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                runCatching { contentResolver.takePersistableUriPermission(treeUri, flags) }
+                reply?.success(treeUri.toString())
+            } else {
+                reply?.success(null)
+            }
+            return
+        }
         recognition.onResult(requestCode, resultCode, data)
         updates.onResult(requestCode, resultCode, data)
     }
@@ -63,6 +80,13 @@ class MainActivity : AudioServiceActivity() {
                     val token = call.arguments as? Int
                     if (token == null) result.error("invalid", "无效的识别请求", null)
                     else recognition.capture(result) { fingerprint ->
+                        recognitionChannel.invokeMethod("candidate", mapOf("token" to token, "fingerprint" to fingerprint))
+                    }
+                }
+                "captureMic" -> {
+                    val token = call.arguments as? Int
+                    if (token == null) result.error("invalid", "无效的识别请求", null)
+                    else recognition.captureMic(result) { fingerprint ->
                         recognitionChannel.invokeMethod("candidate", mapOf("token" to token, "fingerprint" to fingerprint))
                     }
                 }
@@ -190,6 +214,66 @@ class MainActivity : AudioServiceActivity() {
                     if (id != null) runCatching { manager.remove(id) }
                     result.success(null)
                 }
+                "pickDirectory" -> {
+                    if (pendingDirResult != null) {
+                        result.error("busy", "目录选择已在进行中", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                            )
+                        }
+                        pendingDirResult = result
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, pickDownloadDirCode)
+                    } catch (_: Exception) {
+                        pendingDirResult = null
+                        result.error("picker", "系统不支持文件夹选择器", null)
+                    }
+                }
+                "saveToTree" -> {
+                    val treeStr = call.argument<String>("treeUri").orEmpty()
+                    val name = call.argument<String>("name").orEmpty()
+                    val mime = call.argument<String>("mime").orEmpty().ifBlank { "application/octet-stream" }
+                    val sourcePath = call.argument<String>("sourcePath").orEmpty()
+                    if (treeStr.isBlank() || name.isBlank() || name.contains('/') || name.contains('\\') || sourcePath.isBlank()) {
+                        result.error("invalid", "无效的保存参数", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        try {
+                            val sourceFile = File(sourcePath)
+                            if (!sourceFile.exists() || !sourceFile.isFile) {
+                                runOnUiThread { result.error("missing", "下载缓存文件不存在", null) }
+                                return@Thread
+                            }
+                            val treeUri = Uri.parse(treeStr)
+                            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val created = DocumentsContract.createDocument(contentResolver, parentUri, mime, name)
+                                ?: throw IllegalStateException("无法在所选目录创建文件，请重新选择下载目录")
+                            val out = contentResolver.openOutputStream(created)
+                                ?: throw IllegalStateException("无法写入所选目录")
+                            out.use { output ->
+                                sourceFile.inputStream().use { input ->
+                                    input.copyTo(output, 65536)
+                                }
+                                output.flush()
+                            }
+                            runCatching { sourceFile.delete() }
+                            runOnUiThread { result.success(created.toString()) }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                result.error("save", error.message ?: "无法写入所选下载目录，请重新授权", null)
+                            }
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
@@ -198,6 +282,8 @@ class MainActivity : AudioServiceActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         if (recognitionDelegate.isInitialized()) recognition.cancel()
         if (securityVerifyDelegate.isInitialized()) securityVerify.dismiss(completed = false)
+        pendingDirResult?.success(null)
+        pendingDirResult = null
         activityChannels.forEach { it.setMethodCallHandler(null) }
         activityChannels.clear()
         super.cleanUpFlutterEngine(flutterEngine)

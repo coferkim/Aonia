@@ -148,7 +148,7 @@ void main() {
   testWidgets(
     'theme stays above cache; only the Aonia confirmation clears it',
     (tester) async {
-      tester.view.physicalSize = const Size(1440, 1640);
+      tester.view.physicalSize = const Size(1440, 1840);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);

@@ -198,7 +198,9 @@ class Together extends ChangeNotifier {
   final Map<String, ({int totalSeconds, int totalSongs})> _partnerStats = {};
   final Set<String> _sessionSongs = {};
   final Set<String> _dismissedInvites = {};
+  final Set<String> _unplayableSongs = {};
   Future<void>? _inviteCheck;
+  bool _skippingUnavailable = false;
 
   bool get allowAutomaticAdvance =>
       room?.creator == null || owner == room?.creator;
@@ -449,6 +451,8 @@ class Together extends ChangeNotifier {
       _playlistVersion = 0;
       sequence = 1;
       _sessionSongs.clear();
+      _unplayableSongs.clear();
+      _skippingUnavailable = false;
       _sessionFallbackStartMs = next == null
           ? 0
           : DateTime.now().millisecondsSinceEpoch;
@@ -827,6 +831,7 @@ class Together extends ChangeNotifier {
     if (!_active(token) ||
         studio.applyingRoomPlayback ||
         studio.switchingTrack ||
+        studio.phase == PlaybackPhase.stopped ||
         (!allowAutomaticAdvance && studio.phase == PlaybackPhase.completed) ||
         id == null ||
         song == null ||
@@ -1019,6 +1024,9 @@ class Together extends ChangeNotifier {
         ),
         status = state['playStatus'];
     if (id == null || !['PLAY', 'PAUSE'].contains(status)) return;
+    if (status == 'PLAY' && _unplayableSongs.contains(id) && !forceSync) {
+      return;
+    }
 
     // Keep clientSeq strictly ahead of the server's latest command sequence so
     // subsequent bidirectional commands from either user are never dropped.
@@ -1110,21 +1118,109 @@ class Together extends ChangeNotifier {
       return;
     }
 
-    await studio.applyRoomPlayback(
+    final outcome = await studio.applyRoomPlayback(
       track,
       snapshot.playing,
       target,
       active,
       forceSync: forceSync || explicitSeek,
     );
-    if (active()) {
-      _recordSessionSong(id);
-      _remember();
-      _syncError(
-        studio.current?.remoteId == id && studio.playing == snapshot.playing
-            ? null
-            : '未能同步播放，请检查歌曲权限或网络',
+    if (!active()) return;
+    switch (outcome) {
+      case RoomPlaybackResult.unavailable:
+        _unplayableSongs.add(id);
+        await skipUnavailableTrack(track);
+      case RoomPlaybackResult.transientError:
+        // Slow network / transient fetch error: do NOT overwrite _remember() or
+        // leave the listener paused; force the next 800ms poll to retry cleanly.
+        _lastRemote = null;
+        _forceNextSync = true;
+        _syncError('网络较慢，正在重试同步当前歌曲…');
+      case RoomPlaybackResult.skipped:
+        return;
+      case RoomPlaybackResult.synced:
+        _unplayableSongs.remove(id);
+        _recordSessionSong(id);
+        _remember();
+        _syncError(
+          studio.current?.remoteId == id && studio.playing == snapshot.playing
+              ? null
+              : '未能同步播放，请检查歌曲权限或网络',
+        );
+    }
+  }
+
+  /// Automatically advances the shared Listen Together room to the next
+  /// playable cloud track when either member lacks VIP / full playback rights
+  /// for [failed], preventing the room from stalling on an unplayable song.
+  Future<void> skipUnavailableTrack(
+    StudioTrack failed, {
+    List<StudioTrack>? candidates,
+  }) async {
+    final token = epoch, id = room?.id;
+    if (!_active(token) || id == null || _skippingUnavailable) return;
+    _skippingUnavailable = true;
+    try {
+      _unplayableSongs.add(failed.remoteId);
+      final source = candidates != null && candidates.isNotEmpty
+          ? candidates
+          : studio.queue;
+      final cloudTracks = [
+        for (final track in source)
+          if (!track.isLocal) track,
+      ];
+      if (cloudTracks.isEmpty) {
+        studio.notifyUser('《${failed.title}》暂无完整播放权限，队列中暂无可播放歌曲');
+        _syncError(null);
+        return;
+      }
+      if (candidates != null && candidates.isNotEmpty) {
+        await studio.adoptRoomQueue(
+          cloudTracks,
+          () => _active(token) && room?.id == id,
+        );
+        if (!_active(token) || room?.id != id) return;
+      }
+      final currentIndex = cloudTracks.indexWhere(
+        (song) => song.remoteId == failed.remoteId,
       );
+      final startIndex = currentIndex >= 0 ? currentIndex + 1 : 0;
+      for (var step = 0; step < cloudTracks.length; step++) {
+        if (!_active(token) || room?.id != id) return;
+        final candidate =
+            cloudTracks[(startIndex + step) % cloudTracks.length];
+        if (_unplayableSongs.contains(candidate.remoteId)) continue;
+        _lastRemote = null;
+        _forceNextSync = false;
+        final attempt = await studio.applyRoomPlayback(
+          candidate,
+          true,
+          () => Duration.zero,
+          () => _active(token) && room?.id == id,
+          forceSync: true,
+        );
+        if (!_active(token) || room?.id != id) return;
+        if (attempt == RoomPlaybackResult.unavailable) {
+          _unplayableSongs.add(candidate.remoteId);
+          continue;
+        }
+        if (attempt == RoomPlaybackResult.synced) {
+          studio.notifyUser(
+            '《${failed.title}》需要 VIP 或暂无播放权限，已自动切换至《${candidate.title}》',
+          );
+          _unplayableSongs.remove(candidate.remoteId);
+          _recordSessionSong(candidate.remoteId);
+          playbackChanged(force: true);
+          _syncError(null);
+          return;
+        }
+        _forceNextSync = true;
+        return;
+      }
+      studio.notifyUser('《${failed.title}》暂无完整播放权限，队列中暂无双方均可播放的歌曲');
+      _syncError(null);
+    } finally {
+      _skippingUnavailable = false;
     }
   }
 

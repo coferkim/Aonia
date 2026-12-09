@@ -8,7 +8,7 @@
 
 class PlaybackCapture {
  public:
-  HRESULT Start();
+  HRESULT Start(bool microphone = false);
   HRESULT Poll(std::wstring* encoded, bool* finished);
   ~PlaybackCapture();
  private:

@@ -104,7 +104,7 @@ class _SearchControlState extends State<SearchControl>
     return LayoutBuilder(
       builder: (context, space) {
         final width = math.min(space.maxWidth, 420.0);
-        final edge = math.min(widget.compact ? 34.0 : 44.0, width);
+        final edge = math.min(widget.compact ? 28.0 : 44.0, width);
         return Align(
           alignment: Alignment.centerLeft,
           child: AnimatedBuilder(
@@ -228,7 +228,7 @@ class _SearchControlState extends State<SearchControl>
                             icon: CupertinoIcons.search,
                             color: colors.accent,
                             size: math.max(0, edge - 2),
-                            iconSize: widget.compact ? 16 : 19,
+                            iconSize: widget.compact ? 14.5 : 19,
                             onTap: () => toggle(true),
                           ),
                         ),
@@ -240,19 +240,22 @@ class _SearchControlState extends State<SearchControl>
               return Row(
                 children: [
                   Expanded(
-                    child: ExcludeSemantics(
-                      excluding: open,
-                      child: Opacity(
-                        opacity: 1 - progress,
-                        child: Text(
-                          widget.collapsedLabel!,
-                          maxLines: 1,
-                          overflow: TextOverflow.clip,
-                          softWrap: false,
-                          style: type(
-                            12,
-                            weight: FontWeight.w600,
-                            color: colors.muted,
+                    child: Padding(
+                      padding: EdgeInsets.only(right: (1 - progress) * 8),
+                      child: ExcludeSemantics(
+                        excluding: open,
+                        child: Opacity(
+                          opacity: 1 - progress,
+                          child: Text(
+                            widget.collapsedLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            softWrap: false,
+                            style: type(
+                              12,
+                              weight: FontWeight.w600,
+                              color: colors.muted,
+                            ),
                           ),
                         ),
                       ),

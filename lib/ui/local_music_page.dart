@@ -11,8 +11,11 @@ import '../studio/track.dart';
 import 'design.dart';
 import 'feature_layout.dart';
 import 'frosted.dart';
+import 'glass_popover.dart';
+import 'playlist_tools.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
+import 'sort_menu.dart';
 
 /// 本机曲库页：文件导入、目录扫描、按专辑/歌手分组与离线播放。
 class LocalMusicPage extends StatefulWidget {
@@ -35,7 +38,17 @@ class LocalMusicPage extends StatefulWidget {
   State<LocalMusicPage> createState() => _LocalMusicPageState();
 }
 
-enum _LibraryWork { picking, scanning, importing, enriching }
+enum _LibraryWork { picking, scanning, importing, enriching, batching }
+
+enum _LocalSongOrder {
+  original('默认顺序'),
+  title('歌曲名称'),
+  artist('歌手'),
+  duration('时长');
+
+  const _LocalSongOrder(this.label);
+  final String label;
+}
 
 class _LocalMusicPageState extends State<LocalMusicPage> {
   static const _tabLabels = ['全部', '按专辑', '按歌手', '我喜欢'];
@@ -48,11 +61,16 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
   bool get _busy =>
       _scanning ||
       _work == _LibraryWork.importing ||
-      _work == _LibraryWork.enriching;
+      _work == _LibraryWork.enriching ||
+      _work == _LibraryWork.batching;
   bool _cancelRequested = false;
   bool _autoEnriched = false;
+  bool _editing = false;
+  bool _descending = false;
+  _LocalSongOrder _order = _LocalSongOrder.original;
   double _progress = 0;
   final _expanded = <String>{};
+  final _selected = <String>{};
 
   Future<List<LocalTrack>>? _data;
   List<LocalTrack>? _convertedFrom;
@@ -235,6 +253,331 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     });
   }
 
+  void _toggleSelected(String id) {
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  List<StudioTrack> _orderedTracks(List<StudioTrack> songs) {
+    final ordered = [...songs];
+    if (_order == _LocalSongOrder.original) {
+      return _descending ? ordered.reversed.toList() : ordered;
+    }
+    final index = {
+      for (final (position, song) in songs.indexed) song.id: position,
+    };
+    ordered.sort((left, right) {
+      final diff = switch (_order) {
+        _LocalSongOrder.original => 0,
+        _LocalSongOrder.title => left.title.toLowerCase().compareTo(
+          right.title.toLowerCase(),
+        ),
+        _LocalSongOrder.artist => left.credit.toLowerCase().compareTo(
+          right.credit.toLowerCase(),
+        ),
+        _LocalSongOrder.duration => left.duration.compareTo(right.duration),
+      };
+      if (diff != 0) return _descending ? -diff : diff;
+      return index[left.id]!.compareTo(index[right.id]!);
+    });
+    return ordered;
+  }
+
+  Future<void> _sortTracks(BuildContext button) async {
+    final choice = await chooseSort(
+      context,
+      anchorRect(button),
+      title: '曲目排序',
+      field: _order,
+      descending: _descending,
+      labels: {for (final item in _LocalSongOrder.values) item: item.label},
+    );
+    if (choice == null || !mounted) return;
+    setState(() {
+      _order = choice.$1;
+      _descending = choice.$2;
+    });
+  }
+
+  Future<void> _openMore(
+    Rect anchor,
+    List<StudioTrack> visible,
+    bool canPlay,
+  ) async {
+    final action = await glassPopover<String>(
+      context,
+      anchor,
+      title: '本地音乐',
+      width: 236,
+      compact: true,
+      builder: (context) => Column(
+        children: [
+          if (_library != null)
+            MenuLine(
+              '导入音频文件',
+              CupertinoIcons.arrow_down_doc,
+              () => Navigator.pop(context, 'import'),
+              key: const ValueKey('local-menu-import'),
+              compact: true,
+            ),
+          if (_library != null)
+            MenuLine(
+              _scanning ? '停止扫描文件夹' : '扫描文件夹',
+              _scanning
+                  ? CupertinoIcons.stop_circle
+                  : CupertinoIcons.folder_badge_plus,
+              () => Navigator.pop(context, 'scan'),
+              key: const ValueKey('local-menu-scan'),
+              compact: true,
+            ),
+          if (_library != null && canPlay)
+            MenuLine(
+              '补全封面与歌词',
+              CupertinoIcons.sparkles,
+              () => Navigator.pop(context, 'enrich'),
+              key: const ValueKey('local-menu-enrich'),
+              compact: true,
+            ),
+          if (canPlay)
+            MenuLine(
+              '随机播放',
+              CupertinoIcons.shuffle,
+              () => Navigator.pop(context, 'shuffle'),
+              key: const ValueKey('local-menu-shuffle'),
+              compact: true,
+            ),
+          if (canPlay)
+            MenuLine(
+              _editing ? '结束批量管理' : '批量管理',
+              CupertinoIcons.checkmark_circle,
+              () => Navigator.pop(context, 'batch'),
+              key: const ValueKey('local-menu-batch'),
+              selected: _editing,
+              compact: true,
+            ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'import':
+        await _importFiles();
+      case 'scan':
+        if (_scanning && !_cancelRequested) {
+          _cancelScan();
+        } else {
+          await _scan();
+        }
+      case 'enrich':
+        await _enrichAll();
+      case 'shuffle':
+        if (visible.isNotEmpty) {
+          widget.studio.setMode(QueueMode.shuffle);
+          await widget.studio.play(visible.first, visible);
+        }
+      case 'batch':
+        setState(() {
+          _editing = !_editing;
+          _selected.clear();
+        });
+    }
+  }
+
+  Future<void> _batchPlayNext(List<StudioTrack> chosen) async {
+    if (chosen.isEmpty || _work != null) return;
+    if (widget.studio.together.room != null) {
+      widget.studio.notifyUser('一起听房间暂不支持将本地音乐添加到下一首');
+      return;
+    }
+    for (final song in chosen.reversed) {
+      await widget.studio.playNext(song);
+    }
+    if (!mounted) return;
+    setState(() {
+      _editing = false;
+      _selected.clear();
+      _message = '已将 ${chosen.length} 首歌曲添加到下一首播放';
+    });
+  }
+
+  Future<void> _batchToggleFavorite(List<StudioTrack> chosen) async {
+    if (chosen.isEmpty || _work != null) return;
+    final studio = widget.studio;
+    final allLiked = chosen.every(studio.liked);
+    setState(() {
+      _work = _LibraryWork.batching;
+      _message = allLiked ? '正在取消喜欢…' : '正在批量喜欢…';
+    });
+    try {
+      var changed = 0;
+      for (final song in chosen) {
+        if (allLiked && studio.liked(song) ||
+            !allLiked && !studio.liked(song)) {
+          await studio.toggleFavorite(song);
+          changed++;
+        }
+      }
+      if (!mounted) return;
+      _editing = false;
+      _selected.clear();
+      _message = allLiked ? '已取消喜欢 $changed 首歌曲' : '已喜欢 $changed 首歌曲';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Future<void> _batchAddToLocalPlaylist(
+    Rect anchor,
+    List<StudioTrack> chosen,
+  ) async {
+    final library = _library;
+    if (library == null || chosen.isEmpty || _work != null) return;
+    final playlists = await library.playlists();
+    if (!mounted) return;
+    final targetPid = await glassPopover<String>(
+      context,
+      anchor,
+      title: '添加到本地歌单（${chosen.length} 首）',
+      width: 248,
+      compact: true,
+      builder: (context) => Column(
+        children: [
+          for (final pl in playlists)
+            MenuLine(
+              pl.name,
+              CupertinoIcons.music_note_list,
+              () => Navigator.pop(context, pl.pid),
+              compact: true,
+            ),
+          MenuLine(
+            '新建本地歌单…',
+            CupertinoIcons.plus_circle,
+            () => Navigator.pop(context, '__new__'),
+            compact: true,
+          ),
+        ],
+      ),
+    );
+    if (!mounted || targetPid == null) return;
+    String? pid = targetPid;
+    if (pid == '__new__') {
+      final created = await createLocalPlaylist(context, widget.studio, anchor);
+      if (!mounted || created == null) return;
+      pid = created.pid;
+    }
+    setState(() {
+      _work = _LibraryWork.batching;
+      _message = '正在添加到本地歌单…';
+    });
+    try {
+      var added = 0;
+      for (final song in chosen) {
+        if (await library.addToPlaylist(pid, song.id)) added++;
+      }
+      if (!mounted) return;
+      widget.studio.localLibraryChanged();
+      _editing = false;
+      _selected.clear();
+      _message = added > 0 ? '已添加 $added 首到本地歌单' : '所选歌曲已在目标歌单中';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Future<void> _batchEnrich(List<StudioTrack> chosen) async {
+    if (_library == null || chosen.isEmpty || _work != null) return;
+    setState(() {
+      _work = _LibraryWork.enriching;
+      _message = '正在为 ${chosen.length} 首歌曲补全封面与歌词…';
+      _progress = 0;
+      _fileName = '';
+    });
+    try {
+      final matched = await widget.studio.enrichLocalTracks(
+        chosen,
+        force: true,
+      );
+      if (!mounted) return;
+      _editing = false;
+      _selected.clear();
+      _message = matched > 0
+          ? '已为 $matched / ${chosen.length} 首歌曲补全封面、作者与歌词'
+          : '未找到更多可匹配的歌曲信息';
+    } catch (error) {
+      if (mounted) _message = '匹配失败：$error';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Future<void> _batchDelete(List<StudioTrack> chosen) async {
+    if (chosen.isEmpty || _work != null) return;
+    final confirmed = await confirmFeature(
+      context,
+      '从本地音乐删除 ${chosen.length} 首歌曲',
+      detail: '仅从本地曲库和本地歌单中移除，不会删除硬盘上的原音频文件。',
+      submit: '删除',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _work = _LibraryWork.batching;
+      _message = '正在移除所选歌曲…';
+    });
+    try {
+      final removed = await widget.studio.deleteLocalTracks(chosen);
+      if (!mounted) return;
+      _editing = false;
+      _selected.clear();
+      _message = '已从本地音乐移除 $removed 首歌曲';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Widget _selectableRow(
+    BuildContext context,
+    StudioTrack song,
+    int order,
+    List<StudioTrack> playlist,
+  ) {
+    final row = TrackRow(
+      track: song,
+      order: order,
+      studio: widget.studio,
+      playlist: playlist,
+      numbered: true,
+      removal: (label: '从本地音乐删除', run: () => _deleteTrack(song)),
+    );
+    return KeyedSubtree(
+      key: ValueKey(song.id),
+      child: _editing
+          ? SpringTap(
+              key: ValueKey('local-select-${song.id}'),
+              label: '选择 ${song.title}',
+              selected: _selected.contains(song.id),
+              hint: false,
+              hoverTint: false,
+              onTap: _busy ? null : () => _toggleSelected(song.id),
+              child: Row(
+                children: [
+                  Icon(
+                    _selected.contains(song.id)
+                        ? CupertinoIcons.checkmark_circle_fill
+                        : CupertinoIcons.circle,
+                    color: palette(context).accent,
+                    size: 20,
+                  ),
+                  Expanded(
+                    child: ExcludeFocus(child: IgnorePointer(child: row)),
+                  ),
+                ],
+              ),
+            )
+          : row,
+    );
+  }
+
   List<({String title, String artist, List<StudioTrack> songs})> _albums(
     List<StudioTrack> visible,
   ) {
@@ -305,9 +648,11 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
           final allLocal = result.data ?? const <LocalTrack>[];
           final allTracks = _tracksOf(allLocal);
           final favoritesOnly = _tab == 3;
-          final scoped = favoritesOnly
-              ? allTracks.where(studio.liked).toList(growable: false)
-              : allTracks;
+          final scoped = _orderedTracks(
+            favoritesOnly
+                ? allTracks.where(studio.liked).toList(growable: false)
+                : allTracks,
+          );
           final visible = _query.isEmpty
               ? scoped
               : scoped
@@ -317,6 +662,10 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                           .contains(_query),
                     )
                     .toList(growable: false);
+          final chosen = [
+            for (final song in visible)
+              if (_selected.contains(song.id)) song,
+          ];
           final albumCount = allTracks
               .map((s) => s.album.trim())
               .where((s) => s.isNotEmpty)
@@ -373,57 +722,197 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                         artistCount: artistCount,
                         scanning: _scanning,
                         canPlay: visible.isNotEmpty,
-                        canScan: _library != null,
+                        canManage: _library != null || visible.isNotEmpty,
+                        orderLabel: _order.label,
+                        descending: _descending,
                         onPlayAll: () => studio.play(visible.first, visible),
-                        onShuffle: () {
-                          studio.setMode(QueueMode.shuffle);
-                          studio.play(visible.first, visible);
-                        },
-                        onScan: _scanning && !_cancelRequested
+                        onMore: (anchor) =>
+                            _openMore(anchor, visible, visible.isNotEmpty),
+                        onStopScan: _scanning && !_cancelRequested
                             ? _cancelScan
-                            : _work == null
-                            ? _scan
                             : null,
-                        onImport: _work == null ? _importFiles : null,
-                        onEnrich: _work == null ? _enrichAll : null,
+                        onSort: _sortTracks,
                       ),
                       const SizedBox(height: 14),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ModeSelector(
+                          _tabLabels,
+                          _tab,
+                          (next) => setState(() {
+                            _tab = next;
+                            _selected.clear();
+                          }),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       LayoutBuilder(
                         builder: (context, bounds) {
-                          final selector = ModeSelector(
-                            _tabLabels,
-                            _tab,
-                            (next) => setState(() => _tab = next),
-                          );
-                          final searchBox = SearchControl(
-                            id: 'local-search',
-                            hint: '搜索本地歌曲、歌手或专辑',
-                            controller: _search,
-                            onChanged: (value) => setState(
-                              () => _query = value.trim().toLowerCase(),
-                            ),
-                          );
-                          if (bounds.maxWidth >= 660) {
-                            return Row(
-                              children: [
-                                selector,
-                                const SizedBox(width: 14),
-                                Expanded(child: searchBox),
-                              ],
-                            );
-                          }
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                          final colors = palette(context);
+                          return Row(
                             children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: selector,
+                              Expanded(
+                                child: SearchControl(
+                                  id: 'local-search',
+                                  hint: '搜索本地歌曲、歌手或专辑',
+                                  controller: _search,
+                                  onChanged: (value) => setState(
+                                    () => _query = value.trim().toLowerCase(),
+                                  ),
+                                ),
                               ),
-                              const SizedBox(height: 10),
-                              searchBox,
+                              if (visible.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                RoundTool(
+                                  key: const ValueKey('local-batch-toggle'),
+                                  label: _editing ? '结束批量管理' : '批量管理',
+                                  icon: _editing
+                                      ? CupertinoIcons.checkmark_circle_fill
+                                      : CupertinoIcons.checkmark_circle,
+                                  color: _editing
+                                      ? colors.accent
+                                      : colors.muted,
+                                  onTap: _busy
+                                      ? null
+                                      : () => setState(() {
+                                          _editing = !_editing;
+                                          _selected.clear();
+                                        }),
+                                ),
+                              ],
+                              if (bounds.maxWidth >= 540) ...[
+                                const SizedBox(width: 6),
+                                Builder(
+                                  builder: (button) => RoundTool(
+                                    key: const ValueKey('local-sort'),
+                                    label:
+                                        '排序：${_order.label}，${_descending ? '倒序' : '正序'}',
+                                    icon: _descending
+                                        ? CupertinoIcons.sort_down
+                                        : CupertinoIcons.sort_up,
+                                    color: colors.muted,
+                                    onTap: () => _sortTracks(button),
+                                  ),
+                                ),
+                              ],
                             ],
                           );
                         },
+                      ),
+                      reveal(
+                        context,
+                        !_editing
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    RoundTool(
+                                      key: const ValueKey(
+                                        'local-batch-select-all',
+                                      ),
+                                      label: '选择所有可见歌曲',
+                                      icon: CupertinoIcons.checkmark_circle,
+                                      onTap: _busy
+                                          ? null
+                                          : () => setState(() {
+                                              final ids = visible.map(
+                                                (song) => song.id,
+                                              );
+                                              if (ids.every(
+                                                _selected.contains,
+                                              )) {
+                                                _selected.removeAll(ids);
+                                              } else {
+                                                _selected.addAll(ids);
+                                              }
+                                            }),
+                                    ),
+                                    Text(
+                                      '已选 ${chosen.length}',
+                                      style: mono(13),
+                                    ),
+                                    RoundTool(
+                                      key: const ValueKey(
+                                        'local-batch-play-next',
+                                      ),
+                                      label: '批量添加到下一首',
+                                      icon: CupertinoIcons.text_insert,
+                                      onTap: _busy || chosen.isEmpty
+                                          ? null
+                                          : () => _batchPlayNext(chosen),
+                                    ),
+                                    RoundTool(
+                                      key: const ValueKey('local-batch-like'),
+                                      label: '批量喜欢',
+                                      icon:
+                                          chosen.isNotEmpty &&
+                                              chosen.every(studio.liked)
+                                          ? CupertinoIcons.heart_fill
+                                          : CupertinoIcons.heart,
+                                      color:
+                                          chosen.isNotEmpty &&
+                                              chosen.every(studio.liked)
+                                          ? palette(context).accent
+                                          : null,
+                                      onTap: _busy || chosen.isEmpty
+                                          ? null
+                                          : () => _batchToggleFavorite(chosen),
+                                    ),
+                                    if (_library != null)
+                                      Builder(
+                                        builder: (button) => RoundTool(
+                                          key: const ValueKey(
+                                            'local-batch-playlist',
+                                          ),
+                                          label: '批量添加到本地歌单',
+                                          icon: CupertinoIcons
+                                              .folder_badge_plus,
+                                          onTap: _busy || chosen.isEmpty
+                                              ? null
+                                              : () => _batchAddToLocalPlaylist(
+                                                  anchorRect(button),
+                                                  chosen,
+                                                ),
+                                        ),
+                                      ),
+                                    if (_library != null)
+                                      RoundTool(
+                                        key: const ValueKey(
+                                          'local-batch-enrich',
+                                        ),
+                                        label: '批量补全信息',
+                                        icon: CupertinoIcons.sparkles,
+                                        onTap: _busy || chosen.isEmpty
+                                            ? null
+                                            : () => _batchEnrich(chosen),
+                                      ),
+                                    RoundTool(
+                                      key: const ValueKey('local-batch-delete'),
+                                      label: '批量删除所选歌曲',
+                                      icon: CupertinoIcons.trash,
+                                      color: palette(context).error,
+                                      onTap: _busy || chosen.isEmpty
+                                          ? null
+                                          : () => _batchDelete(chosen),
+                                    ),
+                                    RoundTool(
+                                      key: const ValueKey('local-batch-close'),
+                                      label: '结束批量管理',
+                                      icon: CupertinoIcons.xmark,
+                                      onTap: _busy
+                                          ? null
+                                          : () => setState(() {
+                                              _editing = false;
+                                              _selected.clear();
+                                            }),
+                                    ),
+                                  ],
+                                ),
+                              ),
                       ),
                       reveal(
                         context,
@@ -516,18 +1005,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                             onPlay: () => studio.play(songs.first, songs),
                             children: [
                               for (final (i, song) in songs.indexed)
-                                TrackRow(
-                                  key: ValueKey(song.id),
-                                  track: song,
-                                  order: i,
-                                  studio: studio,
-                                  playlist: songs,
-                                  numbered: true,
-                                  removal: (
-                                    label: '从本地音乐删除',
-                                    run: () => _deleteTrack(song),
-                                  ),
-                                ),
+                                _selectableRow(context, song, i, songs),
                             ],
                           );
                         },
@@ -582,7 +1060,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                   }),
                                   onPlay: () =>
                                       studio.play(disc.songs.first, disc.songs),
-                                  onDelete: _deleteTrack,
+                                  rowBuilder: (i, song) => _selectableRow(
+                                    context,
+                                    song,
+                                    i,
+                                    disc.songs,
+                                  ),
                                 ),
                             ],
                           );
@@ -590,21 +1073,12 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                       )
                     : SliverList.builder(
                         itemCount: visible.length,
-                        itemBuilder: (context, index) {
-                          final song = visible[index];
-                          return TrackRow(
-                            key: ValueKey(song.id),
-                            track: song,
-                            order: index,
-                            studio: studio,
-                            playlist: visible,
-                            numbered: true,
-                            removal: (
-                              label: '从本地音乐删除',
-                              run: () => _deleteTrack(song),
-                            ),
-                          );
-                        },
+                        itemBuilder: (context, index) => _selectableRow(
+                          context,
+                          visible[index],
+                          index,
+                          visible,
+                        ),
                       ),
               ),
             ],
@@ -637,20 +1111,24 @@ class _HeroCard extends StatelessWidget {
     required this.artistCount,
     required this.scanning,
     required this.canPlay,
-    required this.canScan,
+    required this.canManage,
+    required this.orderLabel,
+    required this.descending,
     required this.onPlayAll,
-    required this.onShuffle,
-    required this.onScan,
-    required this.onImport,
-    required this.onEnrich,
+    required this.onMore,
+    required this.onSort,
+    this.onStopScan,
   });
 
   final StudioController studio;
-  final bool favoritesOnly, scanning, canPlay, canScan;
+  final bool favoritesOnly, scanning, canPlay, canManage, descending;
   final StudioTrack? previewTrack;
   final int trackCount, albumCount, artistCount;
-  final VoidCallback onPlayAll, onShuffle;
-  final VoidCallback? onScan, onImport, onEnrich;
+  final String orderLabel;
+  final VoidCallback onPlayAll;
+  final void Function(Rect anchor) onMore;
+  final Future<void> Function(BuildContext button) onSort;
+  final VoidCallback? onStopScan;
 
   @override
   Widget build(BuildContext context) {
@@ -662,28 +1140,21 @@ class _HeroCard extends StatelessWidget {
             if (albumCount > 0) '$albumCount 张专辑',
             if (artistCount > 0) '$artistCount 位歌手',
           ].join(' · ');
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: colors.dark ? .46 : .78),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: colors.rule),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Row(
-          children: [
-            if (previewTrack != null)
-              RecordArt(
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 540;
+        final edge = wide ? 132.0 : 88.0;
+        final cover = previewTrack != null
+            ? RecordArt(
                 previewTrack!,
                 backend: studio.backend,
                 online: false,
-                size: 68,
-                radius: 17,
+                size: edge,
+                radius: 20,
               )
-            else
-              Container(
-                width: 68,
-                height: 68,
+            : Container(
+                width: edge,
+                height: edge,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
@@ -693,7 +1164,7 @@ class _HeroCard extends StatelessWidget {
                       colors.accent.withValues(alpha: colors.dark ? .10 : .06),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(17),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(
                     color: colors.accent.withValues(alpha: .22),
                   ),
@@ -703,82 +1174,100 @@ class _HeroCard extends StatelessWidget {
                       ? CupertinoIcons.heart_fill
                       : CupertinoIcons.folder_fill,
                   color: colors.accent,
-                  size: 28,
+                  size: wide ? 40 : 30,
                 ),
-              ),
-            const SizedBox(width: 15),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    favoritesOnly ? '本地喜欢' : '本地音乐',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(21, weight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    summary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(12, color: colors.muted),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ActionPill(
-                        '播放全部',
-                        key: const ValueKey('local-play'),
-                        icon: CupertinoIcons.play_fill,
-                        primary: true,
-                        onTap: canPlay ? onPlayAll : null,
-                      ),
-                      RoundTool(
-                        key: const ValueKey('local-shuffle'),
-                        label: '随机播放',
-                        icon: CupertinoIcons.shuffle,
-                        fill: colors.fill.withValues(alpha: .8),
-                        color: colors.ink,
-                        size: 38,
-                        iconSize: 16,
-                        onTap: canPlay ? onShuffle : null,
-                      ),
-                      if (canScan)
-                        ActionPill(
-                          scanning ? '停止扫描' : '扫描目录',
-                          key: const ValueKey('local-scan'),
-                          icon: scanning
-                              ? CupertinoIcons.stop_fill
-                              : CupertinoIcons.folder_badge_plus,
-                          selected: scanning,
-                          onTap: onScan,
-                        ),
-                      if (canScan)
-                        ActionPill(
-                          '导入文件',
-                          key: const ValueKey('local-import'),
-                          icon: CupertinoIcons.arrow_down_doc,
-                          onTap: onImport,
-                        ),
-                      if (canScan && canPlay)
-                        ActionPill(
-                          '补全信息',
-                          key: const ValueKey('local-enrich'),
-                          icon: CupertinoIcons.sparkles,
-                          onTap: onEnrich,
-                        ),
-                    ],
+              );
+        final info = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              favoritesOnly ? '本地喜欢' : '本地音乐',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: type(wide ? 26 : 20, weight: FontWeight.w700),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              summary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type(13, color: colors.muted),
+            ),
+            const SizedBox(height: 7),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RoundTool(
+                  key: const ValueKey('local-play'),
+                  label: '播放全部',
+                  icon: CupertinoIcons.play_fill,
+                  fill: colors.ink,
+                  color: colors.paper,
+                  size: 39,
+                  iconSize: 16,
+                  onTap: canPlay ? onPlayAll : null,
+                ),
+                if (canManage) ...[
+                  const SizedBox(width: 8),
+                  Builder(
+                    builder: (button) => RoundTool(
+                      key: const ValueKey('local-more'),
+                      label: '本地音乐操作',
+                      icon: CupertinoIcons.ellipsis,
+                      color: colors.muted,
+                      size: 39,
+                      onTap: () => onMore(anchorRect(button)),
+                    ),
                   ),
                 ],
-              ),
+                if (scanning && onStopScan != null) ...[
+                  const SizedBox(width: 8),
+                  RoundTool(
+                    key: const ValueKey('local-stop-scan'),
+                    label: '停止扫描',
+                    icon: CupertinoIcons.stop_fill,
+                    color: colors.accent,
+                    size: 39,
+                    iconSize: 15,
+                    onTap: onStopScan,
+                  ),
+                ],
+                if (!wide) ...[
+                  const SizedBox(width: 8),
+                  Builder(
+                    builder: (button) => RoundTool(
+                      key: const ValueKey('local-sort'),
+                      label: '排序：$orderLabel，${descending ? '倒序' : '正序'}',
+                      icon: descending
+                          ? CupertinoIcons.sort_down
+                          : CupertinoIcons.sort_up,
+                      color: colors.muted,
+                      size: 39,
+                      onTap: () => onSort(button),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
-        ),
-      ),
+        );
+        return Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: colors.surface.withValues(alpha: colors.dark ? .31 : .61),
+            border: Border.all(color: colors.rule),
+            borderRadius: BorderRadius.circular(23),
+          ),
+          child: Row(
+            children: [
+              cover,
+              SizedBox(width: wide ? 18 : 13),
+              Expanded(child: info),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -1026,7 +1515,7 @@ class _NestedAlbumGroup extends StatelessWidget {
     required this.open,
     required this.onToggle,
     required this.onPlay,
-    required this.onDelete,
+    required this.rowBuilder,
   });
 
   final StudioController studio;
@@ -1034,7 +1523,7 @@ class _NestedAlbumGroup extends StatelessWidget {
   final List<StudioTrack> songs;
   final bool open;
   final VoidCallback onToggle, onPlay;
-  final Future<void> Function(StudioTrack) onDelete;
+  final Widget Function(int index, StudioTrack song) rowBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -1100,18 +1589,7 @@ class _NestedAlbumGroup extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (index, song) in songs.indexed)
-                        TrackRow(
-                          key: ValueKey(song.id),
-                          track: song,
-                          order: index,
-                          studio: studio,
-                          playlist: songs,
-                          numbered: true,
-                          removal: (
-                            label: '从本地音乐删除',
-                            run: () => onDelete(song),
-                          ),
-                        ),
+                        rowBuilder(index, song),
                     ],
                   ),
                 ),

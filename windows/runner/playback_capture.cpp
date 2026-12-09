@@ -15,12 +15,17 @@ constexpr size_t sample_count = capture_seconds * fingerprint_rate;
 constexpr size_t early_samples = 8 * fingerprint_rate;
 }
 
-HRESULT PlaybackCapture::Start() {
+HRESULT PlaybackCapture::Start(bool microphone) {
   ComPtr<IMMDeviceEnumerator> devices;
   ComPtr<IMMDevice> device;
   HRESULT status = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices));
   if (FAILED(status)) return status;
-  status = devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &device);
+  if (microphone) {
+    status = devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device);
+    if (FAILED(status)) status = devices->GetDefaultAudioEndpoint(eCapture, eMultimedia, &device);
+  } else {
+    status = devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &device);
+  }
   if (FAILED(status)) return status;
   status = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client_.GetAddressOf()));
   if (FAILED(status)) return status;
@@ -35,7 +40,8 @@ HRESULT PlaybackCapture::Start() {
   const int bits = mix->wBitsPerSample;
   const bool supported = mix->nSamplesPerSec >= 8000 && mix->nChannels && mix->nBlockAlign >= (bits / 8) * mix->nChannels &&
       ((floating_ && bits == 32) || (tag == WAVE_FORMAT_PCM && (bits == 16 || bits == 24 || bits == 32)));
-  status = supported ? client_->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, mix, nullptr) : AUDCLNT_E_UNSUPPORTED_FORMAT;
+  const DWORD stream_flags = microphone ? 0 : AUDCLNT_STREAMFLAGS_LOOPBACK;
+  status = supported ? client_->Initialize(AUDCLNT_SHAREMODE_SHARED, stream_flags, 1000000, 0, mix, nullptr) : AUDCLNT_E_UNSUPPORTED_FORMAT;
   CoTaskMemFree(mix);
   if (FAILED(status)) return status;
   status = client_->GetService(IID_PPV_ARGS(&input_));

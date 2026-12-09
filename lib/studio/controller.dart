@@ -27,6 +27,8 @@ export 'playback_memory.dart' show QueueMode;
 typedef Timeline = ({Duration position, Duration total});
 typedef LyricRequestKey = (String, CloudLyricSource?, int);
 
+enum RoomPlaybackResult { synced, skipped, unavailable, transientError }
+
 class StudioController extends ChangeNotifier {
   StudioController(this.backend, {PlaybackMemory? memory})
     : memory = memory ?? (backend is NativeStudio ? backend.memory : null) {
@@ -330,6 +332,97 @@ class StudioController extends ChangeNotifier {
     localLibraryChanged();
     notifyUser('已从本地音乐移除《${track.title}》');
     return true;
+  }
+
+  Future<int> deleteLocalTracks(Iterable<StudioTrack> tracks) async {
+    final library = localLibrary;
+    if (library == null || _closed) return 0;
+    final targets = [
+      for (final track in tracks)
+        if (track.isLocal) track,
+    ];
+    if (targets.isEmpty) return 0;
+    final removedIds = <String>{};
+    for (final track in targets) {
+      if (await library.deleteTrack(track.id)) {
+        removedIds.add(track.id);
+        localFavoriteIds.remove(track.id);
+      }
+    }
+    if (removedIds.isEmpty || _closed) return 0;
+    await _command(() async {
+      final wasCurrent = current != null && removedIds.contains(current!.id);
+      final oldIndex = current == null
+          ? 0
+          : queue.indexWhere((item) => item.id == current!.id);
+      final remaining = [
+        for (final item in queue)
+          if (!removedIds.contains(item.id)) item,
+      ];
+      _bag.removeWhere(removedIds.contains);
+      _history.removeWhere(removedIds.contains);
+      _upNext.removeWhere(removedIds.contains);
+      if (wasCurrent) {
+        if (playing) await backend.output.pause();
+        if (remaining.isEmpty) {
+          queue = const [];
+          current = null;
+          phase = PlaybackPhase.stopped;
+          _restored = false;
+          timeline.value = (position: Duration.zero, total: Duration.zero);
+        } else {
+          final nextTrack =
+              remaining[oldIndex.clamp(0, remaining.length - 1)];
+          queue = List.unmodifiable(remaining);
+          current = nextTrack;
+          _restored = true;
+          phase = PlaybackPhase.paused;
+          timeline.value = (
+            position: Duration.zero,
+            total: nextTrack.duration,
+          );
+        }
+        await flush();
+        _changed();
+      } else if (remaining.length != queue.length) {
+        queue = List.unmodifiable(remaining);
+        await flush();
+        _changed();
+      }
+    });
+    localLibraryChanged();
+    notifyUser('已从本地音乐移除 ${removedIds.length} 首歌曲');
+    return removedIds.length;
+  }
+
+  Future<int> enrichLocalTracks(
+    Iterable<StudioTrack> tracks, {
+    bool force = true,
+  }) async {
+    if (_closed || _enrichingLocalLibrary) return 0;
+    final native = backend;
+    final library = localLibrary;
+    if (native is! NativeStudio || library == null) return 0;
+    final targets = [
+      for (final track in tracks)
+        if (track.isLocal) track,
+    ];
+    if (targets.isEmpty) return 0;
+    _enrichingLocalLibrary = true;
+    var count = 0;
+    try {
+      for (final track in targets) {
+        if (_closed) break;
+        if (await native.enrichLocalTrack(track.id, force: force)) {
+          count++;
+          await _syncLocalTrackInQueue(track.id);
+          localLibraryChanged();
+        }
+      }
+    } finally {
+      _enrichingLocalLibrary = false;
+    }
+    return count;
   }
 
   Future<void> refreshLocalFavorites() async {
@@ -1049,7 +1142,9 @@ class StudioController extends ChangeNotifier {
         if (backend case NativeStudio(trialDuration: final duration?)) {
           timeline.value = (position: timeline.value.position, total: duration);
         }
-        _say('当前账号没有这首歌的完整播放权限，正在播放试听片段');
+        if (together.room == null) {
+          _say('当前账号没有这首歌的完整播放权限，正在播放试听片段');
+        }
       }
       final latest = fm == null && privateFm ? queue : context;
       queue = List.unmodifiable(
@@ -1124,54 +1219,100 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> applyRoomPlayback(
+  Future<RoomPlaybackResult> applyRoomPlayback(
     StudioTrack track,
     bool playing,
     Duration? Function() target,
     bool Function() active, {
     bool forceSync = false,
-  }) => _command(() async {
-    if (!active()) return;
-    _roomPlayback = true;
-    try {
-      final changing = current?.id != track.id;
-      if (changing) {
-        final nextQueue = queue.any((song) => song.id == track.id)
-            ? queue
-            : [track, ...queue];
-        if (playing) {
-          await _select(track, nextQueue, fm: false, resumeAt: target());
-        } else {
-          await _setPlaying(false);
-          if (!active()) return;
-          _replaceRoomQueue(nextQueue);
-          current = track;
-          _restored = true;
-          phase = PlaybackPhase.paused;
-          timeline.value = (position: Duration.zero, total: track.duration);
-          _changed();
-        }
-      } else if (this.playing != playing) {
-        await _setPlaying(playing);
-      }
-      if (!active() || current?.id != track.id) return;
-      if (playing && trial) {
-        await _setPlaying(false);
+  }) async {
+    var outcome = RoomPlaybackResult.skipped;
+    await _command(() async {
+      if (!active()) {
+        outcome = RoomPlaybackResult.skipped;
         return;
       }
-      final position = target();
-      final toleranceMs = !playing ? 0 : (forceSync || changing ? 450 : 1500);
-      if (position != null &&
-          (timeline.value.position - position).abs() >
-              Duration(milliseconds: toleranceMs)) {
-        await _seek(position, report: false);
-      } else if (changing) {
-        await flush();
+      _roomPlayback = true;
+      try {
+        final changing = current?.id != track.id;
+        if (changing) {
+          final nextQueue = queue.any((song) => song.id == track.id)
+              ? queue
+              : [track, ...queue];
+          if (playing) {
+            try {
+              // Do not pre-compute resumeAt before slow network loading finishes;
+              // seek to the freshly computed live position right after _select.
+              await _select(track, nextQueue, fm: false, resumeAt: null);
+            } on UnavailableTrack {
+              outcome = RoomPlaybackResult.unavailable;
+              return;
+            } catch (_) {
+              outcome = RoomPlaybackResult.transientError;
+              return;
+            }
+          } else {
+            await _setPlaying(false);
+            if (!active()) {
+              outcome = RoomPlaybackResult.skipped;
+              return;
+            }
+            _replaceRoomQueue(nextQueue);
+            current = track;
+            _restored = true;
+            phase = PlaybackPhase.paused;
+            timeline.value = (position: Duration.zero, total: track.duration);
+            _changed();
+          }
+        } else if (this.playing != playing) {
+          try {
+            await _setPlaying(playing);
+          } on UnavailableTrack {
+            outcome = RoomPlaybackResult.unavailable;
+            return;
+          } catch (_) {
+            outcome = RoomPlaybackResult.transientError;
+            return;
+          }
+        }
+        if (!active() || current?.id != track.id) {
+          outcome = RoomPlaybackResult.skipped;
+          return;
+        }
+        if (playing && trial) {
+          await _setPlaying(false);
+          outcome = RoomPlaybackResult.unavailable;
+          return;
+        }
+        if (playing && !this.playing) {
+          try {
+            await _setPlaying(true);
+          } on UnavailableTrack {
+            outcome = RoomPlaybackResult.unavailable;
+            return;
+          } catch (_) {
+            outcome = RoomPlaybackResult.transientError;
+            return;
+          }
+        }
+        final position = target();
+        final toleranceMs = !playing
+            ? 0
+            : (forceSync || changing ? 450 : 1500);
+        if (position != null &&
+            (timeline.value.position - position).abs() >
+                Duration(milliseconds: toleranceMs)) {
+          await _seek(position, report: false);
+        } else if (changing) {
+          await flush();
+        }
+        outcome = RoomPlaybackResult.synced;
+      } finally {
+        _roomPlayback = false;
       }
-    } finally {
-      _roomPlayback = false;
-    }
-  });
+    });
+    return outcome;
+  }
 
   List<StudioTrack> _queueWithInsertedNext(StudioTrack track) {
     final active = current;
@@ -1191,6 +1332,10 @@ class StudioController extends ChangeNotifier {
 
   /// Inserts [track] right after the currently playing track in [queue].
   Future<void> playNext(StudioTrack track) {
+    if (together.room != null && track.isLocal) {
+      _say('一起听房间暂不支持将本地音乐添加到下一首，请先结束一起听或选择在线歌曲');
+      return Future.value();
+    }
     return _command(() async {
       final active = current;
       if (active == null || queue.isEmpty) {
@@ -1216,6 +1361,10 @@ class StudioController extends ChangeNotifier {
   /// Inserts [track] right after the currently playing track and immediately
   /// switches playback to it, preserving the rest of the active queue.
   Future<void> playInsertedNext(StudioTrack track) {
+    if (together.room != null && track.isLocal) {
+      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+      return Future.value();
+    }
     ++_source;
     return _command(() async {
       final active = current;
@@ -1249,12 +1398,28 @@ class StudioController extends ChangeNotifier {
       queue = List.unmodifiable(nextQueue);
       try {
         await _select(track, nextQueue);
+      } on UnavailableTrack {
+        if (together.room != null) {
+          unawaited(
+            together.skipUnavailableTrack(track, candidates: nextQueue),
+          );
+          return;
+        }
+        if (!_closed && current?.id == active.id) {
+          queue = previousQueue;
+          _changed();
+        }
+        rethrow;
       } catch (_) {
         if (!_closed && current?.id == active.id) {
           queue = previousQueue;
           _changed();
         }
         rethrow;
+      }
+      if (together.room != null && trial && !_roomPlayback) {
+        await _setPlaying(false);
+        unawaited(together.skipUnavailableTrack(track, candidates: nextQueue));
       }
     });
   }
@@ -1264,11 +1429,27 @@ class StudioController extends ChangeNotifier {
     List<StudioTrack> context, {
     bool fm = false,
   }) {
+    if (together.room != null && track.isLocal) {
+      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+      return Future.value();
+    }
     final sourceChange = !identical(context, queue) || fm;
     ++_source;
-    return _command(
-      () => _select(track, context, fm: sourceChange ? fm : null),
-    );
+    return _command(() async {
+      try {
+        await _select(track, context, fm: sourceChange ? fm : null);
+      } on UnavailableTrack {
+        if (together.room != null) {
+          unawaited(together.skipUnavailableTrack(track, candidates: context));
+          return;
+        }
+        rethrow;
+      }
+      if (together.room != null && trial && !_roomPlayback) {
+        await _setPlaying(false);
+        unawaited(together.skipUnavailableTrack(track, candidates: context));
+      }
+    });
   }
 
   Future<void> toggle(
@@ -1276,6 +1457,10 @@ class StudioController extends ChangeNotifier {
     List<StudioTrack> context, {
     bool fm = false,
   }) {
+    if (together.room != null && track.isLocal) {
+      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+      return Future.value();
+    }
     final sourceChange = !identical(context, queue);
     ++_source;
     return _command(() async {
@@ -1290,7 +1475,21 @@ class StudioController extends ChangeNotifier {
           fm != privateFm && sourceChange ||
           phase == PlaybackPhase.completed ||
           phase == PlaybackPhase.stopped) {
-        await _select(track, context, fm: sourceChange ? fm : null);
+        try {
+          await _select(track, context, fm: sourceChange ? fm : null);
+        } on UnavailableTrack {
+          if (together.room != null) {
+            unawaited(
+              together.skipUnavailableTrack(track, candidates: context),
+            );
+            return;
+          }
+          rethrow;
+        }
+        if (together.room != null && trial && !_roomPlayback) {
+          await _setPlaying(false);
+          unawaited(together.skipUnavailableTrack(track, candidates: context));
+        }
       } else {
         if (sourceChange &&
             !privateFm &&
@@ -1420,14 +1619,19 @@ class StudioController extends ChangeNotifier {
           !_closed) {
         try {
           await _select(queue[target], queue);
+          if (together.room != null && trial && !_roomPlayback) {
+            await _setPlaying(false);
+            throw const UnavailableTrack();
+          }
           if (natural && current?.id == previous) {
             together.playbackChanged(seek: true);
           }
           return;
         } on UnavailableTrack {
-          if (!natural ||
+          final roomSkip = together.room != null && !privateFm;
+          if ((!natural && !roomSkip) ||
               privateFm ||
-              mode == QueueMode.repeatOne ||
+              (!roomSkip && mode == QueueMode.repeatOne) ||
               visited.length >= queue.length) {
             rethrow;
           }
@@ -1436,7 +1640,9 @@ class StudioController extends ChangeNotifier {
             target = queue.indexWhere((item) => item.id == _bag.last);
             _bag.removeLast();
           } else {
-            if (mode == QueueMode.sequential && target + 1 >= queue.length) {
+            if (!roomSkip &&
+                mode == QueueMode.sequential &&
+                target + 1 >= queue.length) {
               rethrow;
             }
             target = (target + 1) % queue.length;
