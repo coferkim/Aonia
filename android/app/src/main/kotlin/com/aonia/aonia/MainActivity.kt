@@ -138,21 +138,60 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         channel("download").setMethodCallHandler { call, result ->
-            if (call.method != "save") { result.notImplemented(); return@setMethodCallHandler }
-            val uri = Uri.parse(call.argument<String>("url") ?: "")
-            val name = call.argument<String>("name") ?: ""
-            val host = uri.host.orEmpty()
-            if (uri.scheme != "https" || !listOf("music.126.net", "music.163.com", "music.127.net").any { host == it || host.endsWith(".$it") } || name.isBlank() || name.contains('/') || name.contains('\\')) {
-                result.error("invalid", "Invalid download", null); return@setMethodCallHandler
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            when (call.method) {
+                "save" -> {
+                    val uri = Uri.parse(call.argument<String>("url") ?: "")
+                    val name = call.argument<String>("name") ?: ""
+                    val host = uri.host.orEmpty().lowercase()
+                    val scheme = uri.scheme.orEmpty().lowercase()
+                    if ((scheme != "https" && scheme != "http") || !listOf("music.126.net", "music.163.com", "music.127.net").any { host == it || host.endsWith(".$it") } || name.isBlank() || name.contains('/') || name.contains('\\')) {
+                        result.error("invalid", "Invalid download", null); return@setMethodCallHandler
+                    }
+                    try {
+                        val request = DownloadManager.Request(uri).setTitle(name)
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        if (android.os.Build.VERSION.SDK_INT >= 29) request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                        else request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
+                        val id = manager.enqueue(request)
+                        result.success(id)
+                    } catch (error: Exception) {
+                        result.error("download", "System download unavailable", null)
+                    }
+                }
+                "query" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    if (id == null) { result.success(null); return@setMethodCallHandler }
+                    try {
+                        val cursor = manager.query(DownloadManager.Query().setFilterById(id))
+                        cursor.use { c ->
+                            if (c == null || !c.moveToFirst()) {
+                                result.success(null)
+                                return@setMethodCallHandler
+                            }
+                            val statusInt = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                            val downloaded = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)).coerceAtLeast(0L)
+                            val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                            val status = when (statusInt) {
+                                DownloadManager.STATUS_SUCCESSFUL -> "success"
+                                DownloadManager.STATUS_FAILED -> "failed"
+                                DownloadManager.STATUS_PAUSED -> "paused"
+                                DownloadManager.STATUS_PENDING -> "pending"
+                                else -> "running"
+                            }
+                            result.success(mapOf("status" to status, "downloaded" to downloaded, "total" to total))
+                        }
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
+                "cancel" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    if (id != null) runCatching { manager.remove(id) }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
-            try {
-                val request = DownloadManager.Request(uri).setTitle(name)
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                if (android.os.Build.VERSION.SDK_INT >= 29) request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                else request.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
-                (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-                result.success(null)
-            } catch (error: Exception) { result.error("download", "System download unavailable", null) }
         }
     }
 

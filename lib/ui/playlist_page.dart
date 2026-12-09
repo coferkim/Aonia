@@ -9,6 +9,7 @@ import '../studio/controller.dart';
 import '../studio/song_download.dart';
 import '../studio/track.dart';
 import 'design.dart';
+import 'download_widgets.dart';
 import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'playlist_tools.dart';
@@ -196,11 +197,33 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     bool remove,
     SocialPlaylist list,
     List<StudioTrack> songs,
-    String? uid,
-  ) async {
+    String? uid, {
+    Rect? anchor,
+  }) async {
     final chosen = songs.where((song) => selected.contains(song.id)).toList();
     final accountRevision = widget.studio.accountRevision;
     if (busy || chosen.isEmpty) return;
+    String? downloadLevel;
+    if (!remove) {
+      final box = context.findRenderObject() as RenderBox?;
+      final rect =
+          anchor ??
+          (box == null
+              ? const Rect.fromLTWH(200, 200, 1, 1)
+              : Rect.fromCenter(
+                  center: box.localToGlobal(box.size.center(Offset.zero)),
+                  width: 1,
+                  height: 1,
+                ));
+      downloadLevel = await pickDownloadQuality(
+        context,
+        widget.studio,
+        rect,
+        count: chosen.length,
+      );
+      if (!mounted || downloadLevel == null) return;
+      widget.studio.preferredDownloadQuality = downloadLevel;
+    }
     setState(() {
       busy = true;
       message = '';
@@ -238,20 +261,35 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
             ? null
             : await getDirectoryPath(confirmButtonText: '保存到此文件夹');
         if (!mounted || (!Platform.isAndroid && folder == null)) return;
+        final cancelToken = widget.studio.beginDownload();
         final failures = <String>{};
         String? reason;
         var saved = 0;
-        for (final song in chosen) {
+        var cancelled = false;
+        for (var i = 0; i < chosen.length; i++) {
+          final song = chosen[i];
           if (!mounted || widget.studio.accountRevision != accountRevision) {
             return;
+          }
+          if (cancelToken.isCancelled) {
+            cancelled = true;
+            break;
           }
           try {
             await downloadSong(
               widget.studio,
               song,
               directory: folder == null ? null : Directory(folder),
+              level: downloadLevel,
+              cancelToken: cancelToken,
+              batchIndex: i + 1,
+              batchTotal: chosen.length,
+              clearOnDismiss: i + 1 == chosen.length,
             );
             saved++;
+          } on DownloadCancelled {
+            cancelled = true;
+            break;
           } catch (error) {
             failures.add(song.id);
             reason ??= socialError(error);
@@ -263,8 +301,9 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
               ..clear()
               ..addAll(failures);
             editing = failures.isNotEmpty;
-            message =
-                '${Platform.isAndroid ? '已加入下载' : '已保存'} $saved 首${failures.isEmpty ? '' : '，${failures.length} 首未下载：$reason'}';
+            message = cancelled
+                ? '已取消批量下载（已完成 $saved/${chosen.length} 首）'
+                : '${Platform.isAndroid ? '已下载' : '已保存'} $saved 首${failures.isEmpty ? '' : '，${failures.length} 首未下载：$reason'}';
           });
         }
       }
@@ -540,18 +579,21 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                       style: mono(13),
                                     ),
                                     if (!list.isLocal)
-                                      RoundTool(
-                                        key: const ValueKey('batch-download'),
-                                        label: '批量下载',
-                                        icon: CupertinoIcons.arrow_down_circle,
-                                        onTap: busy || selected.isEmpty
-                                            ? null
-                                            : () => batch(
-                                                false,
-                                                list,
-                                                songs,
-                                                uid,
-                                              ),
+                                      Builder(
+                                        builder: (button) => RoundTool(
+                                          key: const ValueKey('batch-download'),
+                                          label: '批量下载',
+                                          icon: CupertinoIcons.arrow_down_circle,
+                                          onTap: busy || selected.isEmpty
+                                              ? null
+                                              : () => batch(
+                                                  false,
+                                                  list,
+                                                  songs,
+                                                  uid,
+                                                  anchor: anchorRect(button),
+                                                ),
+                                        ),
                                       ),
                                     if (list.isLocal || list.writableBy(uid))
                                       RoundTool(

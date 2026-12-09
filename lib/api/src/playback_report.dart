@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart' as crypto;
 
 import 'module_context.dart';
@@ -88,41 +89,56 @@ Future<Json> reportPlayback(ModuleContext context, Json query) async {
   final cookie = parseCookies(query['cookie']);
   if (!truth(cookie['MUSIC_U'])) return failure(401, '播放记录需要登录');
   final total = wireNumber(query['total']);
-  final time = total.isFinite && total > 0 ? total : played;
+  final time = max(1, (total.isFinite && total > 0 ? total : played).round());
+  final actualPlayed = max(1, min(played.round(), time));
   final protocol = MusicProtocol(context.random);
   final timestamp = context.millis();
+  final appVersion = cookie['appver'] ?? '3.1.35';
+  final versionCode = cookie['versioncode'] ?? '205293';
+  final deviceId = truth(cookie['deviceId'])
+      ? cookie['deviceId']!
+      : truth(cookie['sDeviceId'])
+      ? cookie['sDeviceId']!
+      : sha256
+            .convert(utf8.encode('aonia-pc:${cookie['MUSIC_U']}'))
+            .toString()
+            .substring(0, 32)
+            .toUpperCase();
+  final songIdStr = wireString(id);
+  final sourceIdStr =
+      '${query['sourceid'] ?? query['sourceId'] ?? songIdStr}';
   final meta = <String, dynamic>{
-    for (final name in [
-      'JSESSIONID-WYYY',
-      'MUSIC_U',
-      'NMTID',
-      '__csrf',
-      '_ntes_nuid',
-      'clientSign',
-      'deviceId',
-      'mode',
-    ])
-      name: cookie[name] ?? '',
+    'JSESSIONID-WYYY': cookie['JSESSIONID-WYYY'] ?? '',
+    'MUSIC_U': cookie['MUSIC_U'] ?? '',
+    'NMTID': cookie['NMTID'] ?? '',
     'WEVNSM': cookie['WEVNSM'] ?? '1.0.0',
     'WNMCID':
         cookie['WNMCID'] ?? '${hexText(protocol.bytes(3))}.$timestamp.01.0',
+    '__csrf': cookie['__csrf'] ?? '',
     '_iuqxldmzr_': '33',
     '_ntes_nnid': cookie['_ntes_nnid'] ?? ',',
-    'appver':
-        '${cookie['appver'] ?? '3.1.35'}.${cookie['versioncode'] ?? '205293'}',
+    '_ntes_nuid': cookie['_ntes_nuid'] ?? '',
+    'appver': '$appVersion.$versionCode',
     'channel': cookie['channel'] ?? 'netease',
+    'clientSign': cookie['clientSign'] ?? '',
+    'deviceId': deviceId,
+    'mode': cookie['mode'] ?? cookie['mobilename'] ?? '',
     'ntes_kaola_ad': '1',
     'os': 'pc',
     'osver':
         cookie['osver'] ??
         'Microsoft-Windows-10-Professional-build-19045-64bit',
   };
+  final cookieHeader = {
+    ...meta,
+    '__remember_me': 'true',
+  }.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
   final common = <String, dynamic>{
     'mode': 'circulation',
     'download': 0,
     'alg': '',
     'status': 'front',
-    'id': wireString(id),
+    'id': songIdStr,
     'type': 'song',
     'is_listentogether': 0,
     'source': query['source'] ?? 'list',
@@ -134,24 +150,41 @@ Future<Json> reportPlayback(ModuleContext context, Json query) async {
     'vipType': cookie['vipType'] ?? '',
     'file': 4,
     'rightSource': 0,
-    'sourceId': '${query['sourceid'] ?? query['sourceId'] ?? wireString(id)}',
+    'sourceId': sourceIdStr,
     'sourcetype': 'track',
     'libra_abt': '',
     'channel': meta['channel'],
     'curStartChannel': '',
   };
+  final plvRefer =
+      '[F:63][$timestamp#933#$appVersion#$versionCode#c9156c3][e][2][23][cell_pc_songlist_song:2|page_pc_songlist_songflow|page_mine_like_music][$songIdStr:song:x:x|:::|$sourceIdStr:list::]';
+  final plvMultiRefers = [
+    '[F:26][s][18][_ai]',
+    '[F:26][s][12][_ai]',
+    '[F:63][$timestamp#933#$appVersion#$versionCode#c9156c3][e][2][8][cell_pc_main_tab_entrance:6|page_pc_main_tab][我喜欢的音乐:spm::|:::]',
+    '[F:26][s][5][_ai]',
+    '[F:26][s][0][_ai]',
+  ];
+  final pldRefer =
+      '[F:63][$timestamp#616#$appVersion#$versionCode#c9156c3][e][2][92][btn_pc_cover_play|cell_pc_songlist_song:6|page_pc_songlist_songflow|page_mine_like_music][:::|$songIdStr:song:x:x|:::|$sourceIdStr:list::]';
+  const pldMultiRefers = [
+    '[F:26][s][87][_ai]',
+    '[F:26][s][81][_ai]',
+    '[F:26][s][75][_ai]',
+    '[F:26][s][69][_ai]',
+    '[F:26][s][63][_ai]',
+  ];
+  final eventSeconds = timestamp ~/ 1000;
   final reports = <String, dynamic>{};
   for (final action in ['plv', 'pld']) {
     final ended = action == 'pld';
-    final actualPlayed = min(played, time);
-    final eventSeconds = ended
-        ? timestamp ~/ 1000
-        : max(0, (timestamp ~/ 1000) - actualPlayed.round());
     final event = {
       ...common,
       'musiceffect_id': ended ? '1001' : '',
       'app_mode': ended ? 1 : 2,
       'fee': ended ? 8 : 1,
+      '_addrefer': ended ? pldRefer : plvRefer,
+      '_multirefers': ended ? pldMultiRefers : plvMultiRefers,
       if (ended) ...{
         'time': actualPlayed,
         'realtime': actualPlayed,
@@ -188,12 +221,10 @@ Future<Json> reportPlayback(ModuleContext context, Json query) async {
       headers: {
         'Content-Type': 'multipart/form-data; boundary=$boundary',
         'Referer': 'https://music.163.com/di',
-        'Cookie': {...meta, '__remember_me': 'true'}.entries
-            .map(
-              (entry) =>
-                  '${entry.key}=${Uri.encodeComponent('${entry.value}')}',
-            )
-            .join('; '),
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/$appVersion',
+        'Accept-Language': 'zh-CN,zh;q=0.8',
+        'Cookie': cookieHeader,
       },
       bytes: multipart,
     );

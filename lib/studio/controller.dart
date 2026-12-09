@@ -15,6 +15,7 @@ import 'playback_memory.dart';
 import 'recent_history.dart';
 import 'search_history.dart';
 import 'profile_covers.dart';
+import 'song_download.dart';
 import 'spatial.dart';
 import 'thread_reads.dart';
 import 'together.dart';
@@ -243,6 +244,48 @@ class StudioController extends ChangeNotifier {
 
   void notifyUser(String message) {
     if (!_closed) _say(message);
+  }
+
+  String? _downloadQuality;
+  String get preferredDownloadQuality => _downloadQuality ?? quality;
+  set preferredDownloadQuality(String value) {
+    if (downloadQualities.containsKey(value)) _downloadQuality = value;
+  }
+
+  final downloadProgress = ValueNotifier<SongDownloadProgress?>(null);
+  DownloadCancelToken? _activeDownloadCancel;
+  Timer? _downloadDismissTimer;
+
+  DownloadCancelToken beginDownload() {
+    _downloadDismissTimer?.cancel();
+    _downloadDismissTimer = null;
+    final token = DownloadCancelToken();
+    _activeDownloadCancel = token;
+    return token;
+  }
+
+  void updateDownloadProgress(
+    SongDownloadProgress? progress, {
+    bool autoDismiss = false,
+  }) {
+    if (_closed) return;
+    _downloadDismissTimer?.cancel();
+    _downloadDismissTimer = null;
+    downloadProgress.value = progress;
+    if (progress == null || !progress.active) {
+      _activeDownloadCancel = null;
+    }
+    if (autoDismiss && progress != null) {
+      _downloadDismissTimer = Timer(const Duration(milliseconds: 2600), () {
+        if (!_closed && identical(downloadProgress.value, progress)) {
+          downloadProgress.value = null;
+        }
+      });
+    }
+  }
+
+  void cancelActiveDownload() {
+    _activeDownloadCancel?.cancel();
   }
 
   String get quality => backend is QualityPlayback
@@ -1329,7 +1372,10 @@ class StudioController extends ChangeNotifier {
           await backend.close();
         });
     unawaited(_shutdown);
+    _downloadDismissTimer?.cancel();
+    _activeDownloadCancel?.cancel();
     timeline.dispose();
+    downloadProgress.dispose();
     libraryRevision.dispose();
     volume.dispose();
     super.dispose();

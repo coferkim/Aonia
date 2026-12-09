@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'design.dart';
+import 'download_widgets.dart';
 import 'frosted.dart';
 import 'water_scene.dart';
 import '../studio/controller.dart';
@@ -128,26 +129,42 @@ class _FeatureFrameState extends State<FeatureFrame> {
                 constraints: BoxConstraints(maxWidth: playerWidth),
                 child: SizedBox(
                   width: double.infinity,
-                  child: ListenableBuilder(
-                    listenable: controller,
-                    builder: (context, _) => softSwap(
-                      context,
-                      child: controller.current == null || keyboardOpen
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              key: const ValueKey('detail-miniplayer'),
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                              child: MiniPlayer(
-                                studio: controller,
-                                scene: scene,
-                                onOpen: () => openPlayer(
-                                  context,
-                                  controller,
-                                  scene: SceneScope.maybeOf(context) ?? scene,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!keyboardOpen)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: DownloadProgressBanner(studio: controller),
+                        ),
+                      ListenableBuilder(
+                        listenable: controller,
+                        builder: (context, _) => softSwap(
+                          context,
+                          child: controller.current == null || keyboardOpen
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  key: const ValueKey('detail-miniplayer'),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    0,
+                                    16,
+                                    14,
+                                  ),
+                                  child: MiniPlayer(
+                                    studio: controller,
+                                    scene: scene,
+                                    onOpen: () => openPlayer(
+                                      context,
+                                      controller,
+                                      scene:
+                                          SceneScope.maybeOf(context) ?? scene,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

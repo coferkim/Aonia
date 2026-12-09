@@ -17,6 +17,7 @@ import 'ui/release_settings.dart';
 import 'updates/releases.dart';
 import 'ui/design.dart';
 import 'ui/design_mode.dart';
+import 'ui/download_widgets.dart';
 import 'ui/feature_layout.dart';
 import 'ui/frosted.dart';
 import 'ui/glass_nav.dart';
@@ -328,8 +329,6 @@ class _ListeningRoomState extends State<_ListeningRoom>
     final studio = _studio, colors = palette(context);
     final ready =
         studio != null && studio.ready && studio.loadError == null && !_failed;
-    final showMiniPlayer =
-        _collection != null || _page != RoomDestination.inbox || _showFriends;
     final overlay = colors.dark
         ? SystemUiOverlayStyle.light
         : SystemUiOverlayStyle.dark;
@@ -624,6 +623,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                   : Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        DownloadProgressBanner(studio: studio),
                                         reveal(
                                           context,
                                           _message == null
@@ -654,42 +654,41 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                   ),
                                                 ),
                                         ),
-                                        if (showMiniPlayer)
-                                          softSwap(
-                                            context,
-                                            child: studio.current == null
-                                                ? const SizedBox.shrink()
-                                                : Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                          bottom: 8,
-                                                        ),
-                                                    child: SizedBox(
-                                                      width:
-                                                          math.min(
-                                                                box.maxWidth -
-                                                                    32,
-                                                                MiniPlayer
-                                                                    .mobileMaxWidth,
-                                                              ) *
-                                                              (1 - morph) +
-                                                          (box.maxWidth -
-                                                                  contentLeft -
-                                                                  32) *
-                                                              morph,
-                                                      child: MiniPlayer(
-                                                        studio: studio,
-                                                        scene: _scene,
-                                                        onOpen: () =>
-                                                            openPlayer(
-                                                              context,
-                                                              studio,
-                                                              scene: _scene,
-                                                            ),
+                                        softSwap(
+                                          context,
+                                          child: studio.current == null
+                                              ? const SizedBox.shrink()
+                                              : Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        bottom: 8,
                                                       ),
+                                                  child: SizedBox(
+                                                    width:
+                                                        math.min(
+                                                              box.maxWidth -
+                                                                  32,
+                                                              MiniPlayer
+                                                                  .mobileMaxWidth,
+                                                            ) *
+                                                            (1 - morph) +
+                                                        (box.maxWidth -
+                                                                contentLeft -
+                                                                32) *
+                                                            morph,
+                                                    child: MiniPlayer(
+                                                      studio: studio,
+                                                      scene: _scene,
+                                                      onOpen: () =>
+                                                          openPlayer(
+                                                            context,
+                                                            studio,
+                                                            scene: _scene,
+                                                          ),
                                                     ),
                                                   ),
-                                          ),
+                                                ),
+                                        ),
                                       ],
                                     ),
                             ),

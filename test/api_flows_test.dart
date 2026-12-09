@@ -459,6 +459,13 @@ void main() {
           headers['Content-Type'],
           startsWith('multipart/form-data; boundary='),
         );
+        expect(headers['User-Agent'], contains('NeteaseMusicDesktop/'));
+        expect(headers['Cookie'], contains('_ntes_nnid=,'));
+        expect(headers['Cookie'], isNot(contains('_ntes_nnid=%2C')));
+        expect(
+          RegExp(r'deviceId=[0-9A-F]{32}').hasMatch(headers['Cookie'] ?? ''),
+          isTrue,
+        );
         final start = contents.indexOf('\r\n\r\n') + 4;
         expect(contents.substring(start, start + 4), 'NCBL');
         submitted.add(filename);

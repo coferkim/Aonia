@@ -9,6 +9,7 @@ import '../studio/song_download.dart';
 import '../studio/stream_options.dart';
 import '../studio/track.dart';
 import 'audio_fx.dart';
+import 'download_widgets.dart';
 import 'glass_popover.dart';
 import 'mv_player.dart';
 import 'playlist_tools.dart';
@@ -203,8 +204,15 @@ Future<void> songTools(
         );
         studio.notifyUser('已复制歌曲链接');
       case 'download':
-        final message = await downloadSong(studio, track);
-        if (message != null) studio.notifyUser(message);
+        final level = await pickDownloadQuality(context, studio, anchor);
+        if (level == null || !context.mounted) return;
+        studio.preferredDownloadQuality = level;
+        try {
+          final message = await downloadSong(studio, track, level: level);
+          if (message != null) studio.notifyUser(message);
+        } on DownloadCancelled {
+          // Banner already reflects cancellation.
+        }
     }
   } catch (error) {
     studio.notifyUser(switch (error) {

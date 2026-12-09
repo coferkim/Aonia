@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:aonia/api/netease.dart';
 import 'package:aonia/library/local_player.dart';
 import 'package:aonia/studio/backend.dart';
 import 'package:aonia/studio/controller.dart';
+import 'package:aonia/studio/song_download.dart';
 import 'package:aonia/studio/track.dart';
 import 'package:aonia/ui/design.dart';
+import 'package:aonia/ui/download_widgets.dart';
 import 'package:aonia/ui/local_music_page.dart';
 import 'package:aonia/ui/record_widgets.dart' show TrackRow;
 import 'package:aonia/ui/sheets.dart';
@@ -13,6 +16,8 @@ import 'package:aonia/ui/social_profile.dart';
 import 'package:aonia/ui/song_comments.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'social_test.dart' show ok, login, viewer, peer;
 import 'support/studio_fixture.dart';
@@ -150,7 +155,7 @@ void main() {
   );
 
   testWidgets(
-    'Inbox and conversation hide the mini player without interrupting music',
+    'Messages list keeps the mini player and only conversation hides it without interrupting music',
     (tester) async {
       final backend = TestStudio()
         ..featureCall = (endpoint, args) async => switch (endpoint) {
@@ -172,12 +177,12 @@ void main() {
       expect(tester.widget<RoundTool>(keyed('mini-play')).label, '暂停播放');
       await tapKey(tester, 'nav-2');
       expect(keyed('thread-21'), findsOneWidget);
-      expect(keyed('mini-glass'), findsNothing);
+      expect(keyed('mini-glass'), findsOneWidget);
 
       await tapKey(tester, 'segment-朋友圈');
       expect(keyed('mini-glass'), findsOneWidget);
       await tapKey(tester, 'segment-私信');
-      expect(keyed('mini-glass'), findsNothing);
+      expect(keyed('mini-glass'), findsOneWidget);
       await tapKey(tester, 'thread-21');
       expect(keyed('message-draft').hitTestable(), findsOneWidget);
       expect(keyed('mini-glass'), findsNothing);
@@ -198,7 +203,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(keyed('thread-21'), findsOneWidget);
-      expect(keyed('mini-glass'), findsNothing);
+      expect(keyed('mini-glass'), findsOneWidget);
       await tapKey(tester, 'nav-0');
       expect(keyed('mini-glass'), findsOneWidget);
       expect(tester.widget<RoundTool>(keyed('mini-play')).label, '暂停播放');
@@ -590,6 +595,186 @@ void main() {
       );
       expect(acctRect.right, lessThanOrEqualTo(localRect.left + 2));
       expect(localRect.right, lessThanOrEqualTo(artistRect.left + 2));
+    },
+  );
+
+  test(
+    'downloadSong uses selected quality, streams byte progress and supports cancellation',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('aonia-dl-test-');
+      addTearDown(() async {
+        if (dir.existsSync()) {
+          try {
+            dir.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      });
+
+      final requestedLevels = <String>[];
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.songDownloadUrlV1) {
+            requestedLevels.add('${args['level']}');
+            return ok({
+              'data': {
+                'code': 200,
+                'url': 'https://m8.music.126.net/demo.flac',
+                'level': args['level'],
+                'type': 'flac',
+                'size': 8192,
+              },
+            });
+          }
+          return fixtureDiscovery(endpoint, args);
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      // 1. Streaming download emits preparing -> downloading -> completed with exact byte counts.
+      final events = <SongDownloadProgress>[];
+      final streamClient = MockClient.streaming((request, bodyStream) async {
+        final stream = Stream<List<int>>.fromIterable([
+          List<int>.filled(4096, 1),
+          List<int>.filled(4096, 2),
+        ]);
+        return http.StreamedResponse(stream, 200, contentLength: 8192);
+      });
+      final message = await downloadSong(
+        studio,
+        fixtureTracks.first,
+        directory: dir,
+        level: 'lossless',
+        httpClient: streamClient,
+        onProgress: events.add,
+        clearOnDismiss: false,
+      );
+      expect(requestedLevels, ['lossless']);
+      expect(message, contains('无损'));
+      expect(events.first.phase, DownloadPhase.preparing);
+      expect(
+        events.any(
+          (e) =>
+              e.phase == DownloadPhase.downloading &&
+              e.totalBytes == 8192 &&
+              e.format == 'flac',
+        ),
+        isTrue,
+      );
+      expect(events.last.phase, DownloadPhase.completed);
+      expect(events.last.receivedBytes, 8192);
+      expect(events.last.fraction, 1.0);
+      final savedFiles = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.flac'))
+          .toList();
+      expect(savedFiles, hasLength(1));
+      expect(savedFiles.single.lengthSync(), 8192);
+
+      // 2. Cancelling mid-download throws DownloadCancelled and removes .part file.
+      final chunkGate = Completer<void>();
+      final cancelClient = MockClient.streaming((request, bodyStream) async {
+        final controller = StreamController<List<int>>();
+        controller.add(List<int>.filled(2048, 3));
+        unawaited(
+          chunkGate.future.then((_) {
+            controller.add(List<int>.filled(2048, 4));
+            controller.close();
+          }),
+        );
+        return http.StreamedResponse(
+          controller.stream,
+          200,
+          contentLength: 4096,
+        );
+      });
+      final cancelFuture = downloadSong(
+        studio,
+        fixtureTracks[1],
+        directory: dir,
+        level: 'hires',
+        httpClient: cancelClient,
+        clearOnDismiss: false,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      studio.cancelActiveDownload();
+      chunkGate.complete();
+      await expectLater(cancelFuture, throwsA(isA<DownloadCancelled>()));
+      expect(studio.downloadProgress.value?.phase, DownloadPhase.cancelled);
+      expect(
+        dir.listSync().whereType<File>().where((f) => f.path.endsWith('.part')),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'DownloadProgressBanner and pickDownloadQuality show quality choices and live progress bar',
+    (tester) async {
+      final backend = TestStudio();
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      String? picked;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Builder(
+            builder: (context) => Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ActionPill(
+                  '选择音质',
+                  key: const ValueKey('open-dl-quality'),
+                  onTap: () async {
+                    picked = await pickDownloadQuality(
+                      context,
+                      studio,
+                      const Rect.fromLTWH(100, 100, 40, 40),
+                    );
+                  },
+                ),
+                DownloadProgressBanner(studio: studio),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Quality picker opens with quality options and returns chosen level.
+      await tester.tap(keyed('open-dl-quality'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择下载音质'), findsOneWidget);
+      expect(keyed('download-quality-lossless'), findsOneWidget);
+      expect(keyed('download-quality-hires'), findsOneWidget);
+      await tester.tap(keyed('download-quality-lossless'));
+      await tester.pumpAndSettle();
+      expect(picked, 'lossless');
+
+      // Progress banner shows active download title, quality/format badge, percentage, and cancel button.
+      final token = studio.beginDownload();
+      studio.updateDownloadProgress(
+        const SongDownloadProgress(
+          title: '浮光',
+          quality: 'lossless',
+          format: 'flac',
+          phase: DownloadPhase.downloading,
+          receivedBytes: 2 * 1024 * 1024,
+          totalBytes: 4 * 1024 * 1024,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(keyed('download-progress-banner'), findsOneWidget);
+      expect(find.text('浮光'), findsOneWidget);
+      expect(find.text('无损 · FLAC'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
+      expect(find.text('2.0 MB / 4.0 MB'), findsOneWidget);
+
+      await tester.tap(keyed('download-cancel'));
+      await tester.pump();
+      expect(token.isCancelled, isTrue);
     },
   );
 }
