@@ -93,6 +93,24 @@ String formatDownloadBytes(int bytes) {
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }
 
+Future<String> _uniqueDownloadPath(
+  Directory dir,
+  String stem,
+  String format,
+) async {
+  final sep = Platform.pathSeparator;
+  final prefix = dir.path.endsWith(sep) || dir.path.endsWith('/')
+      ? dir.path
+      : '${dir.path}$sep';
+  var candidate = File('$prefix$stem.$format');
+  var suffix = 1;
+  while (await candidate.exists()) {
+    candidate = File('$prefix$stem ($suffix).$format');
+    suffix++;
+  }
+  return candidate.path;
+}
+
 Future<String?> downloadSong(
   StudioController studio,
   StudioTrack track, {
@@ -158,8 +176,8 @@ Future<String?> downloadSong(
       RegExp(r'[<>:"/\\|?*\x00-\x1f]'),
       '_',
     );
-    final name =
-        '${String.fromCharCodes(base.runes.take(100))}${directory == null ? '' : ' (${track.remoteId})'}.$format';
+    final stem = String.fromCharCodes(base.runes.take(100));
+    final name = '$stem${directory == null ? '' : ' (${track.remoteId})'}.$format';
 
     if (Platform.isAndroid && directory == null && httpClient == null) {
       const channel = MethodChannel('aonia/download');
@@ -268,11 +286,20 @@ Future<String?> downloadSong(
       }
     }
 
-    final path = directory == null
-        ? (await getSaveLocation(suggestedName: name))?.path
-        : File.fromUri(
-            directory.uri.resolveUri(Uri(pathSegments: [name])),
-          ).path;
+    String? path;
+    if (directory != null) {
+      path = File.fromUri(
+        directory.uri.resolveUri(Uri(pathSegments: [name])),
+      ).path;
+    } else if (!Platform.isAndroid &&
+        studio.downloadDirectory != null &&
+        studio.downloadDirectory!.isNotEmpty) {
+      final targetDir = Directory(studio.downloadDirectory!);
+      await targetDir.create(recursive: true);
+      path = await _uniqueDownloadPath(targetDir, stem, format);
+    } else {
+      path = (await getSaveLocation(suggestedName: name))?.path;
+    }
     if (path == null) {
       studio.updateDownloadProgress(null);
       return null;

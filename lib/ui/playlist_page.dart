@@ -53,11 +53,21 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
   String query = '', message = '';
   _SongOrder order = _SongOrder.original;
   bool editing = false, busy = false, descending = false;
+  bool? _subscribedOverride;
 
   @override
   void initState() {
     super.initState();
     widget.studio.libraryRevision.addListener(reload);
+  }
+
+  @override
+  void didUpdateWidget(SocialPlaylistPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlist.id != widget.playlist.id) {
+      _subscribedOverride = null;
+      data = api.openPlaylist(widget.playlist);
+    }
   }
 
   @override
@@ -116,6 +126,17 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     List<StudioTrack> songs,
     String? uid,
   ) async {
+    final canToggleSubscribe =
+        !list.isLocal && uid != null && !list.writableBy(uid);
+    var isSubscribed =
+        _subscribedOverride ?? (list.subscribed || widget.playlist.subscribed);
+    if (canToggleSubscribe && _subscribedOverride == null && !isSubscribed) {
+      try {
+        final lib = await widget.studio.library;
+        isSubscribed = lib.lists.any((item) => item.id == list.id);
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final action = await glassPopover<String>(
       context,
       anchor,
@@ -142,6 +163,20 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
               '重命名歌单',
               CupertinoIcons.pencil,
               () => Navigator.pop(context, 'rename'),
+              compact: true,
+            ),
+          if (canToggleSubscribe)
+            MenuLine(
+              isSubscribed ? '取消收藏歌单' : '收藏歌单',
+              isSubscribed ? CupertinoIcons.heart_slash : CupertinoIcons.heart,
+              () => Navigator.pop(
+                context,
+                isSubscribed ? 'unsubscribe' : 'subscribe',
+              ),
+              key: ValueKey(
+                isSubscribed ? 'playlist-unsubscribe' : 'playlist-subscribe',
+              ),
+              destructive: isSubscribed,
               compact: true,
             ),
           if (list.isLocal || list.deletableBy(uid))
@@ -177,6 +212,25 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
         selected.clear();
         message = '';
       });
+    }
+    if (action == 'subscribe') {
+      final added = await subscribePlaylist(context, widget.studio, list);
+      if (added && mounted) {
+        setState(() => _subscribedOverride = true);
+      }
+      return;
+    }
+    if (action == 'unsubscribe') {
+      final removed = await unsubscribePlaylist(context, widget.studio, list);
+      if (removed && mounted) {
+        setState(() => _subscribedOverride = false);
+        if (widget.onBack != null) {
+          widget.onBack!();
+        } else {
+          Navigator.maybePop(context);
+        }
+      }
+      return;
     }
     if (action == 'delete') {
       final removed = list.isLocal
@@ -257,10 +311,18 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
           widget.studio.refreshLibrary();
         }
       } else {
+        final configured = Platform.isAndroid
+            ? null
+            : widget.studio.downloadDirectory;
         final folder = Platform.isAndroid
             ? null
-            : await getDirectoryPath(confirmButtonText: '保存到此文件夹');
+            : (configured != null && configured.isNotEmpty
+                  ? configured
+                  : await getDirectoryPath(confirmButtonText: '保存到此文件夹'));
         if (!mounted || (!Platform.isAndroid && folder == null)) return;
+        if (folder != null) {
+          await Directory(folder).create(recursive: true);
+        }
         final cancelToken = widget.studio.beginDownload();
         final failures = <String>{};
         String? reason;

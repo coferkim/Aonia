@@ -79,6 +79,17 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     _data = _load();
   });
 
+  Future<void> _deleteTrack(StudioTrack song) async {
+    final confirmed = await confirmFeature(
+      context,
+      '从本地音乐删除《${song.title}》',
+      detail: '仅从本地曲库和本地歌单中移除，不会删除硬盘上的原音频文件。',
+      submit: '删除',
+    );
+    if (!confirmed || !mounted) return;
+    await widget.studio.deleteLocalTrack(song);
+  }
+
   List<StudioTrack> _tracksOf(List<LocalTrack> all) {
     if (identical(_convertedFrom, all)) return _converted!;
     _convertedFrom = all;
@@ -472,6 +483,10 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                   studio: studio,
                                   playlist: songs,
                                   numbered: true,
+                                  removal: (
+                                    label: '从本地音乐删除',
+                                    run: () => _deleteTrack(song),
+                                  ),
                                 ),
                             ],
                           );
@@ -527,6 +542,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                   }),
                                   onPlay: () =>
                                       studio.play(disc.songs.first, disc.songs),
+                                  onDelete: _deleteTrack,
                                 ),
                             ],
                           );
@@ -543,6 +559,10 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                             studio: studio,
                             playlist: visible,
                             numbered: true,
+                            removal: (
+                              label: '从本地音乐删除',
+                              run: () => _deleteTrack(song),
+                            ),
                           );
                         },
                       ),
@@ -958,6 +978,7 @@ class _NestedAlbumGroup extends StatelessWidget {
     required this.open,
     required this.onToggle,
     required this.onPlay,
+    required this.onDelete,
   });
 
   final StudioController studio;
@@ -965,6 +986,7 @@ class _NestedAlbumGroup extends StatelessWidget {
   final List<StudioTrack> songs;
   final bool open;
   final VoidCallback onToggle, onPlay;
+  final Future<void> Function(StudioTrack) onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -1037,6 +1059,10 @@ class _NestedAlbumGroup extends StatelessWidget {
                           studio: studio,
                           playlist: songs,
                           numbered: true,
+                          removal: (
+                            label: '从本地音乐删除',
+                            run: () => onDelete(song),
+                          ),
                         ),
                     ],
                   ),

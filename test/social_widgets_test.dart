@@ -123,7 +123,8 @@ void main() {
       await tapKey(tester, 'nav-3');
       expect(find.text('海盐'), findsOneWidget);
       await tapKey(tester, 'profile-list-86');
-      await tester.tap(keyed('comments-cloud:17'));
+      await tapKey(tester, 'more-cloud:17');
+      await tester.tap(keyed('tool-comments'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
       await tapKey(tester, 'comment-sort-true');

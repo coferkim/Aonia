@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aonia/api/netease.dart';
+import 'package:aonia/features/social.dart';
 import 'package:aonia/library/local_player.dart';
 import 'package:aonia/studio/backend.dart';
 import 'package:aonia/studio/controller.dart';
+import 'package:aonia/studio/playback_memory.dart';
 import 'package:aonia/studio/song_download.dart';
 import 'package:aonia/studio/track.dart';
+import 'package:aonia/ui/appearance.dart';
+import 'package:aonia/ui/appearance_page.dart';
 import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/download_widgets.dart';
 import 'package:aonia/ui/local_music_page.dart';
@@ -15,6 +19,8 @@ import 'package:aonia/ui/sheets.dart';
 import 'package:aonia/ui/social_profile.dart';
 import 'package:aonia/ui/song_comments.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -127,7 +133,8 @@ void main() {
       expect(playlistMini.size, homeMini.size);
       expect(playlistMini.left, homeMini.left);
 
-      await tapKey(tester, 'comments-cloud:101');
+      await tapKey(tester, 'more-cloud:101');
+      await tapKey(tester, 'tool-comments');
       expect(find.text('歌曲评论'), findsOneWidget);
       expect(keyed('comment-draft').hitTestable(), findsOneWidget);
       expect(keyed('mini-glass'), findsNothing);
@@ -775,6 +782,322 @@ void main() {
       await tester.tap(keyed('download-cancel'));
       await tester.pump();
       expect(token.isCancelled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'TrackRow orders more, play-next, heart left-to-right on desktop and mobile',
+    (tester) async {
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.commentNew => ok({
+            'data': {'comments': <Json>[]},
+          }),
+          _ => fixtureDiscovery(endpoint, args),
+        };
+      await launch(tester, backend, size: const Size(1180, 760));
+      final trackId = fixtureTracks.first.id;
+      final moreRect = tester.getRect(keyed('more-$trackId'));
+      final nextRect = tester.getRect(keyed('play-next-$trackId'));
+      final heartRect = tester.getRect(keyed('heart-$trackId'));
+      expect(moreRect.center.dx, lessThan(nextRect.center.dx));
+      expect(nextRect.center.dx, lessThan(heartRect.center.dx));
+      expect(keyed('comments-$trackId'), findsNothing);
+
+      // Mobile narrow viewport still shows all three in the same order.
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      final mobileMore = tester.getRect(keyed('more-$trackId'));
+      final mobileNext = tester.getRect(keyed('play-next-$trackId'));
+      final mobileHeart = tester.getRect(keyed('heart-$trackId'));
+      expect(mobileMore.center.dx, lessThan(mobileNext.center.dx));
+      expect(mobileNext.center.dx, lessThan(mobileHeart.center.dx));
+
+      // Three-dots opens songTools with 歌曲评论.
+      await tapKey(tester, 'more-$trackId');
+      expect(keyed('tool-comments'), findsOneWidget);
+      await tapKey(tester, 'tool-comments');
+      expect(find.text('歌曲评论'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'collected playlist owned by another user supports unsubscribe via playlist menu',
+    (tester) async {
+      final calls = <(NeteaseEndpoint, Json)>[];
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          calls.add((endpoint, args));
+          return switch (endpoint) {
+            NeteaseEndpoint.loginStatus => login(viewer),
+            NeteaseEndpoint.likelist => ok({'ids': <int>[]}),
+            NeteaseEndpoint.userPlaylist => ok({
+              'playlist': [
+                {
+                  'id': 88,
+                  'name': '好友收藏歌单',
+                  'userId': 22,
+                  'creator': peer,
+                  'trackCount': 1,
+                  'subscribed': true,
+                },
+              ],
+            }),
+            NeteaseEndpoint.playlistDetail => ok({
+              'playlist': {
+                'id': 88,
+                'name': '好友收藏歌单',
+                'userId': 22,
+                'creator': peer,
+                'trackCount': 1,
+                'subscribed': true,
+                'tracks': [fixtureRecords.first],
+              },
+            }),
+            NeteaseEndpoint.playlistSubscribe => ok({'code': 200}),
+            _ => fixtureDiscovery(endpoint, args),
+          };
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      var backed = false;
+      const collected = SocialPlaylist(
+        '88',
+        '好友收藏歌单',
+        null,
+        1,
+        owner: '22',
+        ownerName: '北岸',
+        subscribed: true,
+      );
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: SocialPlaylistPage(
+            studio: studio,
+            playlist: collected,
+            onBack: () => backed = true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tapKey(tester, 'playlist-more');
+      expect(keyed('playlist-unsubscribe'), findsOneWidget);
+      await tapKey(tester, 'playlist-unsubscribe');
+      await tester.tap(find.text('取消收藏'));
+      await tester.pumpAndSettle();
+
+      expect(
+        calls.any(
+          (c) =>
+              c.$1 == NeteaseEndpoint.playlistSubscribe &&
+              c.$2['id'] == '88' &&
+              c.$2['t'] == 2,
+        ),
+        isTrue,
+      );
+      expect(backed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'LocalMusicLibrary.deleteTrack removes from index & playlists without deleting source file and UI deletes via more menu',
+    (tester) async {
+      late Directory root;
+      late File externalFile;
+      late LocalMusicLibrary library;
+      late LocalTrack imported;
+      late LocalPlaylist list;
+      late StudioController studio;
+      await tester.runAsync(() async {
+        root = await Directory.systemTemp.createTemp('aonia-local-del-');
+        externalFile = File.fromUri(root.uri.resolve('keep_me.wav'))
+          ..writeAsBytesSync(List<int>.filled(64, 7));
+        library = LocalMusicLibrary(
+          Directory.fromUri(root.uri.resolve('lib/')),
+        );
+        imported = await library.importFile(
+          externalFile,
+          title: '雾海',
+          artist: '林间',
+          album: '夏末',
+        );
+        list = await library.createPlaylist('本地收藏');
+        await library.addToPlaylist(list.pid, imported.id);
+
+        final backend = _ProfileLocalStudio(
+          root,
+          library,
+          (ep, args) async => fixtureDiscovery(ep, args),
+        );
+        studio = StudioController(backend);
+        await studio.initialize();
+      });
+      addTearDown(() async {
+        studio.dispose();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        if (root.existsSync()) {
+          try {
+            await root.delete(recursive: true);
+          } catch (_) {}
+        }
+      });
+
+      Future<void> waitUntil(bool Function() ready) async {
+        for (var i = 0; i < 100 && !ready(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+        }
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: LocalMusicPage(studio: studio, embedded: false),
+        ),
+      );
+      await waitUntil(() => find.text('雾海').evaluate().isNotEmpty);
+      expect(find.text('雾海'), findsOneWidget);
+
+      await tester.tap(keyed('more-${imported.id}'));
+      await tester.pumpAndSettle();
+      expect(find.text('从本地音乐删除'), findsOneWidget);
+      await tester.tap(find.text('从本地音乐删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(keyed('feature-confirm'));
+      await tester.pump();
+      await waitUntil(
+        () => find.text('导入音频文件或扫描音乐文件夹').evaluate().isNotEmpty,
+      );
+      expect(find.text('雾海'), findsNothing);
+
+      final remainingTracks = await tester.runAsync(() => library.tracks());
+      final remainingInPlaylist = await tester.runAsync(
+        () => library.playlistTracks(list.pid),
+      );
+      expect(remainingTracks, isEmpty);
+      expect(remainingInPlaylist, isEmpty);
+      // External original file on disk is untouched.
+      expect(externalFile.existsSync(), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  test(
+    'downloadDirectory persists and downloadSong saves directly with unique names',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-dldir-test-');
+      addTearDown(() async {
+        if (root.existsSync()) {
+          try {
+            root.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      });
+      final memDir = Directory.fromUri(root.uri.resolve('mem/'));
+      final dlDir = Directory.fromUri(root.uri.resolve('downloads/'));
+      final memory = PlaybackMemory(memDir);
+
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.songDownloadUrlV1) {
+            return ok({
+              'data': {
+                'code': 200,
+                'url': 'https://m8.music.126.net/save.mp3',
+                'level': 'exhigh',
+                'type': 'mp3',
+                'size': 128,
+              },
+            });
+          }
+          return fixtureDiscovery(endpoint, args);
+        };
+      final studio = StudioController(backend, memory: memory);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      await studio.setDownloadDirectory(dlDir.path);
+      expect(studio.downloadDirectory, dlDir.path);
+
+      // Persisted across PlaybackMemory reload.
+      final savedState = await memory.read();
+      expect(savedState?.downloadDirectory, dlDir.path);
+
+      // downloadSong saves directly into studio.downloadDirectory without save dialog,
+      // and auto-disambiguates duplicate filenames on second download.
+      http.Client makeClient() => MockClient.streaming((request, body) async {
+        return http.StreamedResponse(
+          Stream<List<int>>.value(List<int>.filled(128, 9)),
+          200,
+          contentLength: 128,
+        );
+      });
+      await downloadSong(
+        studio,
+        fixtureTracks.first,
+        level: 'exhigh',
+        httpClient: makeClient(),
+        clearOnDismiss: false,
+      );
+      await downloadSong(
+        studio,
+        fixtureTracks.first,
+        level: 'exhigh',
+        httpClient: makeClient(),
+        clearOnDismiss: false,
+      );
+      final files = dlDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.mp3'))
+          .toList();
+      expect(files, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'AppearancePage renders download directory controls and clears selection',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final studio = StudioController(TestStudio());
+        addTearDown(studio.dispose);
+        await studio.initialize();
+        const customPath = r'D:\Music\AoniaDownloads';
+        await studio.setDownloadDirectory(customPath);
+
+        final appearance = Appearance();
+        await tester.pumpWidget(
+          AppearanceScope(
+            appearance: appearance,
+            child: CupertinoApp(home: AppearancePage(studio: studio)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          keyed('settings-download-dir'),
+          200,
+          scrollable: find.descendant(
+            of: keyed('settings-scroll'),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(customPath), findsOneWidget);
+        expect(keyed('settings-pick-download-dir'), findsOneWidget);
+        expect(keyed('settings-clear-download-dir'), findsOneWidget);
+
+        await tapKey(tester, 'settings-clear-download-dir');
+        expect(studio.downloadDirectory, isNull);
+        expect(keyed('settings-clear-download-dir'), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   );
 }

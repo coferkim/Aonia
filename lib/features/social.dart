@@ -79,16 +79,29 @@ class SocialPlaylist {
     this.ownerName,
     this.special = 0,
     this.privacy = 0,
+    this.subscribed = false,
   });
   final String id, name;
   final String? owner;
   final String? ownerName;
   final int special;
   final int privacy;
+  final bool subscribed;
   bool get isPrivate => privacy != 0;
   bool get isLocal => id.startsWith('local:');
   bool writableBy(String? uid) => isLocal || (uid != null && owner == uid);
   bool deletableBy(String? uid) => writableBy(uid) && special == 0;
+  SocialPlaylist copyWith({bool? subscribed}) => SocialPlaylist(
+    id,
+    name,
+    cover,
+    count,
+    owner: owner,
+    ownerName: ownerName,
+    special: special,
+    privacy: privacy,
+    subscribed: subscribed ?? this.subscribed,
+  );
   static SocialPlaylist local(String id, String name, int count) =>
       SocialPlaylist(id, name, null, count, owner: 'local');
   final String? cover;
@@ -120,6 +133,7 @@ class SocialPlaylist {
       ),
       special: _integer(item['specialType']),
       privacy: _integer(item['privacy']),
+      subscribed: item['subscribed'] == true || item['subscribed'] == 1,
     );
   }
 }

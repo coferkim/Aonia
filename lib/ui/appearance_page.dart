@@ -82,6 +82,8 @@ class AppearancePage extends StatelessWidget {
             ),
             if (studio?.mediaCache case final cache?)
               _SettingsSection('自动缓存', child: CacheSettings(cache)),
+            if (studio case final controller?)
+              _SettingsSection('下载', child: _DownloadSection(controller)),
             _SettingsSection(
               '全屏样式',
               child: Column(
@@ -217,6 +219,79 @@ class AppearancePage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DownloadSection extends StatelessWidget {
+  const _DownloadSection(this.studio);
+  final StudioController studio;
+
+  bool get _mobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  Future<void> _pick(BuildContext context) async {
+    final picked = await getDirectoryPath(
+      confirmButtonText: '设为下载目录',
+      initialDirectory: studio.downloadDirectory,
+    );
+    if (picked == null) return;
+    await studio.setDownloadDirectory(picked);
+    studio.notifyUser('已设置下载目录');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    if (_mobile) {
+      return StudioRow(
+        key: const ValueKey('settings-download-dir'),
+        leading: Icon(CupertinoIcons.folder, color: colors.muted),
+        title: '下载目录',
+        detail: '系统「下载 (Downloads)」文件夹',
+      );
+    }
+    return ListenableBuilder(
+      listenable: studio,
+      builder: (context, _) {
+        final dir = studio.downloadDirectory;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            StudioRow(
+              key: const ValueKey('settings-download-dir'),
+              leading: Icon(CupertinoIcons.folder, color: colors.muted),
+              title: '下载目录',
+              detail: dir ?? '未设置 · 每次下载时询问保存位置',
+              onTap: () => _pick(context),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionPill(
+                  dir == null ? '选择下载目录' : '更改目录',
+                  key: const ValueKey('settings-pick-download-dir'),
+                  icon: CupertinoIcons.folder_badge_plus,
+                  onTap: () => _pick(context),
+                ),
+                if (dir != null)
+                  ActionPill(
+                    '恢复每次询问',
+                    key: const ValueKey('settings-clear-download-dir'),
+                    icon: CupertinoIcons.arrow_counterclockwise,
+                    onTap: () async {
+                      await studio.setDownloadDirectory(null);
+                      studio.notifyUser('已恢复为每次下载时询问');
+                    },
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }

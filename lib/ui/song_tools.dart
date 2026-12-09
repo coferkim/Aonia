@@ -14,6 +14,7 @@ import 'glass_popover.dart';
 import 'mv_player.dart';
 import 'playlist_tools.dart';
 import 'social_widgets.dart';
+import 'song_comments.dart';
 import 'song_wiki_page.dart';
 import 'share_song.dart';
 
@@ -56,6 +57,14 @@ Future<void> songTools(
             '观看 MV',
             CupertinoIcons.play_rectangle,
             () => Navigator.pop(context, 'mv'),
+            compact: true,
+          ),
+        if (!track.isLocal)
+          MenuLine(
+            '歌曲评论',
+            CupertinoIcons.text_bubble,
+            () => Navigator.pop(context, 'comments'),
+            key: const ValueKey('tool-comments'),
             compact: true,
           ),
         if (playbackOptions) ...[
@@ -147,6 +156,8 @@ Future<void> songTools(
         await studio.playNext(track);
       case 'mv':
         await openSongMv(context, studio, track);
+      case 'comments':
+        await openSocial(context, SongCommentsPage(studio: studio, song: track));
       case 'fx':
         await pickAudioFx(context, studio, anchor);
       case 'quality':

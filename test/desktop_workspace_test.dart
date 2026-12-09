@@ -193,10 +193,10 @@ void main() {
         lessThan(tester.getCenter(keyed('lyrics-lines')).dx),
       );
       expect(
-        tester.getCenter(keyed('mini-progress')).dy,
+        tester.getCenter(keyed('full-progress')).dy,
         greaterThan(tester.getCenter(find.byType(TiltCover)).dy),
       );
-      expect(keyed('mini-glass'), findsOneWidget);
+      expect(keyed('mini-glass'), findsNothing);
       await tapKey(tester, 'lyric-1');
       expect(backend.output.calls.last, 'seek:20000');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

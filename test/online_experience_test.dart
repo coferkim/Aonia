@@ -216,7 +216,8 @@ void main() {
           return ok({});
         };
       await launch(tester, backend);
-      await tapKey(tester, 'comments-cloud:101');
+      await tapKey(tester, 'more-cloud:101');
+      await tapKey(tester, 'tool-comments');
       await tapKey(tester, 'like-42');
       expect(find.text('3'), findsOneWidget);
       await tapKey(tester, 'reply-42');

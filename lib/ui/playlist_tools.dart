@@ -204,6 +204,47 @@ Future<bool> deletePlaylist(
   }
 }
 
+Future<bool> unsubscribePlaylist(
+  BuildContext context,
+  StudioController studio,
+  SocialPlaylist list,
+) async {
+  if (list.isLocal ||
+      !await confirmFeature(
+        context,
+        '取消收藏「${list.name}」',
+        submit: '取消收藏',
+      )) {
+    return false;
+  }
+  try {
+    await SocialApi(studio.backend.runFeature).subscribeList(list, false);
+    studio.refreshLibrary();
+    studio.notifyUser('已取消收藏歌单');
+    return true;
+  } catch (error) {
+    studio.notifyUser(socialError(error));
+    return false;
+  }
+}
+
+Future<bool> subscribePlaylist(
+  BuildContext context,
+  StudioController studio,
+  SocialPlaylist list,
+) async {
+  if (list.isLocal) return false;
+  try {
+    await SocialApi(studio.backend.runFeature).subscribeList(list, true);
+    studio.refreshLibrary();
+    studio.notifyUser('已收藏歌单');
+    return true;
+  } catch (error) {
+    studio.notifyUser(socialError(error));
+    return false;
+  }
+}
+
 Future<void> addToPlaylist(
   BuildContext context,
   StudioController studio,
@@ -301,46 +342,79 @@ Future<void> managePlaylists(
   }
   final uid = library.viewer?.id;
   if (!context.mounted || uid == null) return;
-  final own = library.lists.where((list) => list.deletableBy(uid)).toList(),
-      selected = <String>{};
+  final own = library.lists.where((list) => list.deletableBy(uid)).toList();
+  final collected = library.lists
+      .where((list) => !list.isLocal && !list.writableBy(uid))
+      .toList();
+  final manageable = [...own, ...collected];
+  final selected = <String>{};
   final choices = await glassPopover<List<SocialPlaylist>>(
     context,
     anchor,
-    title: '管理自建歌单',
+    title: '管理歌单',
     builder: (context) => StatefulBuilder(
-      builder: (context, update) => Column(
-        children: [
-          if (own.isEmpty) const SocialNotice('没有可删除的自建歌单'),
-          for (final list in own)
-            MenuLine(
-              list.name,
-              CupertinoIcons.music_note_list,
-              () => update(() {
-                if (!selected.remove(list.id)) selected.add(list.id);
-              }),
-              selected: selected.contains(list.id),
-            ),
-          if (own.isNotEmpty)
-            MenuLine(
-              '删除所选歌单（${selected.length}）',
-              CupertinoIcons.trash,
-              selected.isEmpty
-                  ? null
-                  : () => Navigator.pop(
-                      context,
-                      own.where((list) => selected.contains(list.id)).toList(),
-                    ),
-              destructive: true,
-            ),
-        ],
-      ),
+      builder: (context, update) {
+        final chosenOwn = own
+            .where((list) => selected.contains(list.id))
+            .toList();
+        final chosenCollected = collected
+            .where((list) => selected.contains(list.id))
+            .toList();
+        final actionLabel = chosenCollected.isEmpty
+            ? '删除所选歌单（${selected.length}）'
+            : chosenOwn.isEmpty
+            ? '取消收藏所选歌单（${selected.length}）'
+            : '移除所选歌单（${selected.length}）';
+        return Column(
+          children: [
+            if (manageable.isEmpty) const SocialNotice('没有可删除或取消收藏的歌单'),
+            for (final list in manageable)
+              MenuLine(
+                list.name,
+                list.writableBy(uid)
+                    ? CupertinoIcons.music_note_list
+                    : CupertinoIcons.heart,
+                () => update(() {
+                  if (!selected.remove(list.id)) selected.add(list.id);
+                }),
+                trailing: list.writableBy(uid) ? null : '已收藏',
+                selected: selected.contains(list.id),
+              ),
+            if (manageable.isNotEmpty)
+              MenuLine(
+                actionLabel,
+                chosenOwn.isEmpty
+                    ? CupertinoIcons.heart_slash
+                    : CupertinoIcons.trash,
+                selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(
+                        context,
+                        manageable
+                            .where((list) => selected.contains(list.id))
+                            .toList(),
+                      ),
+                destructive: true,
+              ),
+          ],
+        );
+      },
     ),
   );
-  if (choices == null ||
-      !context.mounted ||
-      !await confirmFeature(
+  if (choices == null || choices.isEmpty || !context.mounted) return;
+  final ownChosen = choices.where((list) => list.deletableBy(uid)).toList();
+  final collectedChosen = choices
+      .where((list) => !list.isLocal && !list.writableBy(uid))
+      .toList();
+  final prompt = collectedChosen.isEmpty
+      ? '永久删除 ${ownChosen.length} 张歌单：${ownChosen.map((list) => '「${list.name}」').join('、')}'
+      : ownChosen.isEmpty
+      ? '取消收藏 ${collectedChosen.length} 张歌单：${collectedChosen.map((list) => '「${list.name}」').join('、')}'
+      : '删除 ${ownChosen.length} 张自建歌单并取消收藏 ${collectedChosen.length} 张收藏歌单';
+  if (!await confirmFeature(
         context,
-        '永久删除 ${choices.length} 张歌单：${choices.map((list) => '「${list.name}」').join('、')}',
+        prompt,
+        submit: ownChosen.isEmpty ? '取消收藏' : '确定',
       )) {
     return;
   }
@@ -350,9 +424,18 @@ Future<void> managePlaylists(
       studio.notifyUser('账号已切换，请重新选择');
       return;
     }
-    await api.deleteLists(choices, uid);
+    if (ownChosen.isNotEmpty) await api.deleteLists(ownChosen, uid);
+    for (final list in collectedChosen) {
+      await api.subscribeList(list, false);
+    }
     studio.refreshLibrary();
-    studio.notifyUser('已删除 ${choices.length} 张歌单');
+    studio.notifyUser(
+      collectedChosen.isEmpty
+          ? '已删除 ${ownChosen.length} 张歌单'
+          : ownChosen.isEmpty
+          ? '已取消收藏 ${collectedChosen.length} 张歌单'
+          : '已删除 ${ownChosen.length} 张并取消收藏 ${collectedChosen.length} 张歌单',
+    );
   } catch (error) {
     studio.notifyUser(socialError(error));
   }
@@ -505,7 +588,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                                     compact: true,
                                   ),
                                 MenuLine(
-                                  '管理自建歌单',
+                                  '管理歌单',
                                   CupertinoIcons.checkmark_alt_circle,
                                   () => Navigator.pop(context, -1),
                                   compact: true,
@@ -739,13 +822,27 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                                       () => Navigator.pop(context, 'delete'),
                                       destructive: true,
                                     ),
+                                  if (!list.isLocal && !list.writableBy(uid))
+                                    MenuLine(
+                                      '取消收藏歌单',
+                                      CupertinoIcons.heart_slash,
+                                      () =>
+                                          Navigator.pop(context, 'unsubscribe'),
+                                      key: const ValueKey(
+                                        'sidebar-unsubscribe',
+                                      ),
+                                      destructive: true,
+                                    ),
                                 ],
                               ),
                             );
                             if (!context.mounted) return;
-                            if (action == 'open') open();
-                            if (action == 'delete') {
+                            if (action == 'open') {
+                              open();
+                            } else if (action == 'delete') {
                               await deletePlaylist(context, studio, list, uid);
+                            } else if (action == 'unsubscribe') {
+                              await unsubscribePlaylist(context, studio, list);
                             }
                           }
 

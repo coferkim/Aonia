@@ -150,6 +150,7 @@ class StudioController extends ChangeNotifier {
         fxIntensity: fxIntensity,
         volume: volume.value,
         lyricTranslation: lyricTranslation,
+        downloadDirectory: _downloadDirectory,
       );
     } on Exception {
       if (!_closed && notice != '播放记录未能保存') _say('播放记录未能保存');
@@ -214,6 +215,58 @@ class StudioController extends ChangeNotifier {
     refreshLibrary();
   }
 
+  Future<bool> deleteLocalTrack(StudioTrack track) async {
+    if (!track.isLocal) return false;
+    final library = localLibrary;
+    if (library == null) return false;
+    final removed = await library.deleteTrack(track.id);
+    if (!removed || _closed) return removed;
+    localFavoriteIds.remove(track.id);
+    await _command(() async {
+      final wasCurrent = current?.id == track.id;
+      final oldIndex = queue.indexWhere((item) => item.id == track.id);
+      final remaining = [
+        for (final item in queue)
+          if (item.id != track.id) item,
+      ];
+      _bag.remove(track.id);
+      _history.removeWhere((id) => id == track.id);
+      _upNext.removeWhere((id) => id == track.id);
+      if (wasCurrent) {
+        if (playing) await backend.output.pause();
+        if (remaining.isEmpty) {
+          queue = const [];
+          current = null;
+          phase = PlaybackPhase.stopped;
+          _restored = false;
+          timeline.value = (position: Duration.zero, total: Duration.zero);
+          await flush();
+          _changed();
+        } else {
+          final nextTrack =
+              remaining[oldIndex.clamp(0, remaining.length - 1)];
+          queue = List.unmodifiable(remaining);
+          current = nextTrack;
+          _restored = true;
+          phase = PlaybackPhase.paused;
+          timeline.value = (
+            position: Duration.zero,
+            total: nextTrack.duration,
+          );
+          await flush();
+          _changed();
+        }
+      } else if (remaining.length != queue.length) {
+        queue = List.unmodifiable(remaining);
+        await flush();
+        _changed();
+      }
+    });
+    localLibraryChanged();
+    notifyUser('已从本地音乐移除《${track.title}》');
+    return true;
+  }
+
   Future<void> refreshLocalFavorites() async {
     final library = localLibrary;
     if (library == null || _closed) return;
@@ -250,6 +303,17 @@ class StudioController extends ChangeNotifier {
   String get preferredDownloadQuality => _downloadQuality ?? quality;
   set preferredDownloadQuality(String value) {
     if (downloadQualities.containsKey(value)) _downloadQuality = value;
+  }
+
+  String? _downloadDirectory;
+  String? get downloadDirectory => _downloadDirectory;
+  Future<void> setDownloadDirectory(String? path) async {
+    final trimmed = path?.trim();
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (_downloadDirectory == next) return;
+    _downloadDirectory = next;
+    _changed();
+    await flush();
   }
 
   final downloadProgress = ValueNotifier<SongDownloadProgress?>(null);
@@ -781,6 +845,7 @@ class StudioController extends ChangeNotifier {
       fxPreset = state.fx;
       fxIntensity = state.fxIntensity;
       lyricTranslation = state.lyricTranslation;
+      _downloadDirectory = state.downloadDirectory;
       if (fxPreset != 0 && backend.output is AudioFxOutput) {
         (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
       }

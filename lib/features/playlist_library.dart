@@ -90,6 +90,16 @@ extension PlaylistLibrary on SocialApi {
     });
   }
 
+  Future<void> subscribeList(SocialPlaylist list, bool subscribe) async {
+    if (list.isLocal || socialId(list.id) == null) {
+      throw const FeatureFailure('仅支持收藏或取消收藏云端歌单');
+    }
+    await _body(NeteaseEndpoint.playlistSubscribe, {
+      'id': list.id,
+      't': subscribe ? 1 : 2,
+    });
+  }
+
   Future<PlaylistContents> openPlaylist(SocialPlaylist source) async {
     if (source.isLocal) {
       final raw = _map(
@@ -116,7 +126,9 @@ extension PlaylistLibrary on SocialApi {
     if (detail != null && detail.id != source.id) {
       throw const FeatureFailure('歌单信息不匹配');
     }
-    final list = detail ?? source;
+    final list = detail != null && raw['subscribed'] == null && source.subscribed
+        ? detail.copyWith(subscribed: true)
+        : (detail ?? source);
     final songsById = <String, StudioTrack>{};
     void collect(dynamic rows) {
       for (final song in _list(

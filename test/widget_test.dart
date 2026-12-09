@@ -205,11 +205,11 @@ void main() {
       await tester.tap(keyed('sheet-cover'));
       await tester.pumpAndSettle();
       expect(find.text('海岸'), findsOneWidget);
-      expect(keyed('mini-glass'), findsOneWidget);
-      expect(keyed('sheet-play'), findsNothing);
-      await tapKey(tester, 'mini-play');
+      expect(keyed('mini-glass'), findsNothing);
+      expect(keyed('sheet-play'), findsOneWidget);
+      await tapKey(tester, 'sheet-play');
       expect(studio.output.calls.last, 'pause');
-      await tapKey(tester, 'mini-play');
+      await tapKey(tester, 'sheet-play');
       expect(studio.output.calls.last, 'resume');
 
       await tapKey(tester, 'player-comments');
@@ -219,9 +219,9 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('海岸'), findsOneWidget);
-      expect(keyed('mini-glass'), findsOneWidget);
+      expect(keyed('mini-glass'), findsNothing);
 
-      await tester.tap(keyed('mini-queue'));
+      await tester.tap(keyed('sheet-queue'));
       await tester.pumpAndSettle();
       await tester.tap(keyed('track-cloud:103').hitTestable().last);
       await tester.pumpAndSettle();

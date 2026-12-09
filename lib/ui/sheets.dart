@@ -883,12 +883,6 @@ class _PlayerSheetState extends State<PlayerSheet> {
             }
           });
 
-          final lyricPlayer = MiniPlayer.lyrics(
-            studio: studio,
-            onOpen: touch ? showCover : null,
-            onQueue: touch ? toggleQueue : null,
-            showVolume: false,
-          );
           Widget cover(double size, {double radius = 26}) => RecordArt(
             track,
             backend: studio.backend,
@@ -925,7 +919,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                 1 => TrackLyrics(
                   studio: studio,
                   track: track,
-                  onBackToCover: showCover,
+                  onBackToCover: touch ? showCover : null,
                 ),
                 2 => queue,
                 _ => GestureDetector(
@@ -1071,16 +1065,24 @@ class _PlayerSheetState extends State<PlayerSheet> {
             widget.canFloat,
             widget.scene,
             showTranslate: (!touch || mode == 1) && studio.hasLyricTranslation,
-            queue: touch && mode != 1
-                ? RoundTool(
+            queue: !touch
+                ? Builder(
+                    builder: (button) => RoundTool(
+                      key: const ValueKey('sheet-queue'),
+                      label: '播放队列',
+                      icon: CupertinoIcons.music_note_list,
+                      onTap: () =>
+                          openQueuePopover(button, anchorRect(button), studio),
+                    ),
+                  )
+                : RoundTool(
                     key: const ValueKey('sheet-queue'),
                     label: mode == 2 ? '关闭队列' : '播放队列',
                     selected: mode == 2,
                     icon: CupertinoIcons.music_note_list,
                     color: mode == 2 ? palette(context).accent : null,
                     onTap: toggleQueue,
-                  )
-                : null,
+                  ),
           );
           final content = Column(
             children: [
@@ -1091,34 +1093,16 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   child: pane,
                 ),
               ),
-              if (mode == 1) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                  child: tools,
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: MiniPlayer.mobileMaxWidth,
-                    ),
-                    child: SizedBox(width: double.infinity, child: lyricPlayer),
-                  ),
-                ),
-              ] else ...[
-                metadata,
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  child: progress,
-                ),
-                transport,
-                const SizedBox(height: 16),
-              ],
+              metadata,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: progress,
+              ),
+              transport,
+              const SizedBox(height: 16),
             ],
           );
-          final needed = mode == 1
-              ? 280.0
-              : MediaQuery.textScalerOf(context).scale(1) > 1.5
+          final needed = MediaQuery.textScalerOf(context).scale(1) > 1.5
               ? 530.0
               : 430.0;
           final foreground = box.maxHeight >= needed
@@ -1191,7 +1175,8 @@ class _PlayerSheetState extends State<PlayerSheet> {
                               ? LyricDensity.compact
                               : LyricDensity.standard,
                         ),
-                        player: lyricPlayer,
+                        progress: progress,
+                        transport: transport,
                         resize: widget.resize,
                       ),
               ],

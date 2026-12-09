@@ -659,6 +659,51 @@ class LocalMusicLibrary {
     return true;
   });
 
+  /// Removes a track from the local music index, all local playlists, and
+  /// cleans up any app-managed copy/cached cover without deleting the user's
+  /// original external audio file.
+  Future<bool> deleteTrack(String id) => _serialized(() async {
+    final tracks = await _read();
+    final index = tracks.indexWhere((track) => track.id == id);
+    if (index < 0) return false;
+    final removed = tracks.removeAt(index);
+    await _save(tracks);
+    final playlists = await _readPlaylists();
+    var playlistsChanged = false;
+    final updated = <LocalPlaylist>[];
+    for (final list in playlists) {
+      if (list.digests.contains(removed.digest)) {
+        playlistsChanged = true;
+        updated.add(
+          _replace(
+            list,
+            digests: list.digests
+                .where((digest) => digest != removed.digest)
+                .toList(),
+          ),
+        );
+      } else {
+        updated.add(list);
+      }
+    }
+    if (playlistsChanged) await _savePlaylists(updated);
+    final managedCopy = _file(removed);
+    final sourcePath = removed.source.isEmpty
+        ? null
+        : File(removed.source).absolute.path;
+    final cleanupTargets = <File>[
+      if (sourcePath == null || managedCopy.absolute.path != sourcePath)
+        managedCopy,
+      File.fromUri(removed._coverUri),
+    ];
+    for (final file in cleanupTargets) {
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
+    return true;
+  });
+
   Future<LocalTrack?> track(String id) => _serialized(
     () async => (await _read()).where((item) => item.id == id).firstOrNull,
   );

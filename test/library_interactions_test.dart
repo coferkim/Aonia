@@ -134,7 +134,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(keyed('number-play'), findsOneWidget);
-      await mouse.moveTo(tester.getCenter(keyed('comments-cloud:102')));
+      await mouse.moveTo(tester.getCenter(keyed('more-cloud:102')));
       await tester.pumpAndSettle();
       expect(keyed('number-play'), findsOneWidget);
       await mouse.removePointer();

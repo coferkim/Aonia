@@ -112,6 +112,11 @@ void main() {
 
       // Verify player sheet header & metadata round buttons have clear gaps.
       expect(
+        tester.getRect(keyed('detach-player')).left -
+            tester.getRect(keyed('sheet-queue')).right,
+        greaterThanOrEqualTo(8),
+      );
+      expect(
         tester.getRect(keyed('sheet-fullscreen')).left -
             tester.getRect(keyed('detach-player')).right,
         greaterThanOrEqualTo(8),
@@ -133,7 +138,7 @@ void main() {
       );
 
       // Stacked popover blends on top of the player sheet barrier.
-      await tapKey(tester, 'mini-queue');
+      await tapKey(tester, 'sheet-queue');
       expect(
         scrim.color,
         Color.alphaBlend(const Color(0x2408101a), const Color(0x230f1420)),
@@ -421,8 +426,9 @@ void main() {
 
         final disc = tester.getRect(keyed('full-vinyl-disc'));
         final lyrics = tester.getRect(keyed('lyrics-lines'));
-        expect(keyed('mini-progress'), findsOneWidget);
-        expect(keyed('mini-play').hitTestable(), findsOneWidget);
+        expect(keyed('full-progress'), findsOneWidget);
+        expect(find.byType(TransportControls), findsOneWidget);
+        expect(keyed('mini-glass'), findsNothing);
         expect(
           lyrics.right,
           lessThan(disc.left - 24),
@@ -1630,15 +1636,15 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
-      expect(
+      final landscapeFade = tester.widget<AnimatedOpacity>(
         find
-            .descendant(
-              of: keyed('full-player-rail'),
-              matching: keyed('mini-play'),
+            .ancestor(
+              of: keyed('landscape-transport-rail'),
+              matching: find.byType(AnimatedOpacity),
             )
-            .hitTestable(),
-        findsOneWidget,
+            .first,
       );
+      expect(landscapeFade.opacity, 1);
 
       await tester.tap(keyed('exit-fullscreen'));
       await tester.pumpAndSettle();
@@ -1744,7 +1750,8 @@ void main() {
       // Portrait must NOT switch to the vinyl style.
       expect(keyed('full-vinyl-disc'), findsNothing);
       expect(keyed('portrait-song-header'), findsOneWidget);
-      expect(keyed('mini-progress'), findsOneWidget);
+      expect(keyed('full-progress'), findsOneWidget);
+      expect(keyed('mini-glass'), findsNothing);
 
       tester.view.physicalSize = const Size(844, 390);
       for (final style in FullVinylStyle.values) {
@@ -1755,13 +1762,17 @@ void main() {
           style == FullVinylStyle.classic ? findsNothing : findsOneWidget,
         );
         expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
-        final rail = keyed('full-player-rail');
-        for (final control in [keyed('mini-progress'), keyed('mini-play')]) {
+        expect(keyed('mini-glass'), findsNothing);
+        final rail = keyed('landscape-transport-rail');
+        for (final control in [
+          keyed('full-progress'),
+          find.byType(TransportControls),
+        ]) {
           expect(control, findsOneWidget);
           expect(find.descendant(of: rail, matching: control), findsOneWidget);
         }
         backend.output.calls.clear();
-        await tester.tap(keyed('mini-progress'));
+        await tester.tap(keyed('full-progress'));
         await tester.pumpAndSettle();
         expect(
           backend.output.calls.where((call) => call.startsWith('seek:')),

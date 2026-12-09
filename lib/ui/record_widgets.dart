@@ -17,8 +17,6 @@ import 'sheets.dart';
 import 'glass_popover.dart';
 import 'full_player.dart';
 import 'mv_player.dart';
-import 'social_widgets.dart';
-import 'song_comments.dart';
 import 'water_scene.dart';
 
 class RecordArt extends StatefulWidget {
@@ -130,10 +128,19 @@ class TrackRow extends StatelessWidget {
     final responsiveRow = LayoutBuilder(
       builder: (context, bounds) {
         final compactActions = bounds.maxWidth < 470;
+        final artSize = compact
+            ? 42.0
+            : (compactActions ? 44.0 : 50.0);
+        final artRadius = compact
+            ? 11.0
+            : (compactActions ? 11.0 : 13.0);
+        final toolSize = bounds.maxWidth < 340
+            ? 28.0
+            : (compactActions ? 32.0 : 42.0);
         return Padding(
           padding: EdgeInsets.only(
-            left: 8,
-            right: 8,
+            left: compactActions ? 4 : 8,
+            right: compactActions ? 4 : 8,
             top: compact ? 1 : 3,
             bottom: compact ? 1 : 3,
           ),
@@ -149,14 +156,14 @@ class TrackRow extends StatelessWidget {
                   hoverTint: false,
                   child: Padding(
                     padding: EdgeInsets.symmetric(
-                      horizontal: 8,
+                      horizontal: compactActions ? 4 : 8,
                       vertical: compact ? 6 : 8,
                     ),
                     child: Row(
                       children: [
                         if (numbered) ...[
                           SizedBox(
-                            width: 30,
+                            width: compactActions ? 22 : 30,
                             child: Center(
                               child: softSwap(
                                 context,
@@ -182,7 +189,7 @@ class TrackRow extends StatelessWidget {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
+                          SizedBox(width: compactActions ? 2 : 4),
                         ],
                         AnimatedScale(
                           scale: active ? 1.055 : 1,
@@ -195,21 +202,21 @@ class TrackRow extends StatelessWidget {
                                 track,
                                 backend: studio.backend,
                                 online: onlineArt,
-                                size: compact ? 42 : 50,
-                                radius: compact ? 11 : 13,
+                                size: artSize,
+                                radius: artRadius,
                               ),
                               softSwap(
                                 context,
                                 child: !active
                                     ? const SizedBox.shrink()
                                     : Container(
-                                        width: compact ? 42 : 50,
-                                        height: compact ? 42 : 50,
+                                        width: artSize,
+                                        height: artSize,
                                         alignment: Alignment.center,
                                         decoration: BoxDecoration(
                                           color: const Color(0x66000000),
                                           borderRadius: BorderRadius.circular(
-                                            compact ? 11 : 13,
+                                            artRadius,
                                           ),
                                         ),
                                         child: softSwap(
@@ -228,7 +235,7 @@ class TrackRow extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        SizedBox(width: compactActions ? 8 : 12),
                         Expanded(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -284,7 +291,9 @@ class TrackRow extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (!compact && track.duration > Duration.zero)
+                        if (!compact &&
+                            !compactActions &&
+                            track.duration > Duration.zero)
                           Padding(
                             padding: const EdgeInsets.only(left: 4),
                             child: Text(
@@ -297,32 +306,34 @@ class TrackRow extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!compactActions) ...[
-                RoundTool(
-                  key: ValueKey('play-next-${track.id}'),
-                  label: active ? '正在播放' : '下一首播放',
-                  icon: CupertinoIcons.text_insert,
-                  iconSize: 18,
-                  size: 42,
+              Builder(
+                builder: (button) => RoundTool(
+                  key: ValueKey('more-${track.id}'),
+                  label: '更多操作 ${track.title}',
+                  icon: CupertinoIcons.ellipsis,
+                  iconSize: compactActions ? 17 : 19,
+                  size: toolSize,
                   color: colors.muted,
-                  onTap: active ? null : () => studio.playNext(track),
-                ),
-                const SizedBox(width: 8),
-              ],
-              if (!track.isLocal)
-                RoundTool(
-                  key: ValueKey('comments-${track.id}'),
-                  label: '歌曲评论',
-                  icon: CupertinoIcons.text_bubble,
-                  iconSize: compactActions ? 16 : 18,
-                  size: compactActions ? 34 : 42,
-                  color: colors.muted,
-                  onTap: () => openSocial(
+                  onTap: () => songTools(
                     context,
-                    SongCommentsPage(studio: studio, song: track),
+                    studio,
+                    track,
+                    anchorRect(button),
+                    removal: removal,
                   ),
                 ),
-              SizedBox(width: compactActions ? 4 : 8),
+              ),
+              SizedBox(width: compactActions ? 2 : 8),
+              RoundTool(
+                key: ValueKey('play-next-${track.id}'),
+                label: active ? '正在播放' : '下一首播放',
+                icon: CupertinoIcons.text_insert,
+                iconSize: compactActions ? 16 : 18,
+                size: toolSize,
+                color: colors.muted,
+                onTap: active ? null : () => studio.playNext(track),
+              ),
+              SizedBox(width: compactActions ? 2 : 8),
               ListenableBuilder(
                 listenable: studio,
                 builder: (context, _) {
@@ -333,8 +344,8 @@ class TrackRow extends StatelessWidget {
                     icon: currentLike
                         ? CupertinoIcons.heart_fill
                         : CupertinoIcons.heart,
-                    iconSize: compactActions ? 18 : 21,
-                    size: compactActions ? 34 : 42,
+                    iconSize: compactActions ? 17 : 21,
+                    size: toolSize,
                     color: currentLike ? colors.accent : colors.muted,
                     selected: currentLike,
                     onTap: () => studio.toggleFavorite(track),
@@ -468,25 +479,13 @@ class MiniPlayer extends StatelessWidget {
     required this.onOpen,
     this.scene,
     this.docked = false,
-  }) : _lyrics = false,
-       onQueue = null,
-       showVolume = true;
-
-  const MiniPlayer.lyrics({
-    super.key,
-    required this.studio,
-    this.onOpen,
-    this.onQueue,
-    this.showVolume = true,
-  }) : _lyrics = true,
-       scene = null,
-       docked = false;
+  });
 
   static const mobileMaxWidth = 470.0;
   final StudioController studio;
-  final VoidCallback? onOpen, onQueue;
+  final VoidCallback onOpen;
   final WaterSceneLink? scene;
-  final bool docked, showVolume, _lyrics;
+  final bool docked;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: openPlayerSheetCount(context),
@@ -508,9 +507,7 @@ class MiniPlayer extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = !docked && box.maxWidth >= 504;
-          final roomForNext =
-              box.maxWidth >= (_lyrics ? 264 : (docked ? 240 : 420));
-          final roomForPrevious = _lyrics && box.maxWidth >= 312;
+          final roomForNext = box.maxWidth >= (docked ? 240 : 420);
           final buttonSize = wide ? 36.0 : 34.0;
           Widget tool(
             String id,
@@ -595,15 +592,13 @@ class MiniPlayer extends StatelessWidget {
                     ],
                   ),
                 );
-          final record = onOpen == null
-              ? recordContent
-              : SpringTap(
-                  key: const ValueKey('open-player'),
-                  label: _lyrics ? '显示封面' : '展开播放器，${current.title}',
-                  onTap: onOpen,
-                  hint: false,
-                  child: recordContent,
-                );
+          final record = SpringTap(
+            key: const ValueKey('open-player'),
+            label: '展开播放器，${current.title}',
+            onTap: onOpen,
+            hint: false,
+            child: recordContent,
+          );
           final progress = PlayerProgress(
             key: ValueKey(current.id),
             studio: studio,
@@ -611,16 +606,12 @@ class MiniPlayer extends StatelessWidget {
             slim: !wide,
             controlKey: 'mini-progress',
           );
-          final queue = tool('queue', '播放队列', CupertinoIcons.music_note_list, (
-            context,
-            anchor,
-          ) {
-            if (onQueue case final toggle?) {
-              toggle();
-            } else {
-              openQueuePopover(context, anchor, studio);
-            }
-          });
+          final queue = tool(
+            'queue',
+            '播放队列',
+            CupertinoIcons.music_note_list,
+            (context, anchor) => openQueuePopover(context, anchor, studio),
+          );
           final more = tool(
             'more',
             '更多',
@@ -631,9 +622,7 @@ class MiniPlayer extends StatelessWidget {
               current,
               anchor,
               playbackOptions: true,
-              fullscreen: _lyrics
-                  ? null
-                  : () => openFullPlayer(context, studio),
+              fullscreen: () => openFullPlayer(context, studio),
             ),
           );
           return Padding(
@@ -651,17 +640,6 @@ class MiniPlayer extends StatelessWidget {
                         children: [
                           Expanded(child: record),
                           const SizedBox(width: 8),
-                          if (roomForPrevious)
-                            RoundTool(
-                              key: const ValueKey('mini-previous'),
-                              label: '上一首',
-                              size: buttonSize,
-                              iconSize: 16,
-                              icon: CupertinoIcons.backward_end_fill,
-                              onTap: studio.canSkip(-1)
-                                  ? () => studio.skip(-1)
-                                  : null,
-                            ),
                           RoundTool(
                             key: const ValueKey('mini-play'),
                             label: studio.playing ? '暂停播放' : '继续播放',
@@ -724,20 +702,18 @@ class MiniPlayer extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         spacing: 6,
                         children: [
-                          if (!_lyrics)
-                            tool(
-                              'fullscreen',
-                              '全屏播放',
-                              CupertinoIcons.fullscreen,
-                              (context, _) => openFullPlayer(context, studio),
-                            ),
+                          tool(
+                            'fullscreen',
+                            '全屏播放',
+                            CupertinoIcons.fullscreen,
+                            (context, _) => openFullPlayer(context, studio),
+                          ),
                           queue,
-                          if (showVolume)
-                            VolumeButton(
-                              studio: studio,
-                              id: 'mini',
-                              size: buttonSize,
-                            ),
+                          VolumeButton(
+                            studio: studio,
+                            id: 'mini',
+                            size: buttonSize,
+                          ),
                           more,
                         ],
                       ),

@@ -395,7 +395,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         if (widget.peer == null && user != null && section == 0)
                           Builder(
                             builder: (button) => RoundTool(
-                              label: '管理自建歌单',
+                              label: '管理歌单',
                               icon: CupertinoIcons.checkmark_alt_circle,
                               onTap: () => managePlaylists(
                                 context,
