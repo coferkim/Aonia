@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/together.dart';
 import '../studio/track.dart';
 import 'design.dart';
 import 'feature_layout.dart';
 import 'liquid_surface.dart';
+import 'share_song.dart';
 import 'social_widgets.dart';
 
 class TogetherPage extends StatefulWidget {
@@ -30,6 +32,32 @@ class _TogetherPageState extends State<TogetherPage> {
     super.initState();
     model.addListener(_syncClock);
     _syncClock();
+    if (model.enabled && model.room == null) {
+      unawaited(model.checkIncomingInvites());
+    }
+  }
+
+  Future<void> _inviteFriend() async {
+    final viewer = await widget.studio.viewer;
+    if (!mounted) return;
+    if (viewer == null) {
+      setState(() => notice = '请先登录后再邀请好友');
+      return;
+    }
+    final api = SocialApi(widget.studio.backend.runFeature);
+    final peer = await pickSocialFriend(
+      context,
+      api,
+      viewer,
+      title: '邀请好友一起听',
+    );
+    if (!mounted || peer == null) return;
+    await act(() async {
+      await model.inviteFriend(peer);
+      if (mounted) {
+        setState(() => notice = '已向 ${peer.name} 发送一起听邀请');
+      }
+    });
   }
 
   void _syncClock() {
@@ -106,6 +134,17 @@ class _TogetherPageState extends State<TogetherPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (room == null && model.incomingInvite != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: TogetherInviteBanner(
+                          studio: widget.studio,
+                          openOnAccept: false,
+                          onStatus: (msg) {
+                            if (mounted) setState(() => notice = msg);
+                          },
+                        ),
+                      ),
                     LiquidSurface(
                       radius: 32,
                       child: Padding(
@@ -279,15 +318,23 @@ class _TogetherPageState extends State<TogetherPage> {
                                 runSpacing: 8,
                                 children: [
                                   ActionPill(
+                                    '邀请好友',
+                                    key: const ValueKey(
+                                      'together-invite-friend',
+                                    ),
+                                    icon: CupertinoIcons.person_add,
+                                    primary: true,
+                                    onTap: busy ? null : _inviteFriend,
+                                  ),
+                                  ActionPill(
                                     '创建房间',
                                     icon: CupertinoIcons.plus,
-                                    primary: true,
                                     onTap: busy
                                         ? null
                                         : () => act(() => model.createOrJoin()),
                                   ),
                                   ActionPill(
-                                    '使用邀请链接',
+                                    '邀请链接',
                                     icon: CupertinoIcons.link,
                                     selected: joining,
                                     onTap: busy
@@ -304,9 +351,17 @@ class _TogetherPageState extends State<TogetherPage> {
                                 runSpacing: 8,
                                 children: [
                                   ActionPill(
-                                    '复制邀请',
-                                    icon: CupertinoIcons.link,
+                                    '邀请好友',
+                                    key: const ValueKey(
+                                      'together-invite-friend',
+                                    ),
+                                    icon: CupertinoIcons.person_add,
                                     primary: true,
+                                    onTap: busy ? null : _inviteFriend,
+                                  ),
+                                  ActionPill(
+                                    '复制链接',
+                                    icon: CupertinoIcons.link,
                                     onTap: busy
                                         ? null
                                         : () => act(() async {
@@ -667,6 +722,129 @@ class _TogetherLivePillState extends State<TogetherLivePill> {
                       color: colors.accent,
                     ).copyWith(fontWeight: FontWeight.w700),
                   ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Interactive banner shown in MessagesPage and TogetherPage when a friend has
+/// an active, joinable Listen Together invitation waiting.
+class TogetherInviteBanner extends StatefulWidget {
+  const TogetherInviteBanner({
+    super.key,
+    required this.studio,
+    this.openOnAccept = true,
+    this.onStatus,
+  });
+
+  final StudioController studio;
+  final bool openOnAccept;
+  final ValueChanged<String>? onStatus;
+
+  @override
+  State<TogetherInviteBanner> createState() => _TogetherInviteBannerState();
+}
+
+class _TogetherInviteBannerState extends State<TogetherInviteBanner> {
+  bool _joining = false;
+
+  Future<void> _accept(TogetherIncomingInvite pending) async {
+    if (_joining) return;
+    setState(() => _joining = true);
+    try {
+      await widget.studio.together.acceptIncomingInvite(pending);
+      if (!mounted) return;
+      widget.studio.notifyUser('已加入 ${pending.sender.name} 的一起听房间');
+      widget.onStatus?.call('已加入 ${pending.sender.name} 的一起听房间');
+      if (widget.openOnAccept) {
+        await openSocial(context, TogetherPage(widget.studio));
+      }
+    } catch (error) {
+      final msg = socialError(error);
+      widget.studio.notifyUser(msg);
+      widget.onStatus?.call(msg);
+    } finally {
+      if (mounted) setState(() => _joining = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.studio.together,
+      builder: (context, _) {
+        final together = widget.studio.together;
+        final pending = together.incomingInvite;
+        if (pending == null || together.room != null) {
+          return const SizedBox.shrink();
+        }
+        final colors = palette(context);
+        return LiquidSurface(
+          key: const ValueKey('together-invite-banner'),
+          radius: 24,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                SocialImage(pending.sender.avatar, size: 42),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            CupertinoIcons.headphones,
+                            size: 13,
+                            color: colors.accent,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '收到一起听邀请',
+                            style: type(
+                              11.5,
+                              color: colors.accent,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${pending.sender.name} 邀请你一起听歌',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(14.5, weight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ActionPill(
+                  _joining ? '加入中…' : '加入',
+                  key: const ValueKey('together-accept-invite'),
+                  primary: true,
+                  onTap: _joining ? null : () => _accept(pending),
+                ),
+                const SizedBox(width: 4),
+                RoundTool(
+                  key: const ValueKey('together-dismiss-invite'),
+                  label: '忽略邀请',
+                  icon: CupertinoIcons.xmark,
+                  size: 32,
+                  iconSize: 15,
+                  onTap: _joining
+                      ? null
+                      : () => together.dismissIncomingInvite(
+                          pending.invite.roomId,
+                        ),
                 ),
               ],
             ),

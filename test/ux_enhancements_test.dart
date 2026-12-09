@@ -20,6 +20,8 @@ import 'package:aonia/ui/download_widgets.dart';
 import 'package:aonia/ui/local_music_page.dart';
 import 'package:aonia/ui/record_widgets.dart' show TrackRow;
 import 'package:aonia/ui/sheets.dart';
+import 'package:aonia/ui/social_messages.dart';
+import 'package:aonia/ui/social_post.dart';
 import 'package:aonia/ui/social_profile.dart';
 import 'package:aonia/ui/song_comments.dart';
 import 'package:aonia/ui/together_page.dart';
@@ -1371,6 +1373,293 @@ void main() {
       expect(find.text('iPhone'), findsOneWidget);
 
       // Tear down timers cleanly before FakeAsync ends.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets('Moment detail page omits docked mini-player even while playing', (
+    tester,
+  ) async {
+    final backend = TestStudio()
+      ..featureCall = (endpoint, args) async => switch (endpoint) {
+        NeteaseEndpoint.loginStatus => login(viewer),
+        NeteaseEndpoint.commentEvent => ok({'comments': [], 'more': false}),
+        _ => ok({}),
+      };
+    final studio = StudioController(backend);
+    addTearDown(studio.dispose);
+    await studio.initialize();
+    final track = StudioTrack.fromCloud(fixtureRecords.first)!;
+    await studio.play(track, [track]);
+    final post = SocialPost.parse({
+      'id': 8801,
+      'eventTime': 1796800000000,
+      'user': viewer,
+      'json': '{"msg":"动态测试内容"}',
+      'info': {'commentThread': {'id': 'A_EV_2_8801_10', 'commentCount': 0, 'likedCount': 3}},
+    })!;
+
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: PostRow(post, studio: studio),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'post-detail-8801');
+    expect(find.text('动态详情'), findsOneWidget);
+    expect(keyed('detail-miniplayer'), findsNothing);
+    expect(keyed('mini-glass'), findsNothing);
+  });
+
+  testWidgets(
+    'Private messages parse and render shared playlists, songs, albums, MVs, and Listen Together invite cards',
+    (tester) async {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final inviteUrl =
+          'https://st.music.163.com/listen-together/share/?roomId=room_live_9&inviterId=21&songId=101';
+      final doubleEncodedGeneral =
+          '{"type":23,"msg":"邀请你一起听歌","generalMsg":{"title":"一起听歌吧","subTitle":"来自好友","nativeUrl":"orpheus://open?url1=https%253A%252F%252Fst.music.163.com%252Flisten-together%252Fshare%252F%253FroomId%253Droom_enc_7%2526inviterId%253D21"}}';
+      final generalPlaylist =
+          '{"type":23,"msg":"","generalMsg":{"title":"夜、歌单循环和你","subTitle":"by FerKim","nativeUrl":"orpheus://open?url1=orpheus%3A%2F%2Fplaylist%2F18562319812%3Ftype%3D300"}}';
+
+      expect(messagePreview('{"msg":"邀请你一起听歌 $inviteUrl","type":6}'), '[一起听邀请]');
+      expect(messagePreview(doubleEncodedGeneral), '[一起听邀请]');
+
+      final parsedEnc = SocialMessage.parse({
+        'id': 9001,
+        'fromUser': peer,
+        'time': nowMs,
+        'msg': doubleEncodedGeneral,
+      });
+      expect(parsedEnc?.invite?.roomId, 'room_enc_7');
+      expect(parsedEnc?.invite?.inviterId, '21');
+
+      final parsedGenPl = SocialMessage.parse({
+        'id': 9002,
+        'fromUser': peer,
+        'time': nowMs,
+        'msg': generalPlaylist,
+      });
+      expect(parsedGenPl?.playlist?.id, '18562319812');
+      expect(parsedGenPl?.playlist?.name, '夜、歌单循环和你');
+
+      var acceptedRoom = '';
+      var inRoom = false;
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(viewer),
+          NeteaseEndpoint.msgPrivateHistory => ok({
+            'msgs': [
+              {
+                'id': 701,
+                'fromUser': peer,
+                'time': nowMs,
+                'msg': '{"type":6,"msg":"邀请你一起听歌 $inviteUrl"}',
+              },
+              {
+                'id': 702,
+                'fromUser': peer,
+                'time': nowMs - 1000,
+                'msg':
+                    '{"type":4,"msg":"分享歌单「我的歌单」","playlist":{"id":5501,"name":"我的歌单","trackCount":12,"creator":{"nickname":"朋友"}}}',
+              },
+              {
+                'id': 703,
+                'fromUser': peer,
+                'time': nowMs - 2000,
+                'msg':
+                    '{"type":1,"msg":"这首不错","song":{"id":101,"name":"晴天","artists":[{"name":"周杰伦"}],"album":{"name":"叶惠美"},"duration":269000}}',
+              },
+              {
+                'id': 704,
+                'fromUser': peer,
+                'time': nowMs - 3000,
+                'msg':
+                    '{"type":2,"msg":"新专发布","album":{"id":413544338,"name":"遥寄","artist":{"name":"花粥"}}}',
+              },
+              {
+                'id': 705,
+                'fromUser': peer,
+                'time': nowMs - 4000,
+                'msg':
+                    '{"type":7,"msg":"","mv":{"id":34823085,"name":"官方MV","artistName":"歌手A"}}',
+              },
+            ],
+            'more': false,
+          }),
+          NeteaseEndpoint.listentogetherRoomCheck => ok({
+            'data': {'joinable': true, 'status': 'AVAILABLE'},
+          }),
+          NeteaseEndpoint.listentogetherAccept => () {
+            acceptedRoom = '${args['roomId']}';
+            inRoom = true;
+            return ok({
+              'data': {
+                'roomInfo': {
+                  'roomId': acceptedRoom,
+                  'creatorId': 21,
+                  'roomUsers': [peer, viewer],
+                },
+                'status': 'CONNECTED',
+              },
+            });
+          }(),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': inRoom
+                ? {
+                    'inRoom': true,
+                    'status': 'CONNECTED',
+                    'roomInfo': {
+                      'roomId': acceptedRoom,
+                      'creatorId': 21,
+                      'roomUsers': [peer, viewer],
+                    },
+                  }
+                : {'inRoom': false},
+          }),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({'data': {}}),
+          NeteaseEndpoint.playlistDetail => ok({
+            'playlist': {
+              'id': 5501,
+              'name': '我的歌单',
+              'trackCount': 1,
+              'tracks': [fixtureRecords.first],
+            },
+          }),
+          _ => ok({}),
+        };
+
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: ConversationPage(
+            studio: studio,
+            peer: SocialUser.parse(peer)!,
+            viewer: SocialUser.parse(viewer),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(keyed('conversation-invite-together'), findsOneWidget);
+      expect(keyed('message-invite-701'), findsOneWidget);
+      expect(keyed('message-playlist-702'), findsOneWidget);
+      expect(keyed('message-song-703'), findsOneWidget);
+      expect(keyed('message-album-704'), findsOneWidget);
+      expect(keyed('message-mv-705'), findsOneWidget);
+      // Raw invite URL must never be shown as raw text.
+      expect(find.textContaining('st.music.163.com'), findsNothing);
+
+      // Tapping join-invite joins the room directly!
+      await tapKey(tester, 'join-invite-room_live_9');
+      expect(acceptedRoom, 'room_live_9');
+      expect(studio.together.room?.id, 'room_live_9');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'Together inviteFriend sends invite and receiver detects & accepts via TogetherInviteBanner',
+    (tester) async {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      String? sentMsg;
+      var inRoom = false;
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(viewer),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': inRoom
+                ? {
+                    'inRoom': true,
+                    'status': 'CONNECTED',
+                    'roomInfo': {
+                      'roomId': 'room_inv_42',
+                      'creatorId': 21,
+                      'roomUsers': [peer, viewer],
+                    },
+                  }
+                : {'inRoom': false},
+          }),
+          NeteaseEndpoint.msgPrivate => ok({
+            'msgs': [
+              {
+                'fromUser': peer,
+                'toUser': viewer,
+                'lastMsgTime': nowMs,
+                'newMsgCount': 1,
+                'lastMsg':
+                    '{"type":6,"msg":"邀请你一起听歌 https://st.music.163.com/listen-together/share/?roomId=room_inv_42&inviterId=21"}',
+              },
+            ],
+            'more': false,
+          }),
+          NeteaseEndpoint.listentogetherRoomCheck => ok({
+            'data': {'joinable': true, 'status': 'AVAILABLE'},
+          }),
+          NeteaseEndpoint.listentogetherRoomCreate => ok({
+            'data': {
+              'roomInfo': {
+                'roomId': 'room_created_88',
+                'creatorId': 10,
+                'roomUsers': [viewer],
+              },
+            },
+          }),
+          NeteaseEndpoint.sendText => () {
+            sentMsg = '${args['msg']}';
+            return ok({});
+          }(),
+          NeteaseEndpoint.listentogetherAccept => () {
+            inRoom = true;
+            return ok({
+              'data': {
+                'roomInfo': {
+                  'roomId': 'room_inv_42',
+                  'creatorId': 21,
+                  'roomUsers': [peer, viewer],
+                },
+                'status': 'CONNECTED',
+              },
+            });
+          }(),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({'data': {}}),
+          _ => ok({}),
+        };
+
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+      await studio.together.setEnabled(true);
+      await studio.together.checkIncomingInvites();
+
+      expect(studio.together.incomingInvite?.invite.roomId, 'room_inv_42');
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: TogetherInviteBanner(studio: studio, openOnAccept: false),
+        ),
+      );
+      await tester.pump();
+      expect(keyed('together-invite-banner'), findsOneWidget);
+      await tapKey(tester, 'together-accept-invite');
+      expect(studio.together.room?.id, 'room_inv_42');
+      expect(studio.together.incomingInvite, isNull);
+
+      // Also verify inviteFriend sends the official share link.
+      final uri = await studio.together.inviteFriend(SocialUser.parse(peer)!);
+      expect(uri.host, 'st.music.163.com');
+      expect(sentMsg, contains('roomId=room_inv_42'));
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },

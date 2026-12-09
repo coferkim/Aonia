@@ -143,6 +143,9 @@ void main() {
       await tapKey(tester, 'post-song-50');
       await tester.pumpAndSettle();
       expect(backend.played, ['cloud:101']);
+      expect(keyed('detail-miniplayer'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tapKey(tester, 'open-player');
       expect(keyed('sheet-volume-track'), findsNothing);
       await tapKey(tester, 'sheet-volume');

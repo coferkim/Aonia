@@ -9,6 +9,16 @@ import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'social_widgets.dart';
 
+Future<SocialUser?> pickSocialFriend(
+  BuildContext context,
+  SocialApi api,
+  SocialUser viewer, {
+  String title = '分享给私信好友',
+}) => Navigator.push<SocialUser>(
+  context,
+  CupertinoPageRoute(builder: (_) => _Recipients(api, viewer, title: title)),
+);
+
 Future<void> shareSong(
   BuildContext context,
   StudioController studio,
@@ -21,10 +31,7 @@ Future<void> shareSong(
     studio.notifyUser('登录后可分享歌曲');
     return;
   }
-  final peer = await Navigator.push<SocialUser>(
-    context,
-    CupertinoPageRoute(builder: (_) => _Recipients(api, viewer)),
-  );
+  final peer = await pickSocialFriend(context, api, viewer);
   if (peer == null ||
       !context.mounted ||
       !await confirmFeature(
@@ -241,9 +248,10 @@ Future<void> sharePlaylist(
 }
 
 class _Recipients extends StatefulWidget {
-  const _Recipients(this.api, this.viewer);
+  const _Recipients(this.api, this.viewer, {this.title = '分享给私信好友'});
   final SocialApi api;
   final SocialUser viewer;
+  final String title;
   @override
   State<_Recipients> createState() => _RecipientsState();
 }
@@ -252,7 +260,7 @@ class _RecipientsState extends State<_Recipients> {
   bool following = false;
   @override
   Widget build(BuildContext context) => FeatureFrame(
-    name: '分享给私信好友',
+    name: widget.title,
     child: Column(
       children: [
         ModeSelector(

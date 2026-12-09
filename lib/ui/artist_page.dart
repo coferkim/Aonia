@@ -240,7 +240,7 @@ class _ArtistPageState extends State<ArtistPage> {
           detail: album.artist.isEmpty ? null : album.artist,
           onTap: () => openSocial(
             context,
-            _ArtistAlbum(studio: widget.studio, album: album),
+            AlbumPage(studio: widget.studio, album: album),
           ),
         ),
       if (loadingAlbums)
@@ -427,16 +427,16 @@ class _ArtistPageState extends State<ArtistPage> {
   );
 }
 
-class _ArtistAlbum extends StatefulWidget {
-  const _ArtistAlbum({required this.studio, required this.album});
+class AlbumPage extends StatefulWidget {
+  const AlbumPage({super.key, required this.studio, required this.album});
   final StudioController studio;
   final HeardAlbum album;
 
   @override
-  State<_ArtistAlbum> createState() => _ArtistAlbumState();
+  State<AlbumPage> createState() => _AlbumPageState();
 }
 
-class _ArtistAlbumState extends State<_ArtistAlbum> {
+class _AlbumPageState extends State<AlbumPage> {
   late Future<List<StudioTrack>> songs = _load();
   Future<List<StudioTrack>> _load() =>
       SocialApi(widget.studio.backend.runFeature).albumSongs(widget.album.id);

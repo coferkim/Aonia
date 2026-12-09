@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../api/netease.dart';
 import '../features/social.dart';
 import '../features/service.dart';
 import '../studio/controller.dart';
+import 'artist_page.dart';
+import 'cloud_art.dart';
 import 'design.dart';
 import 'feature_account.dart';
 import 'feature_layout.dart';
 import 'frosted.dart';
+import 'mv_player.dart';
 import 'social_profile.dart';
 import 'social_post.dart';
 import 'social_compose.dart';
@@ -182,10 +186,40 @@ class _MessagesPageState extends State<MessagesPage> {
                             ),
                           )
                         : mode == 0
-                        ? InboxPage(
-                            studio: widget.studio,
-                            viewer: account,
-                            embedded: true,
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ListenableBuilder(
+                                listenable: widget.studio.together,
+                                builder: (context, _) {
+                                  final hasInvite =
+                                      widget.studio.together.incomingInvite !=
+                                          null &&
+                                      widget.studio.together.room == null;
+                                  if (!hasInvite) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      side,
+                                      4,
+                                      side,
+                                      8,
+                                    ),
+                                    child: TogetherInviteBanner(
+                                      studio: widget.studio,
+                                    ),
+                                  );
+                                },
+                              ),
+                              Expanded(
+                                child: InboxPage(
+                                  studio: widget.studio,
+                                  viewer: account,
+                                  embedded: true,
+                                ),
+                              ),
+                            ],
                           )
                         : SocialFeed<SocialPost>(
                             key: ValueKey(
@@ -392,6 +426,8 @@ class _ConversationPageState extends State<ConversationPage> {
             final index = sent.indexWhere(
               (local) =>
                   local.song?.id == item.song?.id &&
+                  local.invite?.roomId == item.invite?.roomId &&
+                  local.playlist?.id == item.playlist?.id &&
                   local.text == item.text &&
                   (local.time - item.time).abs() < 120000,
             );
@@ -478,6 +514,62 @@ class _ConversationPageState extends State<ConversationPage> {
     }
   }
 
+  Future<void> _inviteTogether() async {
+    if (sending || loading || viewer == null || viewer!.id == widget.peer.id) {
+      return;
+    }
+    final ok = await confirmFeature(
+      context,
+      '邀请 ${widget.peer.name} 一起听？',
+      detail: '将自动创建一起听房间并通过私信发送邀请卡片。',
+      submit: '发送邀请',
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      sending = true;
+      sendError = null;
+    });
+    try {
+      final inviteUri = await widget.studio.together.inviteFriend(widget.peer);
+      if (!mounted) return;
+      final parsedInvite = SocialMessageInvite.parseSources([
+        inviteUri.toString(),
+      ]);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      setState(() {
+        arriving = 'sent:${DateTime.now().microsecondsSinceEpoch}';
+        timeline.insert(
+          0,
+          SocialMessage(
+            arriving!,
+            viewer!.id,
+            '',
+            now,
+            invite: parsedInvite,
+          ),
+        );
+      });
+      widget.studio.notifyUser('已向 ${widget.peer.name} 发送一起听邀请');
+      if (scroll.hasClients) {
+        if (quiet(context)) {
+          scroll.jumpTo(0);
+        } else {
+          unawaited(
+            scroll.animateTo(
+              0,
+              duration: motionTime(context, stateDuration),
+              curve: stateEase,
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) setState(() => sendError = socialError(error));
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
   @override
   void dispose() {
     draft.dispose();
@@ -494,6 +586,14 @@ class _ConversationPageState extends State<ConversationPage> {
         mainAxisSize: MainAxisSize.min,
         spacing: 6,
         children: [
+          if (viewer != null && peer.id != viewer!.id)
+            RoundTool(
+              key: const ValueKey('conversation-invite-together'),
+              label: '邀请一起听',
+              icon: CupertinoIcons.headphones,
+              color: palette(context).accent,
+              onTap: loading || sending ? null : _inviteTogether,
+            ),
           RoundTool(
             label: '刷新对话',
             icon: CupertinoIcons.refresh,
@@ -623,55 +723,74 @@ class _ConversationPageState extends State<ConversationPage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        if (message.song case final song?)
-                                          GestureDetector(
-                                            onSecondaryTapUp: (details) =>
-                                                songTools(
-                                                  context,
-                                                  widget.studio,
-                                                  song,
-                                                  details.globalPosition &
-                                                      const Size(1, 1),
-                                                ),
-                                            onLongPressStart: (details) =>
-                                                songTools(
-                                                  context,
-                                                  widget.studio,
-                                                  song,
-                                                  details.globalPosition &
-                                                      const Size(1, 1),
-                                                ),
-                                            child: ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 284,
-                                              ),
-                                              child: StudioRow(
-                                                key: ValueKey(
-                                                  'message-song-${message.id}',
-                                                ),
-                                                title: song.title,
-                                                detail: song.credit,
-                                                leading: SocialImage(
-                                                  song.art,
-                                                  size: 44,
-                                                  radius: 11,
-                                                  person: false,
-                                                ),
-                                                trailing: Icon(
-                                                  CupertinoIcons.play_fill,
-                                                  size: 15,
-                                                  color: palette(context)
-                                                      .accent,
-                                                ),
-                                                onTap: () => widget.studio
-                                                    .playInsertedNext(song),
-                                              ),
+                                        if (message.invite case final inv?)
+                                          _MessageInviteCard(
+                                            key: ValueKey(
+                                              'message-invite-${message.id}',
                                             ),
+                                            studio: widget.studio,
+                                            invite: inv,
+                                            mine: mine,
+                                            sentAtMs: message.time,
+                                          ),
+                                        if (message.song case final song?)
+                                          _MessageSongCard(
+                                            key: ValueKey(
+                                              'message-song-${message.id}',
+                                            ),
+                                            studio: widget.studio,
+                                            song: song,
+                                          ),
+                                        if (message.playlist
+                                            case final playlist?)
+                                          _MessagePlaylistCard(
+                                            key: ValueKey(
+                                              'message-playlist-${message.id}',
+                                            ),
+                                            studio: widget.studio,
+                                            playlist: playlist,
+                                          ),
+                                        if (message.album case final album?)
+                                          _MessageAlbumCard(
+                                            key: ValueKey(
+                                              'message-album-${message.id}',
+                                            ),
+                                            studio: widget.studio,
+                                            album: album,
+                                          ),
+                                        if (message.mv case final mv?)
+                                          _MessageMvCard(
+                                            key: ValueKey(
+                                              'message-mv-${message.id}',
+                                            ),
+                                            studio: widget.studio,
+                                            mv: mv,
+                                          ),
+                                        if (message.image case final img?)
+                                          _MessageImageAttachment(
+                                            key: ValueKey(
+                                              'message-image-${message.id}',
+                                            ),
+                                            url: img,
+                                          ),
+                                        if (message.card case final card?)
+                                          _MessageGeneralCard(
+                                            key: ValueKey(
+                                              'message-card-${message.id}',
+                                            ),
+                                            card: card,
                                           ),
                                         if (message.text.isNotEmpty)
-                                          CopyText(
-                                            message.text,
-                                            style: type(15),
+                                          Padding(
+                                            padding: EdgeInsets.only(
+                                              top: message.hasAttachment
+                                                  ? 8
+                                                  : 0,
+                                            ),
+                                            child: CopyText(
+                                              message.text,
+                                              style: type(15),
+                                            ),
                                           ),
                                       ],
                                     ),
@@ -808,6 +927,733 @@ class _ConversationPageState extends State<ConversationPage> {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+class _MessageCardTag extends StatelessWidget {
+  const _MessageCardTag(this.label, {this.icon});
+  final String label;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.accent.withValues(alpha: colors.dark ? .2 : .11),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11, color: colors.accent),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            label,
+            style: type(10.5, color: colors.accent, weight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MessageSongCard extends StatefulWidget {
+  const _MessageSongCard({
+    super.key,
+    required this.studio,
+    required this.song,
+  });
+  final StudioController studio;
+  final StudioTrack song;
+
+  @override
+  State<_MessageSongCard> createState() => _MessageSongCardState();
+}
+
+class _MessageSongCardState extends State<_MessageSongCard> {
+  late StudioTrack _song = widget.song;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_song.duration == Duration.zero &&
+        _song.title == '分享单曲' &&
+        !_song.isLocal) {
+      unawaited(_hydrate());
+    }
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final reply = FeatureReply(
+        await widget.studio.backend.runFeature(NeteaseEndpoint.songDetail, {
+          'ids': _song.remoteId,
+        }),
+      );
+      reply.requireSuccess();
+      final songs = reply.body is Map ? reply.body['songs'] : null;
+      if (songs is List && songs.isNotEmpty) {
+        final loaded = StudioTrack.fromCloud(songs.first);
+        if (loaded != null && mounted) {
+          setState(() => _song = loaded);
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return ListenableBuilder(
+      listenable: widget.studio,
+      builder: (context, _) {
+        final active = widget.studio.current?.id == _song.id;
+        return GestureDetector(
+          onSecondaryTapUp: (details) => songTools(
+            context,
+            widget.studio,
+            _song,
+            details.globalPosition & const Size(1, 1),
+          ),
+          onLongPressStart: (details) => songTools(
+            context,
+            widget.studio,
+            _song,
+            details.globalPosition & const Size(1, 1),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 296),
+            child: SpringTap(
+              label: '播放单曲 ${_song.title}',
+              radius: 16,
+              onTap: () => widget.studio.playInsertedNext(_song),
+              child: Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: colors.fill.withValues(alpha: colors.dark ? .46 : .52),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: active
+                        ? colors.accent.withValues(alpha: .42)
+                        : colors.line.withValues(alpha: .42),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SocialImage(_song.art, size: 46, radius: 11, person: false),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const _MessageCardTag(
+                                '单曲',
+                                icon: CupertinoIcons.music_note,
+                              ),
+                              if (_song.hasMv) ...[
+                                const SizedBox(width: 5),
+                                MvBadge(
+                                  track: _song,
+                                  compact: true,
+                                  onTap: () =>
+                                      openSongMv(context, widget.studio, _song),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _song.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(
+                              14.5,
+                              color: active ? colors.accent : colors.ink,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            _song.credit,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(12, color: colors.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Icon(
+                      active && widget.studio.playing
+                          ? CupertinoIcons.waveform
+                          : CupertinoIcons.play_fill,
+                      size: 16,
+                      color: colors.accent,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MessagePlaylistCard extends StatefulWidget {
+  const _MessagePlaylistCard({
+    super.key,
+    required this.studio,
+    required this.playlist,
+  });
+  final StudioController studio;
+  final SocialPlaylist playlist;
+
+  @override
+  State<_MessagePlaylistCard> createState() => _MessagePlaylistCardState();
+}
+
+class _MessagePlaylistCardState extends State<_MessagePlaylistCard> {
+  late SocialPlaylist _playlist = widget.playlist;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_playlist.count == 0 && _playlist.name == '分享歌单') {
+      unawaited(_hydrate());
+    }
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final reply = FeatureReply(
+        await widget.studio.backend.runFeature(NeteaseEndpoint.playlistDetail, {
+          'id': _playlist.id,
+        }),
+      );
+      reply.requireSuccess();
+      final raw = reply.body is Map ? reply.body['playlist'] : null;
+      final loaded = SocialPlaylist.parse(raw);
+      if (loaded != null && mounted) {
+        setState(() => _playlist = loaded);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final meta = [
+      if (_playlist.ownerName != null && _playlist.ownerName!.isNotEmpty)
+        _playlist.ownerName!,
+      if (_playlist.count > 0) '${_playlist.count} 首',
+    ].join(' · ');
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 296),
+      child: SpringTap(
+        label: '打开歌单 ${_playlist.name}',
+        radius: 16,
+        onTap: () => openSocial(
+          context,
+          SocialPlaylistPage(studio: widget.studio, playlist: _playlist),
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: colors.fill.withValues(alpha: colors.dark ? .46 : .52),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.line.withValues(alpha: .42)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SocialImage(_playlist.cover, size: 48, radius: 11, person: false),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _MessageCardTag(
+                      '歌单',
+                      icon: CupertinoIcons.music_note_list,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _playlist.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(14.5, weight: FontWeight.w700),
+                    ),
+                    if (meta.isNotEmpty)
+                      Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(12, color: colors.muted),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                CupertinoIcons.chevron_forward,
+                size: 14,
+                color: colors.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageAlbumCard extends StatelessWidget {
+  const _MessageAlbumCard({
+    super.key,
+    required this.studio,
+    required this.album,
+  });
+  final StudioController studio;
+  final HeardAlbum album;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 296),
+      child: SpringTap(
+        label: '打开专辑 ${album.name}',
+        radius: 16,
+        onTap: () =>
+            openSocial(context, AlbumPage(studio: studio, album: album)),
+        child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: colors.fill.withValues(alpha: colors.dark ? .46 : .52),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.line.withValues(alpha: .42)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SocialImage(album.cover, size: 48, radius: 11, person: false),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _MessageCardTag(
+                      '专辑',
+                      icon: CupertinoIcons.music_albums,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      album.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(14.5, weight: FontWeight.w700),
+                    ),
+                    if (album.artist.isNotEmpty)
+                      Text(
+                        album.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(12, color: colors.muted),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                CupertinoIcons.chevron_forward,
+                size: 14,
+                color: colors.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageMvCard extends StatelessWidget {
+  const _MessageMvCard({super.key, required this.studio, required this.mv});
+  final StudioController studio;
+  final SocialMessageMv mv;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 296),
+      child: SpringTap(
+        label: '观看 MV ${mv.name}',
+        radius: 16,
+        onTap: () => openSongMv(context, studio, mv.toTrack()),
+        child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: colors.fill.withValues(alpha: colors.dark ? .46 : .52),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.line.withValues(alpha: .42)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 68,
+                  height: 44,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      mv.cover == null
+                          ? ColoredBox(color: colors.fill)
+                          : CloudArt(
+                              mv.cover!,
+                              fit: BoxFit.cover,
+                              pixels: 240,
+                              placeholder: ColoredBox(color: colors.fill),
+                            ),
+                      ColoredBox(
+                        color: const Color(0x40000000),
+                        child: const Center(
+                          child: Icon(
+                            CupertinoIcons.play_fill,
+                            size: 16,
+                            color: white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _MessageCardTag(
+                      'MV',
+                      icon: CupertinoIcons.play_rectangle,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      mv.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(14.5, weight: FontWeight.w700),
+                    ),
+                    if (mv.artist.isNotEmpty)
+                      Text(
+                        mv.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(12, color: colors.muted),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageInviteCard extends StatefulWidget {
+  const _MessageInviteCard({
+    super.key,
+    required this.studio,
+    required this.invite,
+    required this.mine,
+    required this.sentAtMs,
+  });
+  final StudioController studio;
+  final SocialMessageInvite invite;
+  final bool mine;
+  final int sentAtMs;
+
+  @override
+  State<_MessageInviteCard> createState() => _MessageInviteCardState();
+}
+
+class _MessageInviteCardState extends State<_MessageInviteCard> {
+  bool _busy = false;
+  bool? _expired;
+
+  @override
+  void initState() {
+    super.initState();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final stale =
+        widget.sentAtMs > 0 && (nowMs - widget.sentAtMs) > 35 * 60 * 1000;
+    if (stale) {
+      _expired = true;
+    } else if (!widget.mine) {
+      unawaited(_checkStatus());
+    }
+  }
+
+  Future<void> _checkStatus() async {
+    try {
+      final reply = FeatureReply(
+        await widget.studio.backend.runFeature(
+          NeteaseEndpoint.listentogetherRoomCheck,
+          {'roomId': widget.invite.roomId},
+        ),
+      );
+      if (!reply.ok || reply.data is! Map) return;
+      final data = reply.data as Map;
+      final joinable = data['joinable'];
+      final status = '${data['status'] ?? ''}'.toUpperCase();
+      final isExpired =
+          joinable == false ||
+          const {'FULL', 'END', 'EXPIRED', 'INVALID'}.contains(status);
+      if (mounted && isExpired) {
+        setState(() => _expired = true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _join() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.studio.together.joinInvite(widget.invite);
+      if (!mounted) return;
+      widget.studio.notifyUser('已加入一起听房间');
+      await openSocial(context, TogetherPage(widget.studio));
+    } catch (error) {
+      final msg = socialError(error);
+      if (mounted) {
+        if (msg.contains('失效') || msg.contains('结束') || msg.contains('满')) {
+          setState(() => _expired = true);
+        }
+        widget.studio.notifyUser(msg);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return ListenableBuilder(
+      listenable: widget.studio.together,
+      builder: (context, _) {
+        final inThisRoom =
+            widget.studio.together.room?.id == widget.invite.roomId;
+        final expired = !inThisRoom && _expired == true;
+        final subtitle = inThisRoom
+            ? '正在一起听 · 点击查看房间'
+            : expired
+            ? '该一起听邀请已失效'
+            : widget.mine
+            ? '已向好友发送一起听邀请'
+            : widget.invite.subtitle;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 296),
+          child: Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: colors.fill.withValues(alpha: colors.dark ? .48 : .58),
+              borderRadius: BorderRadius.circular(17),
+              border: Border.all(
+                color: inThisRoom || (!expired && !widget.mine)
+                    ? colors.accent.withValues(alpha: .36)
+                    : colors.line.withValues(alpha: .42),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: expired
+                            ? colors.fill
+                            : colors.accentWash.withValues(
+                                alpha: colors.dark ? .72 : .92,
+                              ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        CupertinoIcons.headphones,
+                        size: 20,
+                        color: expired ? colors.muted : colors.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const _MessageCardTag(
+                            '一起听',
+                            icon: CupertinoIcons.headphones,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            widget.invite.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(14.5, weight: FontWeight.w700),
+                          ),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(12, color: colors.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (inThisRoom) ...[
+                  const SizedBox(height: 9),
+                  ActionPill(
+                    '查看一起听房间',
+                    icon: CupertinoIcons.headphones,
+                    primary: true,
+                    onTap: () =>
+                        openSocial(context, TogetherPage(widget.studio)),
+                  ),
+                ] else if (!widget.mine) ...[
+                  const SizedBox(height: 9),
+                  ActionPill(
+                    _busy
+                        ? '加入中…'
+                        : expired
+                        ? '邀请已失效'
+                        : '加入一起听',
+                    key: ValueKey('join-invite-${widget.invite.roomId}'),
+                    icon: CupertinoIcons.headphones,
+                    primary: !expired,
+                    onTap: _busy || expired ? null : _join,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MessageImageAttachment extends StatelessWidget {
+  const _MessageImageAttachment({super.key, required this.url});
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return SpringTap(
+      label: '查看大图',
+      radius: 14,
+      onTap: () => openSocial(context, PhotoPage(url)),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 220, maxHeight: 220),
+          child: CloudArt(
+            url,
+            fit: BoxFit.cover,
+            pixels: 640,
+            placeholder: ColoredBox(
+              color: colors.fill,
+              child: SizedBox(
+                width: 160,
+                height: 120,
+                child: Center(
+                  child: Icon(CupertinoIcons.photo, color: colors.muted),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageGeneralCard extends StatelessWidget {
+  const _MessageGeneralCard({super.key, required this.card});
+  final SocialMessageCard card;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 296),
+      child: Container(
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: colors.fill.withValues(alpha: colors.dark ? .46 : .52),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: colors.line.withValues(alpha: .42)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (card.cover != null) ...[
+              SocialImage(card.cover, size: 46, radius: 10, person: false),
+              const SizedBox(width: 10),
+            ],
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (card.tag.isNotEmpty) ...[
+                    _MessageCardTag(card.tag),
+                    const SizedBox(height: 4),
+                  ],
+                  Text(
+                    card.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: type(14, weight: FontWeight.w700),
+                  ),
+                  if (card.subtitle.isNotEmpty)
+                    Text(
+                      card.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(12, color: colors.muted),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

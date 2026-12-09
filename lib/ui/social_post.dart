@@ -184,7 +184,7 @@ class PostRow extends StatelessWidget {
                               hint: false,
                               radius: 16,
                               onTap: () =>
-                                  openSocial(context, _PhotoPage(image)),
+                                  openSocial(context, PhotoPage(image)),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(16),
                                 child: SizedBox(
@@ -314,8 +314,6 @@ class _EventPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FeatureFrame(
     name: '动态详情',
-    player: studio,
-    dockedPlayer: true,
     child: CommentDiscussion.event(
       studio: studio,
       post: post,
@@ -352,8 +350,8 @@ class _Photo extends StatelessWidget {
   }
 }
 
-class _PhotoPage extends StatelessWidget {
-  const _PhotoPage(this.url);
+class PhotoPage extends StatelessWidget {
+  const PhotoPage(this.url, {super.key});
   final String url;
   @override
   Widget build(BuildContext context) => ColoredBox(

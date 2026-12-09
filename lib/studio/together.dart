@@ -154,19 +154,28 @@ class TogetherRoom {
   );
 
   static ({String room, String inviter})? parseInvite(String text) {
-    final uri = Uri.tryParse(text.trim());
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host != 'st.music.163.com' ||
-        uri.path.replaceFirst(RegExp(r'/$'), '') != '/listen-together/share') {
-      return null;
-    }
-    final room = uri.queryParameters['roomId'],
-        inviter = socialId(uri.queryParameters['inviterId']);
-    return validRoom(room) && inviter != null
-        ? (room: room!, inviter: inviter)
-        : null;
+    final parsed = SocialMessageInvite.parseSources([text]);
+    if (parsed == null) return null;
+    return (room: parsed.roomId, inviter: parsed.inviterId);
   }
+}
+
+class TogetherIncomingInvite {
+  const TogetherIncomingInvite({
+    required this.sender,
+    required this.invite,
+    required this.receivedAtMs,
+  });
+
+  final SocialUser sender;
+  final SocialMessageInvite invite;
+  final int receivedAtMs;
+
+  bool sameAs(TogetherIncomingInvite? other) =>
+      other != null &&
+      sender.id == other.sender.id &&
+      invite.roomId == other.invite.roomId &&
+      invite.inviterId == other.invite.inviterId;
 }
 
 class Together extends ChangeNotifier {
@@ -185,8 +194,11 @@ class Together extends ChangeNotifier {
   bool? _playing;
   TogetherRoom? room;
   TogetherSummary? lastSummary;
+  TogetherIncomingInvite? incomingInvite;
   final Map<String, ({int totalSeconds, int totalSongs})> _partnerStats = {};
   final Set<String> _sessionSongs = {};
+  final Set<String> _dismissedInvites = {};
+  Future<void>? _inviteCheck;
 
   bool get allowAutomaticAdvance =>
       room?.creator == null || owner == room?.creator;
@@ -226,7 +238,7 @@ class Together extends ChangeNotifier {
   ({String song, bool playing, int? progress, int? stamp})? _lastRemote;
   ({String song, bool playing, int progress, int at})? _localChange;
   int _observedAt = 0;
-  Timer? _playTimer, _heartbeatTimer, _roomTimer, _reconnectTimer;
+  Timer? _playTimer, _heartbeatTimer, _roomTimer, _reconnectTimer, _inviteTimer;
   Future<void>? _playPoll;
   Future<void> _commands = Future.value();
   Future<void>? _restore;
@@ -308,13 +320,28 @@ class Together extends ChangeNotifier {
   void _scheduleReconnect() {
     if (!enabled || closed || _reconnectTimer != null) return;
     _reconnecting = true;
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (!enabled || closed) {
         _cancelReconnect();
         return;
       }
       unawaited(reconnectIfEnabled());
     });
+  }
+
+  void _syncInviteWatcher() {
+    if (enabled && !closed && owner != null && room == null) {
+      _inviteTimer ??= Timer.periodic(
+        const Duration(seconds: 8),
+        (_) => unawaited(checkIncomingInvites()),
+      );
+    } else {
+      _inviteTimer?.cancel();
+      _inviteTimer = null;
+      if (room != null && incomingInvite != null) {
+        incomingInvite = null;
+      }
+    }
   }
 
   void _cancelReconnect() {
@@ -329,6 +356,7 @@ class Together extends ChangeNotifier {
     final token = ++epoch;
     _cancelReconnect();
     _installRoom(null);
+    incomingInvite = null;
     owner = null;
     error = null;
     _emit();
@@ -389,6 +417,7 @@ class Together extends ChangeNotifier {
     final token = ++epoch;
     _cancelReconnect();
     _installRoom(null);
+    incomingInvite = null;
     error = null;
     _emit();
     await _preference?.write(utf8.encode(value ? 'on' : 'off'));
@@ -431,7 +460,7 @@ class Together extends ChangeNotifier {
     if (wasInRoom != (next != null)) studio.roomSpeedChanged();
     if (next != null) {
       _playTimer ??= Timer.periodic(
-        const Duration(seconds: 2),
+        const Duration(milliseconds: 800),
         (_) => _background(_pollRoomState),
       );
       _heartbeatTimer ??= Timer.periodic(
@@ -439,10 +468,11 @@ class Together extends ChangeNotifier {
         (_) => _background(_heartbeat),
       );
       _roomTimer ??= Timer.periodic(
-        const Duration(seconds: 16),
+        const Duration(seconds: 8),
         (_) => _background(refresh),
       );
     }
+    _syncInviteWatcher();
   }
 
   void _background(Future<void> Function() work) {
@@ -481,6 +511,8 @@ class Together extends ChangeNotifier {
     if (changed) _emit();
     if (next == null) {
       _syncError(null);
+      _syncInviteWatcher();
+      unawaited(checkIncomingInvites());
       return;
     }
     if (isNewRoom || hadError) {
@@ -499,6 +531,133 @@ class Together extends ChangeNotifier {
     await _pollRoomState(forceSync: _forceNextSync);
     if (active() && error != null && !hadError) return;
     if (active()) _cancelReconnect();
+  }
+
+  Future<bool> checkRoomJoinable(String roomId) async {
+    if (!validRoom(roomId)) return false;
+    try {
+      final data = await _call(NeteaseEndpoint.listentogetherRoomCheck, {
+        'roomId': roomId,
+      });
+      if (data['joinable'] is bool) return data['joinable'] as bool;
+      final status = '${data['status'] ?? ''}'.toUpperCase();
+      return status == 'AVAILABLE';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Scans recent private-message threads for an active Listen Together invite
+  /// sent by a friend (supports both Aonia invite links and official NetEase
+  /// `type: 23` `generalMsg` invite cards). Only runs when not already in a room.
+  Future<void> checkIncomingInvites() {
+    if (_inviteCheck case final pending?) return pending;
+    final token = epoch, uid = owner;
+    if (!_active(token) || uid == null || room != null) {
+      return Future.value();
+    }
+    final task = () async {
+      try {
+        final page = await SocialApi(studio.backend.runFeature).inbox(uid, 0);
+        if (!_active(token) || room != null) return;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final candidates = <SocialThread>[];
+        for (final thread in page.items) {
+          final inv = thread.lastInvite;
+          if (inv == null) continue;
+          if (thread.lastSender == uid || inv.inviterId == uid) continue;
+          if (_dismissedInvites.contains(inv.roomId)) continue;
+          if (thread.lastTime > 0 &&
+              (nowMs - thread.lastTime).abs() > 30 * 60 * 1000) {
+            continue;
+          }
+          candidates.add(thread);
+          if (candidates.length >= 3) break;
+        }
+        TogetherIncomingInvite? found;
+        for (final thread in candidates) {
+          final inv = thread.lastInvite!;
+          if (await checkRoomJoinable(inv.roomId)) {
+            if (!_active(token) || room != null) return;
+            found = TogetherIncomingInvite(
+              sender: thread.peer,
+              invite: inv,
+              receivedAtMs: thread.lastTime > 0 ? thread.lastTime : nowMs,
+            );
+            break;
+          }
+        }
+        if (!_active(token) || room != null) return;
+        final changed =
+            (found == null) != (incomingInvite == null) ||
+            (found != null && !found.sameAs(incomingInvite));
+        if (changed) {
+          incomingInvite = found;
+          _emit();
+        }
+      } catch (_) {
+        // Non-fatal: inbox lookup must not interrupt normal Together operation.
+      }
+    }();
+    late final Future<void> pending;
+    pending = task.whenComplete(() {
+      if (identical(_inviteCheck, pending)) _inviteCheck = null;
+    });
+    return _inviteCheck = pending;
+  }
+
+  void dismissIncomingInvite(String roomId) {
+    _dismissedInvites.add(roomId);
+    if (incomingInvite?.invite.roomId == roomId) {
+      incomingInvite = null;
+      _emit();
+    }
+  }
+
+  Future<void> acceptIncomingInvite(TogetherIncomingInvite pending) async {
+    _dismissedInvites.add(pending.invite.roomId);
+    if (incomingInvite?.invite.roomId == pending.invite.roomId) {
+      incomingInvite = null;
+      _emit();
+    }
+    await joinInvite(pending.invite);
+  }
+
+  /// Enables Together if needed and joins the invited room in one step.
+  Future<void> joinInvite(SocialMessageInvite invite) async {
+    if (!enabled) {
+      await setEnabled(true);
+    } else if (owner == null) {
+      await start();
+    }
+    if (room?.id == invite.roomId) return;
+    await createOrJoin(invite.shareUri.toString());
+  }
+
+  /// Creates a room if needed and sends an official Listen Together invite to
+  /// [friend] via private message.
+  Future<Uri> inviteFriend(SocialUser friend) async {
+    if (!enabled) {
+      await setEnabled(true);
+    } else if (owner == null) {
+      await start();
+    }
+    final uid = owner;
+    if (uid == null) throw const FeatureFailure('请先登录后再邀请好友');
+    if (friend.id == uid) throw const FeatureFailure('不能邀请自己一起听');
+    if (room == null) {
+      await createOrJoin();
+    }
+    final activeRoom = room;
+    if (activeRoom == null) throw const FeatureFailure('未能创建一起听房间');
+    final song = studio.current;
+    final songId = song != null && !song.isLocal ? song.remoteId : null;
+    final inviteUri = activeRoom.invite(uid, songId);
+    await SocialApi(
+      studio.backend.runFeature,
+    ).send(friend.id, '邀请你一起听歌 $inviteUri');
+    playbackChanged(force: true);
+    return inviteUri;
   }
 
   Future<void> createOrJoin([String? invitation]) async {
@@ -897,7 +1056,7 @@ class Together extends ChangeNotifier {
           (snapshot.progress! - local.progress - (local.playing ? elapsed : 0))
                   .abs() <
               2000;
-      if (!confirmed && elapsed < 3500) return;
+      if (!confirmed && elapsed < 2200) return;
       _localChange = null;
     }
     final isNewSnapshot = old != snapshot;
@@ -977,6 +1136,7 @@ class Together extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _roomTimer?.cancel();
     _reconnectTimer?.cancel();
+    _inviteTimer?.cancel();
     _clock.stop();
     super.dispose();
   }

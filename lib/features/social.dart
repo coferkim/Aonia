@@ -179,59 +179,536 @@ class SocialComment {
   }
 }
 
+bool _validRoomToken(dynamic value) =>
+    value != null && RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch('$value');
+
+bool _trustedNeteaseUri(Uri uri) {
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme == 'orpheus') return true;
+  if (scheme != 'https' && scheme != 'http') return false;
+  final host = uri.host.toLowerCase();
+  return host == 'music.163.com' || host.endsWith('.music.163.com');
+}
+
+String _decodeSafely(String value) {
+  try {
+    return Uri.decodeComponent(value);
+  } catch (_) {
+    return value;
+  }
+}
+
+final _neteaseLinkPattern = RegExp(
+  r'''(?:https?://(?:[a-z0-9-]+\.)*music\.163\.com|orpheus://)[^\s<>"'\u3000\uFF0C\u3002]+''',
+  caseSensitive: false,
+);
+
+/// Extracts and unpacks trusted NetEase deep links (including single- and
+/// double-URL-encoded `orpheus://open?url1=...` wrappers).
+List<Uri> _expandNeteaseUris(Iterable<String?> sources) {
+  final queue = <String>[];
+  final seen = <String>{};
+  void enqueue(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || queue.length >= 24) return;
+    if (seen.add(trimmed)) queue.add(trimmed);
+  }
+
+  for (final raw in sources) {
+    if (raw == null) continue;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    enqueue(trimmed);
+    for (final match in _neteaseLinkPattern.allMatches(trimmed)) {
+      enqueue(match.group(0)!);
+    }
+  }
+
+  final out = <Uri>[];
+  for (var i = 0; i < queue.length && i < 24; i++) {
+    final current = queue[i];
+    final uri = Uri.tryParse(current);
+    if (uri == null || !_trustedNeteaseUri(uri)) {
+      final decoded = _decodeSafely(current);
+      if (decoded != current) enqueue(decoded);
+      continue;
+    }
+    out.add(uri);
+    for (final key in const [
+      'url1',
+      'url2',
+      'url',
+      'scheme',
+      'targetUrl',
+      'redirectUrl',
+    ]) {
+      final nested = uri.queryParameters[key];
+      if (nested == null || nested.trim().isEmpty) continue;
+      enqueue(nested);
+      final once = _decodeSafely(nested);
+      enqueue(once);
+      final twice = _decodeSafely(once);
+      enqueue(twice);
+    }
+    if (uri.fragment.isNotEmpty) {
+      final frag = uri.fragment.startsWith('/')
+          ? uri.fragment
+          : '/${uri.fragment}';
+      enqueue('https://music.163.com$frag');
+    }
+  }
+  return out;
+}
+
+class SocialMessageInvite {
+  const SocialMessageInvite({
+    required this.roomId,
+    required this.inviterId,
+    this.songId,
+    this.title = '一起听邀请',
+    this.subtitle = '邀请你一起听歌',
+    this.cover,
+  });
+
+  final String roomId;
+  final String inviterId;
+  final String? songId;
+  final String title;
+  final String subtitle;
+  final String? cover;
+
+  Uri get shareUri => Uri.https('st.music.163.com', '/listen-together/share/', {
+    'roomId': roomId,
+    'inviterId': inviterId,
+    'songId': ?songId,
+  });
+
+  static SocialMessageInvite? parseSources(
+    Iterable<String?> sources, {
+    String? title,
+    String? subtitle,
+    String? cover,
+  }) {
+    for (final uri in _expandNeteaseUris(sources)) {
+      final full = '${uri.host}${uri.path}'.toLowerCase();
+      final isTogether =
+          full.contains('listen-together') || full.contains('listentogether');
+      if (!isTogether) continue;
+      final room =
+          uri.queryParameters['roomId'] ?? uri.queryParameters['room_id'];
+      final inviter = socialId(
+        uri.queryParameters['inviterId'] ??
+            uri.queryParameters['inviter_id'] ??
+            uri.queryParameters['creatorId'] ??
+            uri.queryParameters['uid'],
+      );
+      if (_validRoomToken(room) && inviter != null) {
+        final song = socialId(
+          uri.queryParameters['songId'] ?? uri.queryParameters['song_id'],
+        );
+        final cleanTitle = _text(title);
+        final cleanSub = _text(subtitle);
+        return SocialMessageInvite(
+          roomId: room!,
+          inviterId: inviter,
+          songId: song,
+          title: cleanTitle.isEmpty ? '一起听邀请' : cleanTitle,
+          subtitle: cleanSub.isEmpty ? '邀请你同步听歌' : cleanSub,
+          cover: cover,
+        );
+      }
+    }
+    return null;
+  }
+}
+
+class SocialMessageMv {
+  const SocialMessageMv({
+    required this.id,
+    required this.name,
+    this.artist = '',
+    this.cover,
+  });
+
+  final String id;
+  final String name;
+  final String artist;
+  final String? cover;
+
+  StudioTrack toTrack() => StudioTrack(
+    id: 'cloud:mv:$id',
+    title: name.isEmpty ? 'MV' : name,
+    artist: artist.isEmpty ? '网易云音乐' : artist,
+    album: '',
+    duration: Duration.zero,
+    mvId: id,
+    art: cover,
+  );
+
+  static SocialMessageMv? parse(dynamic raw) {
+    final item = _map(raw);
+    final id = socialId(item['id'] ?? item['mvId']);
+    if (id == null) return null;
+    final artists = _list(item['artists'])
+        .whereType<Map>()
+        .map((a) => _text(a['name']))
+        .where((part) => part.isNotEmpty)
+        .join(' / ');
+    final artist = _text(item['artistName']).isNotEmpty
+        ? _text(item['artistName'])
+        : _text(_map(item['artist'])['name']).isNotEmpty
+        ? _text(_map(item['artist'])['name'])
+        : artists;
+    return SocialMessageMv(
+      id: id,
+      name: _text(item['name']).isEmpty ? '分享的 MV' : _text(item['name']),
+      artist: artist,
+      cover: cloudImage([
+        item['imgurl16v9'],
+        item['imgurl'],
+        item['cover'],
+        item['picUrl'],
+      ]),
+    );
+  }
+}
+
+class SocialMessageCard {
+  const SocialMessageCard({
+    required this.title,
+    this.subtitle = '',
+    this.cover,
+    this.url,
+    this.tag = '',
+  });
+
+  final String title;
+  final String subtitle;
+  final String? cover;
+  final String? url;
+  final String tag;
+}
+
+({String kind, String id})? _extractNeteaseResource(Iterable<String?> sources) {
+  for (final uri in _expandNeteaseUris(sources)) {
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (scheme == 'orpheus') {
+      if (const {'song', 'playlist', 'album', 'mv'}.contains(host)) {
+        final id = socialId(
+          (segments.isNotEmpty ? segments.first : null) ??
+              uri.queryParameters['id'],
+        );
+        if (id != null) return (kind: host, id: id);
+      }
+      for (var i = 0; i < segments.length; i++) {
+        final seg = segments[i].toLowerCase();
+        if (const {'song', 'playlist', 'album', 'mv'}.contains(seg)) {
+          final id = socialId(
+            (i + 1 < segments.length ? segments[i + 1] : null) ??
+                uri.queryParameters['id'],
+          );
+          if (id != null) return (kind: seg, id: id);
+        }
+      }
+    } else {
+      for (var i = 0; i < segments.length; i++) {
+        final seg = segments[i].toLowerCase();
+        if (const {'song', 'playlist', 'album', 'mv'}.contains(seg)) {
+          final id = socialId(
+            uri.queryParameters['id'] ??
+                (i + 1 < segments.length ? segments[i + 1] : null),
+          );
+          if (id != null) return (kind: seg, id: id);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+String _stripMatchedLink(String text) {
+  return text
+      .replaceAll(_neteaseLinkPattern, '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
 String messagePreview(dynamic raw) {
   dynamic payload = raw;
   if (raw is String) {
     try {
       payload = jsonDecode(raw);
     } on FormatException {
-      return raw.trim();
+      final trimmed = raw.trim();
+      if (SocialMessageInvite.parseSources([trimmed]) != null) {
+        return '[一起听邀请]';
+      }
+      return trimmed;
     }
   }
-  if (payload is String) return payload.trim();
+  if (payload is String) {
+    final trimmed = payload.trim();
+    if (SocialMessageInvite.parseSources([trimmed]) != null) {
+      return '[一起听邀请]';
+    }
+    return trimmed;
+  }
   final item = _map(payload), text = _text(item['msg'] ?? item['text']);
+  final general = _map(item['generalMsg']);
+  final promo = _map(item['promotionUrl']);
+  if (SocialMessageInvite.parseSources([
+        general['nativeUrl']?.toString(),
+        general['webUrl']?.toString(),
+        promo['url']?.toString(),
+        text,
+      ]) !=
+      null) {
+    return '[一起听邀请]';
+  }
   if (text.isNotEmpty) return text;
   if (item['song'] is Map) return '分享单曲 · ${_text(item['song']['name'])}';
   if (item['playlist'] is Map) {
     return '分享歌单 · ${_text(item['playlist']['name'])}';
   }
+  if (item['album'] is Map) return '分享专辑 · ${_text(item['album']['name'])}';
+  if (item['mv'] is Map) return '分享MV · ${_text(item['mv']['name'])}';
+  if (general.isNotEmpty) {
+    final gTitle = _text(general['title']);
+    final gTag = _text(general['tag']);
+    if (gTitle.isNotEmpty) {
+      return gTag.isNotEmpty ? '[$gTag] $gTitle' : gTitle;
+    }
+  }
   return item['picInfo'] != null || item['picUrl'] != null ? '[图片]' : '[消息]';
 }
 
 class SocialMessage {
-  const SocialMessage(this.id, this.sender, this.text, this.time, {this.song});
+  const SocialMessage(
+    this.id,
+    this.sender,
+    this.text,
+    this.time, {
+    this.song,
+    this.playlist,
+    this.album,
+    this.mv,
+    this.invite,
+    this.image,
+    this.card,
+  });
   final String id, sender, text;
   final int time;
   final StudioTrack? song;
+  final SocialPlaylist? playlist;
+  final HeardAlbum? album;
+  final SocialMessageMv? mv;
+  final SocialMessageInvite? invite;
+  final String? image;
+  final SocialMessageCard? card;
+
+  bool get hasAttachment =>
+      song != null ||
+      playlist != null ||
+      album != null ||
+      mv != null ||
+      invite != null ||
+      image != null ||
+      card != null;
+
   static SocialMessage? parse(dynamic raw) {
     final item = _map(raw),
         sender = socialId(
           _map(item['fromUser'])['userId'] ?? item['fromUserId'],
         );
     if (sender == null || item['msg'] == null) return null;
-    final payload = _payload(item['msg']),
-        song = StudioTrack.fromCloud(payload['song']);
-    final time = _integer(item['time']),
-        text = song == null
-            ? messagePreview(item['msg'])
-            : _text(payload['msg'] ?? payload['text']);
+    final payload = _payload(item['msg']);
+    final general = _map(payload['generalMsg']);
+    final promo = _map(payload['promotionUrl']);
+    final rawText = payload.isNotEmpty
+        ? _text(payload['msg'] ?? payload['text'])
+        : (item['msg'] is String ? _text(item['msg']) : '');
+    final generalCover = cloudImage([
+      general['cover'],
+      promo['coverUrl'],
+      promo['picUrl'],
+    ]);
+    final generalTitle = _text(general['title']).isNotEmpty
+        ? _text(general['title'])
+        : _text(promo['title']);
+    final generalSubtitle = _text(general['subTitle']).isNotEmpty
+        ? _text(general['subTitle'])
+        : _text(general['subTag']);
+    final urlSources = <String?>[
+      general['nativeUrl']?.toString(),
+      general['webUrl']?.toString(),
+      promo['url']?.toString(),
+      rawText,
+    ];
+
+    var song = StudioTrack.fromCloud(payload['song']);
+    var playlist = SocialPlaylist.parse(payload['playlist']);
+    var album = payload['album'] is Map
+        ? HeardAlbum.parse(payload['album'])
+        : null;
+    var mv = SocialMessageMv.parse(payload['mv']);
+    final image = cloudImage([
+      _map(payload['picInfo'])['picUrl'],
+      payload['picUrl'],
+    ]);
+    final invite = SocialMessageInvite.parseSources(
+      urlSources,
+      title: generalTitle,
+      subtitle: generalSubtitle,
+      cover: generalCover,
+    );
+    SocialMessageCard? card;
+
+    if (song == null &&
+        playlist == null &&
+        album == null &&
+        mv == null &&
+        invite == null) {
+      final linked = _extractNeteaseResource(urlSources);
+      if (linked != null) {
+        switch (linked.kind) {
+          case 'song':
+            song = StudioTrack(
+              id: 'cloud:${linked.id}',
+              title: generalTitle.isEmpty ? '分享单曲' : generalTitle,
+              artist: generalSubtitle.isEmpty ? '点击播放' : generalSubtitle,
+              album: '',
+              duration: Duration.zero,
+              art: generalCover,
+            );
+          case 'playlist':
+            playlist = SocialPlaylist(
+              linked.id,
+              generalTitle.isEmpty ? '分享歌单' : generalTitle,
+              generalCover,
+              0,
+              ownerName: generalSubtitle.replaceFirst(RegExp(r'^by\s+'), ''),
+            );
+          case 'album':
+            album = HeardAlbum(
+              linked.id,
+              generalTitle.isEmpty ? '分享专辑' : generalTitle,
+              generalSubtitle,
+              generalCover,
+            );
+          case 'mv':
+            mv = SocialMessageMv(
+              id: linked.id,
+              name: generalTitle.isEmpty ? '分享 MV' : generalTitle,
+              artist: generalSubtitle,
+              cover: generalCover,
+            );
+        }
+      } else if (generalTitle.isNotEmpty) {
+        final rawUrl = _text(general['webUrl']).isNotEmpty
+            ? _text(general['webUrl'])
+            : _text(promo['url']);
+        card = SocialMessageCard(
+          title: generalTitle,
+          subtitle: generalSubtitle,
+          cover: generalCover,
+          url: rawUrl.isEmpty ? null : rawUrl,
+          tag: _text(general['tag']),
+        );
+      }
+    }
+
+    final hasRich =
+        song != null ||
+        playlist != null ||
+        album != null ||
+        mv != null ||
+        invite != null ||
+        image != null ||
+        card != null;
+
+    var text = hasRich ? rawText : messagePreview(item['msg']);
+    if (invite != null) {
+      final stripped = _stripMatchedLink(text);
+      text =
+          stripped.isEmpty ||
+              stripped == '邀请你一起听歌' ||
+              stripped == '邀请你一起听'
+          ? ''
+          : stripped;
+    } else if (playlist != null) {
+      final stripped = _stripMatchedLink(text);
+      if (stripped.isEmpty ||
+          stripped == '分享歌单' ||
+          stripped == '分享歌单「${playlist.name}」') {
+        text = '';
+      } else {
+        text = stripped;
+      }
+    } else if (song != null) {
+      final stripped = _stripMatchedLink(text);
+      if (stripped == '分享单曲' || stripped == '分享单曲「${song.title}」') {
+        text = '';
+      } else {
+        text = stripped;
+      }
+    } else if (album != null || mv != null) {
+      text = _stripMatchedLink(text);
+    } else if (image != null && text == '[图片]') {
+      text = '';
+    }
+
+    final time = _integer(item['time']);
+    final suffix = song != null
+        ? ':${song.id}'
+        : playlist != null
+        ? ':pl:${playlist.id}'
+        : album != null
+        ? ':al:${album.id}'
+        : mv != null
+        ? ':mv:${mv.id}'
+        : invite != null
+        ? ':inv:${invite.roomId}'
+        : image != null
+        ? ':img:$image'
+        : card != null
+        ? ':card:${card.title}'
+        : '';
     return SocialMessage(
       socialId(item['id'] ?? item['msgId'] ?? item['msg_id']) ??
-          '$sender:$time:$text${song == null ? '' : ':${song.id}'}',
+          '$sender:$time:$text$suffix',
       sender,
       text,
       time,
       song: song,
+      playlist: playlist,
+      album: album,
+      mv: mv,
+      invite: invite,
+      image: image,
+      card: card,
     );
   }
 }
 
 class SocialThread {
-  const SocialThread(this.peer, this.preview, this.unread, [this.stamp = '']);
+  const SocialThread(
+    this.peer,
+    this.preview,
+    this.unread, [
+    this.stamp = '',
+    this.lastTime = 0,
+    this.lastSender,
+    this.lastInvite,
+  ]);
   final SocialUser peer;
   final String preview;
   final int unread;
   final String stamp;
+  final int lastTime;
+  final String? lastSender;
+  final SocialMessageInvite? lastInvite;
 }
 
 class SocialPage<T> {
@@ -661,12 +1138,32 @@ class SocialApi {
           to = SocialUser.parse(entry['toUser']);
       final peer = from?.id == viewer ? to : from;
       if (peer != null && peer.id != viewer) {
+        final lastPayload = _payload(entry['lastMsg']);
+        final lastGeneral = _map(lastPayload['generalMsg']);
+        final lastPromo = _map(lastPayload['promotionUrl']);
+        final lastRawText = lastPayload.isNotEmpty
+            ? _text(lastPayload['msg'] ?? lastPayload['text'])
+            : (entry['lastMsg'] is String ? _text(entry['lastMsg']) : '');
+        final lastInvite = SocialMessageInvite.parseSources(
+          [
+            lastGeneral['nativeUrl']?.toString(),
+            lastGeneral['webUrl']?.toString(),
+            lastPromo['url']?.toString(),
+            lastRawText,
+          ],
+          title: _text(lastGeneral['title']),
+          subtitle: _text(lastGeneral['subTitle']),
+          cover: cloudImage([lastGeneral['cover']]),
+        );
         items.add(
           SocialThread(
             peer,
             messagePreview(entry['lastMsg']),
             _integer(entry['newMsgCount']),
             '${entry['lastMsgTime'] ?? entry['time'] ?? ''}:${entry['lastMsgId'] ?? ''}:${entry['lastMsg']}',
+            _integer(entry['lastMsgTime'] ?? entry['time']),
+            from?.id,
+            lastInvite,
           ),
         );
       }

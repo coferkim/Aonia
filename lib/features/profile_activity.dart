@@ -234,15 +234,25 @@ class HeardAlbum {
   final String? cover;
   static HeardAlbum? parse(dynamic raw) {
     final item = _map(raw),
-        album = _map(item['data']),
+        nested = _map(item['data']),
+        album = nested.isNotEmpty ? nested : item,
         id = socialId(album['id'] ?? item['resourceId']);
     final name = _text(album['name']);
     if (id == null || name.isEmpty) return null;
+    final primaryArtist = _text(_map(album['artist'])['name']);
+    final artistList = _list(album['artists'])
+        .whereType<Map>()
+        .map((entry) => _text(entry['name']))
+        .where((part) => part.isNotEmpty)
+        .join(' / ');
     return HeardAlbum(
       id,
       name,
-      _text(_map(album['artist'])['name']),
-      officialImage(album['picUrl']),
+      primaryArtist.isNotEmpty ? primaryArtist : artistList,
+      cloudImage(
+        [album['picUrl'], album['blurPicUrl'], album['cover']],
+        [album['picId_str'], album['picId']],
+      ),
     );
   }
 }
