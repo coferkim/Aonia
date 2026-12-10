@@ -15,72 +15,51 @@ import 'package:flutter/rendering.dart'
 import '../studio/controller.dart';
 import '../studio/lyrics.dart';
 import 'design.dart';
-import 'player_ambience.dart';
 
 part 'lyric_scroll.dart';
 
+/// Apple Music (AMLL) 排版密度：字号、行高 1.24（AMLL line-height 1.2 的
+/// CJK 安全近似）、行内边距约为 .4em。
 enum LyricDensity {
-  standard(28, 1.4, 10),
-  compact(23, 1.22, 6),
-  landscape(26, 1.3, 10.5),
-  spacious(35, 1.4, 20);
+  standard(30, 1.24, 12),
+  compact(24, 1.24, 9),
+  landscape(26, 1.24, 10.5),
+  spacious(40, 1.24, 16);
 
   const LyricDensity(this.fontSize, this.leading, this.padding);
   final double fontSize, leading, padding;
 }
 
+/// Apple Music (AMLL) 歌词阴影：柔和的深色投影（text-shadow:
+/// 0 2px 8px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.2)），保证模糊封面
+/// 与深色背景下的可读性；浅色与高对比主题下不投影，保持画面干净。
 List<Shadow> lyricHalo(
   StudioPalette colors,
   double fontSize, {
   bool active = true,
   bool compact = false,
 }) {
-  final on = active && !colors.high;
-  if (compact) {
-    return on
-        ? [
-            Shadow(
-              color: colors.accent.withValues(alpha: colors.dark ? .70 : .52),
-              blurRadius: 8,
-            ),
-            Shadow(
-              color: colors.accent.withValues(alpha: colors.dark ? .46 : .34),
-              blurRadius: 20,
-            ),
-          ]
-        : const [];
-  }
+  if (colors.high || !colors.dark) return const [];
+  final small = compact;
   return [
     Shadow(
-      color: colors.accent.withValues(
-        alpha: on ? (colors.dark ? .76 : .58) : 0,
-      ),
-      blurRadius: 8,
+      color: const Color(0x4D000000),
+      blurRadius: small ? 6 : 8,
+      offset: Offset(0, small ? 1.5 : 2),
     ),
     Shadow(
-      color: colors.accent.withValues(
-        alpha: on ? (colors.dark ? .54 : .40) : 0,
-      ),
-      blurRadius: 20,
-    ),
-    Shadow(
-      color: colors.accent.withValues(
-        alpha: on ? (colors.dark ? .34 : .24) : 0,
-      ),
-      blurRadius: 38,
+      color: const Color(0x33000000),
+      blurRadius: small ? 16 : 24,
+      offset: Offset(0, small ? 6 : 8),
     ),
   ];
 }
 
+/// AMLL 翻译行阴影：主行阴影的弱化版，单独跟随翻译文字。
 List<Shadow> lyricTranslationHalo(StudioPalette colors, {bool active = true}) {
-  final on = active && !colors.high;
-  return [
-    Shadow(
-      color: colors.accent.withValues(
-        alpha: on ? (colors.dark ? .30 : .20) : 0,
-      ),
-      blurRadius: 12,
-    ),
+  if (colors.high || !colors.dark) return const [];
+  return const [
+    Shadow(color: Color(0x47000000), blurRadius: 10, offset: Offset(0, 3)),
   ];
 }
 
@@ -297,10 +276,12 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
       if (!mounted || serial != revision || !scroll.hasClients) return;
       final map = geometry;
       if (map == null || !scroll.position.hasContentDimensions) return;
-      final target =
-          leadSpace +
-          map.starts[index] -
-          (viewport.height - map.extent(index)) * .45;
+      // 目标位置取整：停稳在整像素上，模糊图层的栅格化结果每帧一致，
+      // 不会因亚像素定位产生持续闪烁/抖动。
+      final target = (leadSpace +
+              map.starts[index] -
+              (viewport.height - map.extent(index)) * .45)
+          .roundToDouble();
       scroll.follow(target, animate: animate && !quiet(context));
     });
   }
@@ -327,26 +308,19 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     final compact = density == LyricDensity.compact;
     final bilingual =
         widget.showTranslation && hasChineseTranslation(widget.lines);
-    final emphasisInk = Color.lerp(
-      colors.lyricInk,
-      colors.ink,
-      colors.dark ? .10 : .19,
-    )!;
+    // Apple Music (AMLL) 配色：所有行共用同一主色，层次由景深模糊
+    // （2px 起、上限 5px）与 0.97/1.0 的缩放区分；高对比模式保留明暗双色。
+    final activeInk = colors.high ? colors.ink : colors.lyricInk;
+    final inactiveInk = colors.high ? colors.muted : colors.lyricInk;
     final activeTranslationInk = colors.high
         ? colors.ink
-        : Color.lerp(
-            colors.ink,
-            colors.lyricInk,
-            colors.dark ? .34 : .28,
-          )!.withValues(alpha: colors.dark ? .84 : .78);
+        : colors.lyricInk.withValues(alpha: .62);
     final inactiveTranslationInk = colors.high
         ? colors.muted
-        : colors.muted.withValues(alpha: colors.dark ? .72 : .76);
-    final activeHalo = lyricHalo(colors, density.fontSize, active: true);
-    final inactiveHalo = lyricHalo(colors, density.fontSize, active: false);
-    final activeTransHalo = lyricTranslationHalo(colors, active: true);
-    final inactiveTransHalo = lyricTranslationHalo(colors, active: false);
-    final inset = compact ? 2.0 : 10.0, textInset = compact ? 7.0 : 5.0;
+        : colors.lyricInk.withValues(alpha: .62);
+    final mainShadows = lyricHalo(colors, density.fontSize);
+    final translationShadows = lyricTranslationHalo(colors);
+    final inset = compact ? 2.0 : 10.0, textInset = compact ? 8.0 : 10.0;
     final defaults = DefaultTextStyle.of(context);
     final boldText = MediaQuery.boldTextOf(context);
     final style = defaults.style
@@ -354,27 +328,23 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
           type(
             density.fontSize,
             height: density.leading,
-            weight: FontWeight.w600,
+            weight: FontWeight.w800,
           ),
         )
-        .merge(boldText ? const TextStyle(fontWeight: FontWeight.bold) : null);
-    final translationFontSize = (density.fontSize * 0.62).roundToDouble();
+        .merge(boldText ? const TextStyle(fontWeight: FontWeight.w900) : null);
+    final translationFontSize = (density.fontSize * 0.5).roundToDouble();
     final translationStyle = defaults.style
         .merge(
           type(
             translationFontSize,
-            height: 1.35,
+            height: 1.45,
             weight: FontWeight.w500,
           ),
         )
         .merge(
           boldText ? const TextStyle(fontWeight: FontWeight.w600) : null,
         );
-    final translationGap = compact
-        ? 3.5
-        : density == LyricDensity.spacious
-        ? 7.5
-        : 5.5;
+    final translationGap = density.fontSize * .3;
     final verticalPadding =
         density.padding + (bilingual ? (compact ? 2.5 : 4.0) : 0.0);
     final scaler = MediaQuery.textScalerOf(context),
@@ -430,9 +400,22 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
           childrenDelegate: _ScoreRows(map, (context, index) {
             final line = widget.lines[index];
             final selected = widget.active == index;
-            final distance = colors.high || browsing || widget.active < 0
-                ? 0.0
-                : (widget.active - index).abs().clamp(0, 5).toDouble();
+            // 以下三个数值直接照搬参考插件所用 @applemusic-like-lyrics/core
+            // 的 computeLineBlur 规则，保证观感与 Echo 插件一致：
+            //   · 当前行不虚化；
+            //   · 其余行 blurLevel 从 1 起算，位于当前行之上的行再多 +1，
+            //     最终模糊值上限 5px（紧凑密度整体 ×0.8）；
+            //   · 用户拖拽浏览、高对比模式、无时间戳歌词时整体取消虚化；
+            //   · 鼠标悬停只取消模糊（插件用 `filter: unset` 去雾），不改变透明度。
+            final clear = colors.high || browsing || widget.active < 0;
+            final int dist = widget.active < 0
+                ? 0
+                : (widget.active - index).abs();
+            final double level = (index < widget.active ? dist + 2.0 : dist + 1.0)
+                .clamp(0.0, 5.0);
+            final double sigma = clear || selected || hovered
+                ? 0
+                : level * (compact ? .8 : 1.0);
             final canSeek = line.time != null && widget.onSeek != null;
             void seek() {
               if (canSeek) widget.onSeek!(index);
@@ -471,9 +454,7 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                           fontWeight: selected
                               ? (boldText ? FontWeight.w700 : FontWeight.w500)
                               : (boldText ? FontWeight.w500 : FontWeight.w400),
-                          shadows: selected
-                              ? activeTransHalo
-                              : inactiveTransHalo,
+                          shadows: translationShadows,
                         ),
                         child: Text(
                           translation,
@@ -484,22 +465,18 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                       ),
                     ],
                   );
+            // 景深虚化：完全按插件的取值——2px 起步、每远一行 +1px、上限 5px。
+            // 插件里非当前行不做额外淡化（颜色仍是 --amll-unplayed-color），
+            // 层次感全部由模糊产生，所以这里也不叠透明度，避免发灰发闷。
             final words = TweenAnimationBuilder<double>(
-              tween: Tween(end: distance),
+              tween: Tween(end: sigma),
               curve: cleanEase,
-              duration: motionTime(context, 350),
-              builder: (_, depth, child) {
-                final defocus = math.max(0.0, depth - .70);
-                final sigma = defocus * defocus * (compact ? .23 : .33);
-                return Opacity(
-                  opacity: 1 - .93 * (depth / 5),
-                  child: ImageFiltered(
-                    enabled: sigma > .01,
-                    imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                    child: child,
-                  ),
-                );
-              },
+              duration: motionTime(context, 400),
+              builder: (_, blur, child) => ImageFiltered(
+                enabled: blur > .01,
+                imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: child,
+              ),
               child: lineBlock,
             );
             final text = Padding(
@@ -508,33 +485,24 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                 vertical: verticalPadding,
               ),
               child: TweenAnimationBuilder<double>(
-                duration: motionTime(context, 240),
+                duration: motionTime(context, 320),
                 curve: cleanEase,
                 tween: Tween(end: selected ? 1 : 0),
-                builder: (context, emphasis, child) => Transform.translate(
-                  offset: Offset(
-                    (widget.centered
-                            ? 0
-                            : compact
-                            ? 4
-                            : 11) *
-                        (1 - emphasis),
-                    0,
-                  ),
-                  child: Transform.scale(
-                    scale: .82 + .18 * emphasis,
-                    alignment: widget.centered
-                        ? Alignment.center
-                        : Alignment.centerLeft,
-                    child: child,
-                  ),
+                // 缩放取自插件的 SCALE_ASPECT = 97：背景行 0.97、当前行 1.0。
+                // 不做水平位移，位置稳定不发飘。
+                builder: (context, emphasis, child) => Transform.scale(
+                  scale: .97 + .03 * emphasis,
+                  alignment: widget.centered
+                      ? Alignment.center
+                      : Alignment.centerLeft,
+                  child: child,
                 ),
                 child: AnimatedDefaultTextStyle(
                   duration: motionTime(context, 220),
                   curve: stateEase,
                   style: style.copyWith(
-                    color: selected ? emphasisInk : colors.muted,
-                    shadows: selected ? activeHalo : inactiveHalo,
+                    color: selected ? activeInk : inactiveInk,
+                    shadows: mainShadows,
                   ),
                   child: widget.textHitOnly
                       ? Align(
@@ -630,31 +598,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
               duration: motionTime(context, 260),
               curve: cleanEase,
               child: RepaintBoundary(child: score),
-              builder: (_, amount, child) => _ScoreEdgeFade(
-                strength: amount,
-                child: AmbientMotion(
-                  enabled:
-                      widget.playing &&
-                      widget.active >= 0 &&
-                      !browsing &&
-                      !hovered &&
-                      pointers.isEmpty,
-                  period: const Duration(seconds: 18),
-                  builder: (context, phase) => AnimatedBuilder(
-                    animation: phase,
-                    child: child,
-                    builder: (_, child) => Transform.translate(
-                      key: const ValueKey('lyrics-ambient-drift'),
-                      transformHitTests: false,
-                      offset: Offset(
-                        math.sin(phase.value * 2 * math.pi) * .85,
-                        math.sin(phase.value * 4 * math.pi) * .65,
-                      ),
-                      child: child,
-                    ),
-                  ),
-                ),
-              ),
+              builder: (_, amount, child) =>
+                  _ScoreEdgeFade(strength: amount, child: child),
             ),
             Positioned(
               right: 6,
@@ -677,6 +622,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
           ],
         );
         return MouseRegion(
+          // 鼠标移入歌词区即“去雾”：取消虚化与淡出，让所有歌词恢复清晰可读；
+          // 只做透明度/模糊还原，不加任何底色或胶囊高亮。
           onEnter: (event) {
             if (event.kind == PointerDeviceKind.mouse && !hovered) {
               setState(() => hovered = true);
