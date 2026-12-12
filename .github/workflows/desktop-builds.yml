@@ -90,7 +90,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native audio test build failed' }
           ctest --test-dir build/windows-audio-tests -C Release --output-on-failure
 
-      - name: Build Windows ZIP
+      - name: Build Windows ZIP and NSIS installer
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -98,14 +98,15 @@ jobs:
         run: |
           flutter build windows --release
           if ($LASTEXITCODE) { throw 'Windows release build failed' }
-          $archive = ./tool/package_windows.ps1 -Architecture $env:ARCHITECTURE
+          $installer = ./tool/package_windows_nsis.ps1 -Architecture $env:ARCHITECTURE -Replace
+          $archive = Get-Item -LiteralPath (Join-Path $installer.DirectoryName "Aonia-Windows-$($env:ARCHITECTURE).zip")
           $stage = Join-Path $env:RUNNER_TEMP 'aonia-release'
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $stage
           $app = Start-Process -FilePath (Join-Path $stage 'aonia.exe') -WorkingDirectory $stage -WindowStyle Hidden -PassThru
           try {
             if (!$app.WaitForInputIdle(25000)) { throw 'Packaged Aonia did not reach its message loop' }
             if ($app.WaitForExit(2000)) { throw "Packaged Aonia exited on startup ($($app.ExitCode))" }
-            Write-Output "Verified startup from $($archive.Name)"
+            Write-Output "Verified startup from $($archive.Name) and built $($installer.Name)"
           } finally {
             if (!$app.HasExited) { Stop-Process -InputObject $app }
           }
