@@ -90,7 +90,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Native audio test build failed' }
           ctest --test-dir build/windows-audio-tests -C Release --output-on-failure
 
-      - name: Build Windows ZIP and NSIS installer
+      - name: Build Windows ZIP and Inno Setup installer
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -98,7 +98,7 @@ jobs:
         run: |
           flutter build windows --release
           if ($LASTEXITCODE) { throw 'Windows release build failed' }
-          $installer = ./tool/package_windows_nsis.ps1 -Architecture $env:ARCHITECTURE -Replace
+          $installer = ./tool/package_windows_inno.ps1 -Architecture $env:ARCHITECTURE -Replace
           $archive = Get-Item -LiteralPath (Join-Path $installer.DirectoryName "Aonia-Windows-$($env:ARCHITECTURE).zip")
           $stage = Join-Path $env:RUNNER_TEMP 'aonia-release'
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $stage
