@@ -526,7 +526,7 @@ class _RefreshRateSettingState extends State<_RefreshRateSetting> {
         children: [
           _SettingLabel(
             display.maxHz > 60
-                ? '高刷新率 · 屏幕最高 ${display.maxHz}Hz'
+                ? '高刷新率 · 屏幕最高 ${display.maxHz}Hz${display.measuredHz > 0 ? ' · 实测 ${display.measuredHz}fps' : ''}'
                 : '高刷新率 · 当前屏幕最高 60Hz',
           ),
           ModeSelector(

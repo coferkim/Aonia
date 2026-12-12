@@ -111,7 +111,12 @@ class AoniaWidgetsBinding extends WidgetsFlutterBinding {
   void handleBeginFrame(Duration? rawTimeStamp) {
     _paceTimer?.cancel();
     _paceTimer = null;
-    _lastFrameUs = _clock.elapsedMicroseconds;
+    final nowUs = _clock.elapsedMicroseconds;
+    final prevUs = _lastFrameUs;
+    _lastFrameUs = nowUs;
+    if (prevUs != null) {
+      DisplayRefresh.instance.recordFrameInterval(nowUs - prevUs, nowUs);
+    }
     super.handleBeginFrame(rawTimeStamp);
   }
 }
@@ -123,15 +128,31 @@ class DisplayRefresh extends ChangeNotifier {
   final pacer = FrameRatePacer();
   int _maxHz = 60;
   int _targetHz = 60;
+  int _measuredHz = 0;
+  double _emaFrameUs = 0;
+  int _lastMeasureNotifyUs = 0;
   List<int>? _hardwareModes;
   bool _listenerAttached = false;
 
   int get maxHz => _maxHz;
   int get targetHz => _targetHz;
   int get effectiveHz => _targetHz.clamp(60, _maxHz);
+  int get measuredHz => _measuredHz;
+
+  void recordFrameInterval(int dtUs, int nowUs) {
+    // Only sample consecutive active animation frames (10fps..600fps).
+    if (dtUs < 1600 || dtUs > 100000) return;
+    _emaFrameUs = _emaFrameUs == 0 ? dtUs.toDouble() : _emaFrameUs * .85 + dtUs * .15;
+    final nextHz = (1000000 / _emaFrameUs).round().clamp(1, 480);
+    if (nowUs - _lastMeasureNotifyUs >= 400000 && nextHz != _measuredHz) {
+      _measuredHz = nextHz;
+      _lastMeasureNotifyUs = nowUs;
+      notifyListeners();
+    }
+  }
 
   Duration get ambientInterval =>
-      Duration(microseconds: (1000000 / effectiveHz).round().clamp(4000, 16000));
+      Duration(microseconds: (1000000 / effectiveHz).round().clamp(2000, 16667));
 
   List<int> get options => optionsFor(_maxHz, hardwareModes: _hardwareModes);
 
@@ -194,8 +215,8 @@ class DisplayRefresh extends ChangeNotifier {
       ..targetHz = effectiveHz
       ..reset();
     AoniaWidgetsBinding.flushPacer();
-    if (Platform.isAndroid) {
-      unawaited(_applyAndroid(effectiveHz));
+    if (Platform.isAndroid || Platform.isWindows) {
+      unawaited(_applyNative(effectiveHz));
     }
     notifyListeners();
   }
@@ -268,12 +289,12 @@ class DisplayRefresh extends ChangeNotifier {
       ..reset();
     AoniaWidgetsBinding.flushPacer();
     notifyListeners();
-    if (Platform.isAndroid) {
-      await _applyAndroid(effectiveHz);
+    if (Platform.isAndroid || Platform.isWindows) {
+      await _applyNative(effectiveHz);
     }
   }
 
-  Future<void> _applyAndroid(int hz) async {
+  Future<void> _applyNative(int hz) async {
     try {
       await displayChannel.invokeMethod<void>('setRefreshRate', hz);
     } on MissingPluginException {

@@ -55,6 +55,7 @@ class FlutterWindow : public Win32Window {
   WINDOWPLACEMENT placement_{sizeof(WINDOWPLACEMENT)};
   HMONITOR last_monitor_ = nullptr;
   bool fullscreen_ = false;
+  bool high_res_timer_ = false;
   LONG_PTR stored_style_ = 0;
 };
 

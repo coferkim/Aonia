@@ -1,15 +1,18 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:aonia/api/netease.dart';
 import 'package:aonia/studio/controller.dart';
 import 'package:aonia/studio/track.dart';
 import 'package:aonia/ui/artist_page.dart';
+import 'package:aonia/ui/genie_sheet.dart';
 import 'package:aonia/ui/glass_popover.dart';
 import 'package:aonia/ui/sheets.dart';
 import 'package:aonia/ui/social_widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/studio_fixture.dart';
@@ -197,6 +200,154 @@ void main() {
         calls.firstWhere((entry) => entry.$1 == NeteaseEndpoint.userDetail).$2,
         {'uid': '720'},
       );
+    },
+  );
+
+  testWidgets(
+    'opening runs Genie continuously until full popup; closing withdraws controls, funnels down, then pulls MiniPlayer outward from center',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      // Opening: Genie funnel continues all the way until a = 1.0 (full popup).
+      expect(genieControlsProgress(.50, closing: false), 1.0);
+      expect(genieFunnelProgress(.88, closing: false), closeTo(.12, .01));
+      expect(genieFunnelProgress(1.0, closing: false), 0.0);
+
+      // Closing: controls withdraw immediately first, then Genie funnel contracts.
+      expect(genieControlsProgress(1.0, closing: true), 1.0);
+      expect(genieFunnelProgress(1.0, closing: true), 0.0);
+      expect(genieControlsProgress(.96, closing: true), lessThan(.55));
+      expect(genieFunnelProgress(.90, closing: true), 0.0);
+      expect(genieControlsProgress(.80, closing: true), 0.0);
+      expect(genieFunnelProgress(.80, closing: true), 0.0);
+      expect(genieControlsProgress(.395, closing: true), 0.0);
+      expect(genieFunnelProgress(.395, closing: true), closeTo(.5, .01));
+
+      final backend = TestStudio();
+      await launch(tester, backend, size: const Size(1180, 780));
+      await tapKey(tester, 'track-cloud:101');
+      // Let Genie shader pre-warm from MiniPlayer before tapping open.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pumpAndSettle();
+
+      final fullMiniBefore = tester.getRect(keyed('mini-glass'));
+
+      // Tap open-player and verify Genie funnel continues past 85% (390ms / 460ms)
+      // all the way until the popup is completely expanded, AND that live
+      // lyrics/content are ALREADY loaded inside the card BEFORE open completes
+      // (never waiting until after the popup finishes expanding).
+      await tester.tap(keyed('open-player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 380));
+      expect(keyed('genie-funnel-paint'), findsOneWidget);
+      expect(keyed('lyrics-loading'), findsNothing);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PlayerSheet), findsOneWidget);
+      expect(keyed('genie-funnel-paint'), findsNothing);
+      expect(
+        tester
+            .widget<GenieChromeRetract>(keyed('desk-header-retract'))
+            .progress,
+        1.0,
+      );
+
+      // Start dismissing via the close button — must respond immediately!
+      await tester.tap(keyed('close-sheet'));
+      await tester.pump();
+      // Within 24ms controls have already visibly retracted (> 40% faded) while
+      // the Genie funnel has not started yet.
+      await tester.pump(const Duration(milliseconds: 24));
+      final phase1Header = tester
+          .widget<GenieChromeRetract>(keyed('desk-header-retract'))
+          .progress;
+      final phase1Rail = tester
+          .widget<GenieChromeRetract>(keyed('desk-rail-retract'))
+          .progress;
+      expect(phase1Header, inExclusiveRange(0.0, .60));
+      expect(phase1Rail, inExclusiveRange(0.0, .60));
+      expect(keyed('genie-funnel-paint'), findsNothing);
+
+      // Clean-card beat (~82ms): controls have fully withdrawn, ready to snapshot.
+      await tester.pump(const Duration(milliseconds: 58));
+      expect(
+        tester
+            .widget<GenieChromeRetract>(keyed('desk-header-retract'))
+            .progress,
+        0.0,
+      );
+
+      // Phase 2 (~220ms total): Genie funnel shader actively warps the clean card!
+      await tester.pump(const Duration(milliseconds: 138));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(keyed('genie-funnel-paint'), findsOneWidget);
+
+      // Render the live Genie funnel frame to RGBA pixels and verify true
+      // funnel narrowing (wide near top, pinched narrow near bottom dock).
+      final boundary =
+          tester.renderObject(keyed('genie-funnel-boundary'))
+              as RenderRepaintBoundary;
+      final funnelData = await tester.runAsync(() async {
+        final img = await boundary.toImage(pixelRatio: 1.0);
+        try {
+          final rgba = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+          return (img.width, img.height, rgba!.buffer.asUint8List());
+        } finally {
+          img.dispose();
+        }
+      });
+      final (w, h, rgba) = funnelData!;
+      int opaqueSpanAtRow(int y) {
+        var first = -1, last = -1;
+        for (var x = 0; x < w; x++) {
+          if (rgba[(y * w + x) * 4 + 3] > 30) {
+            if (first < 0) first = x;
+            last = x;
+          }
+        }
+        return first < 0 ? 0 : last - first;
+      }
+
+      var topRow = -1, bottomRow = -1;
+      for (var y = 0; y < h; y++) {
+        if (opaqueSpanAtRow(y) > 40) {
+          topRow = y;
+          break;
+        }
+      }
+      for (var y = h - 1; y >= 0; y--) {
+        if (opaqueSpanAtRow(y) > 40) {
+          bottomRow = y;
+          break;
+        }
+      }
+      expect(topRow, greaterThan(0));
+      expect(bottomRow, greaterThan(topRow + 200));
+      final upperWidth = opaqueSpanAtRow(topRow + 60);
+      final lowerWidth = opaqueSpanAtRow(bottomRow - 28);
+      expect(upperWidth, greaterThan(500));
+      expect(lowerWidth, lessThan(upperWidth * .55));
+
+      // Aladdin's lamp convergence (~310ms total): WHILE the Genie funnel tail
+      // is still pouring into the center lamp mouth, MiniPlayer has ALREADY
+      // begun emerging from that exact center spout (zero disconnection!).
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(keyed('genie-funnel-paint'), findsOneWidget);
+      final convergingMini = tester.getRect(keyed('mini-glass'));
+      expect(convergingMini.width, lessThan(fullMiniBefore.width * .75));
+      expect(convergingMini.center.dx, closeTo(fullMiniBefore.center.dx, 1.5));
+
+      await tester.pumpAndSettle();
+      expect(find.byType(PlayerSheet), findsNothing);
+      final settledMini = tester.getRect(keyed('mini-glass'));
+      expect(settledMini.width, closeTo(fullMiniBefore.width, 1));
+      expect(settledMini.left, lessThan(convergingMini.left - 40));
+      expect(settledMini.right, greaterThan(convergingMini.right + 40));
+      expect(tester.takeException(), isNull);
     },
   );
 }

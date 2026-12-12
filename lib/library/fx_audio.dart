@@ -58,7 +58,7 @@ class FfiAudioOutput
       'aefx_set_preset',
     );
     _resetFx = _lib.lookupFunction<_VoidNative, _VoidDart>('aefx_reset_fx');
-    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => _tick());
+    _timer = Timer.periodic(const Duration(milliseconds: 50), (_) => _tick());
   }
 
   /// Windows 且原生符号可用时返回实例，否则 null（回退 audioplayers）。

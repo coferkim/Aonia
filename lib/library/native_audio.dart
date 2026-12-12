@@ -68,7 +68,7 @@ class NativeAudioOutput
     if (Platform.isWindows || Platform.isAndroid) {
       _engine.positionUpdater = PlaybackClock(
         _engine.getCurrentPosition,
-        interval: Duration(milliseconds: Platform.isAndroid ? 350 : 150),
+        interval: Duration(milliseconds: Platform.isAndroid ? 150 : 100),
       );
     }
   }

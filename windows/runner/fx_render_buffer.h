@@ -121,6 +121,27 @@ class FxPlaybackTimeline {
     return position_ms_;
   }
 
+  // Computes audible source time (ms) from the tail timestamp of the decoded
+  // PCM queue (|decoded_end_ms|), unconsumed |queued_source_frames| in that
+  // queue (at |source_rate|), and unplayed |wasapi_padding_frames| still
+  // queued in WASAPI (at |output_rate| and |playback_rate|).
+  double SyncAudible(double decoded_end_ms, double queued_source_frames,
+                     UINT32 source_rate, UINT32 wasapi_padding_frames,
+                     double playback_rate, UINT32 output_rate) {
+    double pos = decoded_end_ms;
+    if (source_rate > 0 && queued_source_frames > 0.0) {
+      pos -= (queued_source_frames / static_cast<double>(source_rate)) * 1000.0;
+    }
+    if (output_rate > 0 && wasapi_padding_frames > 0) {
+      const double queued_source =
+          static_cast<double>(wasapi_padding_frames) * ClampRate(playback_rate);
+      pos -= (queued_source / static_cast<double>(output_rate)) * 1000.0;
+    }
+    position_ms_ = pos > 0.0 ? pos : 0.0;
+    ClampPosition();
+    return position_ms_;
+  }
+
   double position_ms() const { return position_ms_; }
 
  private:

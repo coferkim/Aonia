@@ -7,6 +7,14 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+// Request the high-performance GPU on hybrid laptops (NVIDIA Optimus / AMD
+// PowerXpress) so high-refresh-rate (120/144/165/240Hz) panels render natively
+// without cross-GPU copy overhead.
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
 namespace {
 #if defined(AONIA_DESIGN_PREVIEW)
 constexpr wchar_t kAppTitle[] = L"Aonia · 视觉预览";

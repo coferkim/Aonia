@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:ffi/ffi.dart' as pkg_ffi;
+import 'package:flutter/scheduler.dart';
 
 import '../studio/controller.dart';
 import '../studio/lyrics.dart';
 import '../studio/track.dart';
-import 'album_backdrop.dart';
 import 'appearance.dart';
 import 'cloud_art.dart';
 import 'design.dart';
@@ -18,7 +21,7 @@ import 'floating_wire.dart';
 import 'liquid_surface.dart';
 import 'playback_shortcuts.dart';
 import 'player_presence.dart';
-import 'player_ambience.dart';
+import 'refresh_rate.dart';
 import 'sheets.dart';
 import 'water_scene.dart';
 import 'window_chrome.dart';
@@ -157,7 +160,7 @@ class FloatingBridge {
                 index >= 0 &&
                 index < _lines.length &&
                 _lines[index].time != null) {
-              unawaited(studio.seek(_lines[index].time!));
+              unawaited(studio.seekLyric(_lines[index].time!));
             }
         }
     }
@@ -197,7 +200,8 @@ class FloatingBridge {
         unawaited(request.then(accept, onError: (Object _) => accept('')));
       }
     }
-    _lastIndex = activeLyric(_lines, studio.timeline.value.position);
+    final lyricPos = studio.lyricPosition;
+    _lastIndex = activeLyric(_lines, lyricPos);
     _cursorClock.reset();
     _send({
       'type': 'state',
@@ -215,8 +219,9 @@ class FloatingBridge {
       'rgb': appearance?.rgb,
       'fontId': appearance?.fontId,
       'fontScale': appearance?.fontScale,
+      'refreshRate': appearance?.refreshRate,
       'active': _lastIndex,
-      'position': studio.timeline.value.position.inMilliseconds,
+      'position': lyricPos.inMilliseconds,
       'loaded': _loaded,
       if (document || newLyrics)
         'lyrics': [
@@ -227,7 +232,7 @@ class FloatingBridge {
 
   void _tick() {
     if (studio.current?.id != _id) return;
-    final position = studio.timeline.value.position;
+    final position = studio.lyricPosition;
     final index = activeLyric(_lines, position);
     if (index == _lastIndex &&
         (!studio.playing || _cursorClock.elapsedMilliseconds < 250)) {
@@ -285,27 +290,130 @@ class FloatingPlayerApp extends StatefulWidget {
   State<FloatingPlayerApp> createState() => _FloatingPlayerAppState();
 }
 
+typedef _CaptureBackdropNative =
+    ffi.Int32 Function(
+      ffi.Int32 padDip,
+      ffi.Pointer<ffi.Uint8> outBgra,
+      ffi.Int32 maxBytes,
+      ffi.Pointer<ffi.Int32> outW,
+      ffi.Pointer<ffi.Int32> outH,
+    );
+typedef _CaptureBackdropDart =
+    int Function(
+      int padDip,
+      ffi.Pointer<ffi.Uint8> outBgra,
+      int maxBytes,
+      ffi.Pointer<ffi.Int32> outW,
+      ffi.Pointer<ffi.Int32> outH,
+    );
+
 class _FloatingPlayerAppState extends State<FloatingPlayerApp>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final look = Appearance();
+  final backdrop = ValueNotifier<ui.Image?>(null);
   FloatingState data = const FloatingState();
   StreamSubscription<PlayerPacket>? input;
-  bool firstState = true, moving = false;
+  Ticker? _backdropTicker;
+  _CaptureBackdropDart? _captureNative;
+  ffi.Pointer<ffi.Uint8>? _captureBuf;
+  int _captureCap = 0;
+  ffi.Pointer<ffi.Int32>? _captureW;
+  ffi.Pointer<ffi.Int32>? _captureH;
+  bool firstState = true, moving = false, _decodingBackdrop = false;
   double cornerRadius = _windowCorner.toDouble();
+  static const _backdropPad = 48;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
+    _initNativeCapture();
     windowChannel.setMethodCallHandler((call) async {
       if (call.method == 'playerMoving' && mounted) {
         final value = call.arguments == true;
-        if (value != moving) setState(() => moving = value);
+        if (value != moving) {
+          setState(() => moving = value);
+          _captureBackdropNow();
+        }
       }
     });
     stdout.encoding = utf8;
     input = playerPackets(stdin)
         .listen(accept, onDone: close, onError: (Object _) => close());
+  }
+
+  void _initNativeCapture() {
+    if (!Platform.isWindows) return;
+    try {
+      _captureNative = ffi.DynamicLibrary.process()
+          .lookupFunction<_CaptureBackdropNative, _CaptureBackdropDart>(
+            'aonia_capture_backdrop',
+          );
+      _captureW = pkg_ffi.malloc<ffi.Int32>();
+      _captureH = pkg_ffi.malloc<ffi.Int32>();
+      _ensureCaptureBuffer(768 * 768 * 4);
+    } catch (_) {
+      _captureNative = null;
+    }
+  }
+
+  void _ensureCaptureBuffer(int bytes) {
+    if (bytes <= _captureCap && _captureBuf != null) return;
+    if (_captureBuf != null) pkg_ffi.malloc.free(_captureBuf!);
+    _captureBuf = pkg_ffi.malloc<ffi.Uint8>(bytes);
+    _captureCap = bytes;
+  }
+
+  void _startBackdropTicker() {
+    if (_captureNative == null || _backdropTicker != null) return;
+    // Capture directly on every vsync tick with zero artificial throttling;
+    // unchanged frames short-circuit in C++ via memcmp.
+    _backdropTicker = createTicker((_) => _captureBackdropNow())..start();
+  }
+
+  void _captureBackdropNow() {
+    final capture = _captureNative;
+    final wPtr = _captureW;
+    final hPtr = _captureH;
+    final buf = _captureBuf;
+    if (!mounted ||
+        _decodingBackdrop ||
+        capture == null ||
+        wPtr == null ||
+        hPtr == null ||
+        buf == null) {
+      return;
+    }
+    wPtr.value = 0;
+    hPtr.value = 0;
+    var status = capture(_backdropPad, buf, _captureCap, wPtr, hPtr);
+    final w = wPtr.value;
+    final h = hPtr.value;
+    if (status == 0 && w > 0 && h > 0 && w * h * 4 > _captureCap) {
+      _ensureCaptureBuffer(w * h * 4);
+      status = capture(_backdropPad, _captureBuf!, _captureCap, wPtr, hPtr);
+    }
+    if (status != 1 || w <= 0 || h <= 0) return;
+
+    _decodingBackdrop = true;
+    final bgra = _captureBuf!.asTypedList(w * h * 4);
+    ui.decodeImageFromPixels(
+      bgra,
+      w,
+      h,
+      ui.PixelFormat.bgra8888,
+      (image) {
+        _decodingBackdrop = false;
+        if (!mounted) {
+          image.dispose();
+          return;
+        }
+        final old = backdrop.value;
+        backdrop.value = image;
+        old?.dispose();
+      },
+    );
   }
 
   void close() => windowChannel.invokeMethod('close').ignore();
@@ -339,6 +447,10 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
         Appearance.loadFont(id).then((_) {
           if (mounted && look.fontId == id) setState(() {});
         }, onError: (Object _) {});
+      }
+      final hz = (message['refreshRate'] as num?)?.round();
+      if (hz != null && hz >= 60) {
+        unawaited(DisplayRefresh.instance.apply(hz));
       }
       look.brightness = Brightness.values
           .where((mode) => mode.name == next.brightness)
@@ -378,7 +490,11 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
             setState(() => cornerRadius = nextRadius);
           }
         }
-        if (mounted) send({'type': 'ready'});
+        if (mounted) {
+          send({'type': 'ready'});
+          _captureBackdropNow();
+          _startBackdropTicker();
+        }
       });
     }
   }
@@ -398,6 +514,22 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
 
   @override
   void dispose() {
+    _backdropTicker?.dispose();
+    _backdropTicker = null;
+    if (_captureBuf != null) {
+      pkg_ffi.malloc.free(_captureBuf!);
+      _captureBuf = null;
+    }
+    if (_captureW != null) {
+      pkg_ffi.malloc.free(_captureW!);
+      _captureW = null;
+    }
+    if (_captureH != null) {
+      pkg_ffi.malloc.free(_captureH!);
+      _captureH = null;
+    }
+    backdrop.value?.dispose();
+    backdrop.dispose();
     WidgetsBinding.instance.removeObserver(this);
     windowChannel.setMethodCallHandler(null);
     input?.cancel();
@@ -433,6 +565,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
             close: close,
             moving: moving,
             cornerRadius: cornerRadius,
+            backdrop: backdrop,
           ),
         ),
       ),
@@ -449,12 +582,14 @@ class FloatingStage extends StatelessWidget {
     required this.close,
     this.moving = false,
     this.cornerRadius = 44,
+    this.backdrop,
   });
   final FloatingState data;
   final void Function(String action, [int? index]) control;
   final VoidCallback dock, close;
   final bool moving;
   final double cornerRadius;
+  final ValueNotifier<ui.Image?>? backdrop;
   @override
   Widget build(BuildContext context) => Builder(
     builder: (context) {
@@ -481,12 +616,6 @@ class FloatingStage extends StatelessWidget {
               );
       }
 
-      final backgroundUrl = cloudThumbnail(data.art, 144);
-      final ImageProvider? source = data.path != null
-          ? FileImage(File(data.path!))
-          : backgroundUrl != null
-          ? NetworkImage(backgroundUrl, headers: cloudImageHeaders)
-          : null;
       final rimTop = white.withValues(alpha: colors.dark ? .34 : .66);
       final rimBottom = colors.surface.withValues(
         alpha: colors.dark ? .20 : .34,
@@ -510,57 +639,16 @@ class FloatingStage extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (!colors.high)
-                    Opacity(
-                      opacity: colors.dark ? .08 : .06,
-                      child: AlbumBackdrop(
-                        art: data.art,
-                        path: data.path,
-                        panel: true,
-                      ),
-                    ),
                   LiquidSurface(
                     radius: dynamicRadius,
                     panel: true,
                     windowFrame: true,
-                    windowArtwork: source == null
-                        ? null
-                        : ResizeImage.resizeIfNeeded(144, null, source),
+                    windowBackdrop: backdrop,
                     density: colors.dark ? .22 : .16,
                     diffusion: 0,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (!colors.high)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      white.withValues(
-                                        alpha: colors.dark ? .12 : .24,
-                                      ),
-                                      white.withValues(alpha: 0),
-                                      white.withValues(alpha: 0),
-                                      colors.accent.withValues(
-                                        alpha: colors.dark ? .08 : .06,
-                                      ),
-                                    ],
-                                    stops: const [0, .28, .72, 1],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        Opacity(
-                          opacity: colors.dark ? .34 : .26,
-                          child: PlayerAmbience(
-                            playing: data.playing && !moving,
-                          ),
-                        ),
                         PlayerPresence(
                           enabled: true,
                           initiallyIdle: true,
@@ -641,10 +729,20 @@ class _LiquidWindowRim extends CustomPainter {
       outer,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = colors.high
-            ? colors.ink
-            : white.withValues(alpha: colors.dark ? .32 : .46),
+        ..strokeWidth = 1.1
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors.high
+              ? [colors.ink, colors.ink]
+              : [
+                  white.withValues(alpha: colors.dark ? .44 : .78),
+                  white.withValues(alpha: colors.dark ? .14 : .22),
+                  white.withValues(alpha: colors.dark ? .10 : .16),
+                  white.withValues(alpha: colors.dark ? .28 : .54),
+                ],
+          stops: colors.high ? null : const [0, .30, .70, 1],
+        ).createShader(rect),
     );
   }
 

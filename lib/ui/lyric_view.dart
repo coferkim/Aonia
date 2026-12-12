@@ -173,16 +173,13 @@ class _LyricViewState extends State<LyricView> {
     super.initState();
     widget.studio.timeline.addListener(sync);
     widget.studio.addListener(sync);
-    active = activeLyric(widget.lines, widget.studio.timeline.value.position);
+    active = activeLyric(widget.lines, widget.studio.lyricPosition);
     playing = widget.studio.playing;
     showTranslation = widget.studio.lyricTranslation;
   }
 
   void sync() {
-    final next = activeLyric(
-      widget.lines,
-      widget.studio.timeline.value.position,
-    );
+    final next = activeLyric(widget.lines, widget.studio.lyricPosition);
     final nowPlaying = widget.studio.playing;
     final nowTranslate = widget.studio.lyricTranslation;
     if (next != active ||
@@ -205,7 +202,7 @@ class _LyricViewState extends State<LyricView> {
       widget.studio.timeline.addListener(sync);
       widget.studio.addListener(sync);
     }
-    active = activeLyric(widget.lines, widget.studio.timeline.value.position);
+    active = activeLyric(widget.lines, widget.studio.lyricPosition);
     playing = widget.studio.playing;
     showTranslation = widget.studio.lyricTranslation;
   }
@@ -226,7 +223,7 @@ class _LyricViewState extends State<LyricView> {
     centered: widget.centered,
     playing: playing,
     showTranslation: showTranslation,
-    onSeek: (index) => widget.studio.seek(widget.lines[index].time!),
+    onSeek: (index) => widget.studio.seekLyric(widget.lines[index].time!),
   );
 }
 
@@ -292,15 +289,18 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
 
   void centerLine({bool animate = true}) {
     final serial = ++revision, index = widget.active;
-    if (browsing || index < 0 || index >= widget.lines.length) return;
+    if (browsing || widget.lines.isEmpty || index >= widget.lines.length) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || serial != revision || !scroll.hasClients) return;
       final map = geometry;
       if (map == null || !scroll.position.hasContentDimensions) return;
-      final target =
-          leadSpace +
-          map.starts[index] -
-          (viewport.height - map.extent(index)) * .45;
+      final target = index < 0
+          ? 0.0
+          : leadSpace +
+                map.starts[index] -
+                (viewport.height - map.extent(index)) * .45;
       scroll.follow(target, animate: animate && !quiet(context));
     });
   }
@@ -435,7 +435,12 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                 : (widget.active - index).abs().clamp(0, 5).toDouble();
             final canSeek = line.time != null && widget.onSeek != null;
             void seek() {
-              if (canSeek) widget.onSeek!(index);
+              if (!canSeek) return;
+              if (browsing) {
+                idle?.cancel();
+                setState(() => browsing = false);
+              }
+              widget.onSeek!(index);
             }
 
             final translation = bilingual ? line.translation : null;

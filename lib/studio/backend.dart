@@ -40,6 +40,7 @@ abstract interface class QualityPlayback {
   set quality(String level);
   String? get streamLevel;
   bool get trial;
+  Duration get trialOffset;
   Future<void> playAtQuality(
     StudioTrack track,
     String level, {
@@ -156,6 +157,8 @@ class NativeStudio
   String? streamLevel;
   @override
   bool trial = false;
+  @override
+  Duration trialOffset = Duration.zero;
   Duration? trialDuration;
   String get _cacheScope => _cloud.sessionCookies['MUSIC_U'] ?? '';
   String? _streamTrack, _streamScope;
@@ -187,6 +190,7 @@ class NativeStudio
       await output.playFile(File.fromUri(uri));
       streamLevel = null;
       trial = false;
+      trialOffset = Duration.zero;
       trialDuration = null;
       _streamTrack = _streamScope = null;
       return;
@@ -197,6 +201,7 @@ class NativeStudio
         await output.playFile(processed);
         streamLevel = level;
         trial = false;
+        trialOffset = Duration.zero;
         trialDuration = null;
         _streamTrack = _streamScope = null;
         return;
@@ -210,6 +215,7 @@ class NativeStudio
         await output.playFile(cached);
         streamLevel = level;
         trial = false;
+        trialOffset = Duration.zero;
         trialDuration = null;
         _streamTrack = _streamScope = null;
         return;
@@ -231,6 +237,7 @@ class NativeStudio
     await (speaker as NetworkAudioOutput).playUrl(source.url);
     streamLevel = source.level;
     trial = source.preview;
+    trialOffset = source.preview ? source.trialOffset : Duration.zero;
     _streamTrack = track.id;
     _streamScope = scope;
     trialDuration = source.trialDuration;
@@ -270,7 +277,15 @@ class NativeStudio
     }
   }
 
-  Future<({Uri url, String? level, bool preview, Duration? trialDuration})>
+  Future<
+    ({
+      Uri url,
+      String? level,
+      bool preview,
+      Duration trialOffset,
+      Duration? trialDuration,
+    })
+  >
   _playbackSource(StudioTrack track, String level) async {
     final entries = _body(
       await _cloud.playbackUrl(track.remoteId, level: level),
@@ -297,6 +312,9 @@ class NativeStudio
       url: Uri.parse(url),
       level: actual,
       preview: preview,
+      trialOffset: start != null && start.isFinite && start > 0
+          ? Duration(milliseconds: (start * 1000).round())
+          : Duration.zero,
       trialDuration:
           start != null &&
               end != null &&

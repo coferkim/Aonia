@@ -88,48 +88,55 @@ Future<T?> glassPopover<T>(
                             ),
                           ),
                         ),
-                        child: !scrollContent
-                            ? Padding(
-                                padding: EdgeInsets.all(compact ? 8 : 12),
-                                child: builder(context),
-                              )
-                            : SingleChildScrollView(
-                                padding: EdgeInsets.all(compact ? 8 : 12),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (showTitle)
-                                      Padding(
-                                        padding: compact
-                                            ? const EdgeInsets.fromLTRB(
-                                                9,
-                                                4,
-                                                6,
-                                                5,
-                                              )
-                                            : const EdgeInsets.fromLTRB(
-                                                10,
-                                                5,
-                                                6,
-                                                8,
-                                              ),
-                                        child: Text(
-                                          title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: type(
-                                            compact ? 13 : 14,
-                                            weight: FontWeight.w700,
-                                            color: palette(context).muted,
+                        child: DefaultTextStyle.merge(
+                          style: type(
+                            compact ? 14 : 15,
+                            color: palette(context).ink,
+                            weight: FontWeight.w600,
+                          ),
+                          child: !scrollContent
+                              ? Padding(
+                                  padding: EdgeInsets.all(compact ? 8 : 12),
+                                  child: builder(context),
+                                )
+                              : SingleChildScrollView(
+                                  padding: EdgeInsets.all(compact ? 8 : 12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (showTitle)
+                                        Padding(
+                                          padding: compact
+                                              ? const EdgeInsets.fromLTRB(
+                                                  9,
+                                                  4,
+                                                  6,
+                                                  5,
+                                                )
+                                              : const EdgeInsets.fromLTRB(
+                                                  10,
+                                                  5,
+                                                  6,
+                                                  8,
+                                                ),
+                                          child: Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: type(
+                                              compact ? 13 : 14,
+                                              weight: FontWeight.w700,
+                                              color: palette(context).muted,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    builder(context),
-                                  ],
+                                      builder(context),
+                                    ],
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
                     ),
                   ),
@@ -173,7 +180,7 @@ class MenuLine extends StatelessWidget {
     final titleStyle = type(
       compact ? 14 : 15,
       color: color,
-      weight: selected ? FontWeight.w600 : FontWeight.w500,
+      weight: selected ? FontWeight.w700 : FontWeight.w600,
     );
     final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
     final semanticLabel = [

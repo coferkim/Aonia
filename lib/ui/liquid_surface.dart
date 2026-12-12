@@ -21,6 +21,7 @@ class LiquidSurface extends StatefulWidget {
     this.movement,
     this.windowFrame = false,
     this.windowArtwork,
+    this.windowBackdrop,
   });
   final Widget child;
   final double radius, density, diffusion;
@@ -30,6 +31,7 @@ class LiquidSurface extends StatefulWidget {
   final Listenable? movement;
   final bool windowFrame;
   final ImageProvider? windowArtwork;
+  final ValueNotifier<ui.Image?>? windowBackdrop;
   @override
   State<LiquidSurface> createState() => _LiquidSurfaceState();
 }
@@ -50,6 +52,10 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
   }, onError: (Object _, StackTrace? stack) {});
 
   void resolveArtwork() {
+    if (widget.windowBackdrop != null) {
+      if (shader == null && !loading) load();
+      return;
+    }
     final next = widget.windowArtwork?.resolve(
       createLocalImageConfiguration(context),
     );
@@ -116,7 +122,10 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
       oldWidget.movement?.removeListener(captureSoon);
       widget.movement?.addListener(captureSoon);
     }
-    if (oldWidget.windowArtwork != widget.windowArtwork) resolveArtwork();
+    if (oldWidget.windowArtwork != widget.windowArtwork ||
+        oldWidget.windowBackdrop != widget.windowBackdrop) {
+      resolveArtwork();
+    }
     captureSoon();
   }
 
@@ -182,43 +191,82 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                 ),
               ),
             Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      high
-                          ? fill
-                          : Color.alphaBlend(
-                              white.withValues(alpha: colors.dark ? .048 : .14),
+              child: widget.windowFrame && widget.windowBackdrop != null
+                  ? ValueListenableBuilder<ui.Image?>(
+                      valueListenable: widget.windowBackdrop!,
+                      builder: (context, live, fallback) =>
+                          live != null && !high
+                          ? const SizedBox.shrink()
+                          : fallback!,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              high
+                                  ? fill
+                                  : Color.alphaBlend(
+                                      white.withValues(
+                                        alpha: colors.dark ? .048 : .14,
+                                      ),
+                                      fill,
+                                    ),
                               fill,
-                            ),
-                      fill,
-                      high
-                          ? fill
-                          : Color.alphaBlend(
-                              colors.accent.withValues(
-                                alpha: colors.dark ? .045 : .027,
-                              ),
-                              fill,
-                            ),
-                    ],
-                    stops: const [0, .48, 1],
-                  ),
-                ),
-              ),
+                              high
+                                  ? fill
+                                  : Color.alphaBlend(
+                                      colors.accent.withValues(
+                                        alpha: colors.dark ? .045 : .027,
+                                      ),
+                                      fill,
+                                    ),
+                            ],
+                            stops: const [0, .48, 1],
+                          ),
+                        ),
+                      ),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            high
+                                ? fill
+                                : Color.alphaBlend(
+                                    white.withValues(
+                                      alpha: colors.dark ? .048 : .14,
+                                    ),
+                                    fill,
+                                  ),
+                            fill,
+                            high
+                                ? fill
+                                : Color.alphaBlend(
+                                    colors.accent.withValues(
+                                      alpha: colors.dark ? .045 : .027,
+                                    ),
+                                    fill,
+                                  ),
+                          ],
+                          stops: const [0, .48, 1],
+                        ),
+                      ),
+                    ),
             ),
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
                   painter: _OpticalEdge(
-                    pixels,
+                    widget.windowBackdrop ?? pixels,
                     shader,
                     widget.radius,
                     colors,
                     widget.panel,
                     widget.windowFrame,
+                    widget.windowBackdrop != null,
                   ),
                 ),
               ),
@@ -281,12 +329,13 @@ class _OpticalEdge extends CustomPainter {
     this.colors,
     this.panel,
     this.windowFrame,
+    this.liveBackdrop,
   ) : super(repaint: image);
   final ValueNotifier<ui.Image?> image;
   final ui.FragmentShader? shader;
   final double radius;
   final StudioPalette colors;
-  final bool panel, windowFrame;
+  final bool panel, windowFrame, liveBackdrop;
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
@@ -298,24 +347,29 @@ class _OpticalEdge extends CustomPainter {
     ).scaleRadii();
     final program = shader, pixels = image.value;
     if (program != null && pixels != null && !colors.high) {
+      final useLiveWindow = windowFrame && liveBackdrop;
       final scale = math.max(
         size.width / pixels.width,
         size.height / pixels.height,
       );
-      final capture = windowFrame
+      final capture = windowFrame && !useLiveWindow
           ? Size(pixels.width * scale, pixels.height * scale)
           : size;
       bindGlass(
         program,
         size: size,
         capture: capture,
-        origin: windowFrame
+        origin: windowFrame && !useLiveWindow
             ? Offset(
                 (capture.width - size.width) / 2,
                 (capture.height - size.height) / 2,
               )
             : Offset.zero,
-        padding: windowFrame ? 0 : glassCapturePad,
+        padding: useLiveWindow
+            ? 48.0
+            : windowFrame
+            ? 0
+            : glassCapturePad,
         corner: shape.tlRadiusX,
         dark: colors.dark,
         image: pixels,
@@ -325,11 +379,17 @@ class _OpticalEdge extends CustomPainter {
             ? 2
             : 1,
       );
-      final band = Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRRect(shape)
-        ..addRRect(shape.deflate(windowFrame ? 22 : panel ? 14 : 9));
-      canvas.drawPath(band, Paint()..shader = program);
+      if (useLiveWindow) {
+        // Full-capsule live optical liquid glass refraction over the real
+        // captured Windows desktop backdrop.
+        canvas.drawRRect(shape, Paint()..shader = program);
+      } else {
+        final band = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRRect(shape)
+          ..addRRect(shape.deflate(windowFrame ? 16 : panel ? 14 : 9));
+        canvas.drawPath(band, Paint()..shader = program);
+      }
     }
     if (windowFrame) return;
     canvas.drawRRect(
@@ -361,5 +421,6 @@ class _OpticalEdge extends CustomPainter {
       old.colors.dark != colors.dark ||
       old.colors.high != colors.high ||
       old.panel != panel ||
-      old.windowFrame != windowFrame;
+      old.windowFrame != windowFrame ||
+      old.liveBackdrop != liveBackdrop;
 }

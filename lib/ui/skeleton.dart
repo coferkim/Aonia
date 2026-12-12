@@ -28,12 +28,46 @@ class SkeletonShimmer extends StatefulWidget {
   State<SkeletonShimmer> createState() => _SkeletonShimmerState();
 }
 
+ui.FragmentProgram? _waterSkeletonProgram;
+bool _loadingWaterSkeleton = false;
+
+Future<ui.FragmentProgram?> _ensureWaterSkeletonProgram() async {
+  if (_waterSkeletonProgram != null) return _waterSkeletonProgram;
+  if (_loadingWaterSkeleton) return null;
+  _loadingWaterSkeleton = true;
+  try {
+    return _waterSkeletonProgram = await ui.FragmentProgram.fromAsset(
+      'shaders/water_skeleton.frag',
+    );
+  } on Exception {
+    return null;
+  } finally {
+    _loadingWaterSkeleton = false;
+  }
+}
+
 class _SkeletonShimmerState extends State<SkeletonShimmer>
     with SingleTickerProviderStateMixin {
   late final _motion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1450),
+    duration: const Duration(milliseconds: 2200),
   );
+  ui.FragmentShader? _shader;
+
+  @override
+  void initState() {
+    super.initState();
+    _shader = _waterSkeletonProgram?.fragmentShader();
+    if (_shader == null) {
+      unawaited(
+        _ensureWaterSkeletonProgram().then((program) {
+          if (mounted && program != null && _shader == null) {
+            setState(() => _shader = program.fragmentShader());
+          }
+        }),
+      );
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -47,6 +81,7 @@ class _SkeletonShimmerState extends State<SkeletonShimmer>
 
   @override
   void dispose() {
+    _shader?.dispose();
     _motion.dispose();
     super.dispose();
   }
@@ -58,13 +93,14 @@ class _SkeletonShimmerState extends State<SkeletonShimmer>
     final base = colors.ink.withValues(
       alpha: colors.high
           ? (colors.dark ? .18 : .16)
-          : (colors.dark ? .09 : .072),
+          : (colors.dark ? .075 : .068),
     );
+    // Keep base and highlight on the exact same neutral hue (colors.ink) so
+    // gradient interpolation never creates muddy dark-grey metallic bands on
+    // either side of the highlight.
     final highlight = colors.dark
-        ? colors.ink.withValues(alpha: colors.high ? .30 : .20)
-        : colors.high
-        ? colors.ink.withValues(alpha: .26)
-        : colors.surface.withValues(alpha: .90);
+        ? colors.ink.withValues(alpha: colors.high ? .28 : .145)
+        : colors.ink.withValues(alpha: colors.high ? .07 : .022);
 
     Widget content = widget.scrollable
         ? SingleChildScrollView(
@@ -80,19 +116,42 @@ class _SkeletonShimmerState extends State<SkeletonShimmer>
     content = _SkeletonTone(animated: animated, child: content);
 
     if (animated) {
+      final shader = _shader;
       content = RepaintBoundary(
         child: AnimatedBuilder(
           animation: _motion,
           builder: (context, child) {
-            final slide = -1.6 + _motion.value * 3.2;
+            final phase = _motion.value;
             return ShaderMask(
               blendMode: BlendMode.srcIn,
-              shaderCallback: (bounds) => LinearGradient(
-                begin: Alignment(slide - .65, -.26),
-                end: Alignment(slide + .65, .26),
-                colors: [base, base, highlight, base, base],
-                stops: const [0, .28, .5, .72, 1],
-              ).createShader(bounds),
+              shaderCallback: (bounds) {
+                if (shader != null && !bounds.isEmpty) {
+                  shader
+                    ..setFloat(0, bounds.left)
+                    ..setFloat(1, bounds.top)
+                    ..setFloat(2, bounds.width)
+                    ..setFloat(3, bounds.height)
+                    ..setFloat(4, phase)
+                    ..setFloat(5, base.r)
+                    ..setFloat(6, base.g)
+                    ..setFloat(7, base.b)
+                    ..setFloat(8, base.a)
+                    ..setFloat(9, highlight.r)
+                    ..setFloat(10, highlight.g)
+                    ..setFloat(11, highlight.b)
+                    ..setFloat(12, highlight.a);
+                  return shader;
+                }
+                final t = Curves.easeInOut.transform(phase);
+                final cx = -1.2 + t * 2.4;
+                final cy = math.sin(phase * math.pi * 2) * .28;
+                return RadialGradient(
+                  center: Alignment(cx, cy),
+                  radius: 1.15,
+                  colors: [highlight, base],
+                  stops: const [0, 1],
+                ).createShader(bounds);
+              },
               child: child,
             );
           },

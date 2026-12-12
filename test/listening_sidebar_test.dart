@@ -328,4 +328,94 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'sidebar playlist menu wheel scrolling glides smoothly with momentum accumulation, reversal and elastic edge bounce',
+    (tester) async {
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(viewer),
+          NeteaseEndpoint.userPlaylist => ok({
+            'playlist': [
+              for (var id = 1; id <= 24; id++)
+                {'id': id, 'name': '歌单 $id', 'userId': 10},
+            ],
+          }),
+          _ => fixtureDiscovery(endpoint, args),
+        };
+      await launch(
+        tester,
+        backend,
+        size: const Size(1160, 810),
+        isolateHome: false,
+      );
+
+      await tapKey(tester, 'sidebar-list-6');
+      final listFinder = find.descendant(
+        of: keyed('workspace-library'),
+        matching: find.byType(ListView),
+      );
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: listFinder, matching: find.byType(Scrollable)),
+      );
+      double offset() => scrollable.position.pixels;
+
+      final wheelPoint = tester.getCenter(listFinder);
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(pointer.hover(wheelPoint));
+      await tester.pump();
+
+      // Single mouse wheel notch must animate smoothly rather than teleporting.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 100)));
+      await tester.pump();
+      expect(offset(), lessThan(5));
+      await tester.pump(const Duration(milliseconds: 32));
+      final early = offset();
+      expect(early, inExclusiveRange(1, 80));
+      await tester.pump(const Duration(milliseconds: 64));
+      final mid = offset();
+      expect(mid, inExclusiveRange(early, 99.5));
+
+      // Rapid second notch accumulates immediately on the next frame with zero
+      // 1-frame ticker stall and without snapping backward.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 100)));
+      await tester.pump(const Duration(milliseconds: 48));
+      final stacked = offset();
+      expect(stacked, greaterThan(mid));
+      expect(stacked, lessThan(199));
+
+      // Selection indicator stays frame-locked to the selected row mid-glide.
+      expect(
+        tester.getCenter(keyed('playlist-indicator')).dy,
+        closeTo(tester.getCenter(keyed('sidebar-list-6')).dy, .5),
+      );
+
+      await tester.pumpAndSettle();
+      expect(offset(), closeTo(200, .6));
+
+      // Reversing wheel direction pivots smoothly back toward top.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, -100)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(offset(), inExclusiveRange(101, 199));
+      await tester.pumpAndSettle();
+      expect(offset(), closeTo(100, .6));
+
+      // Scrolling firmly into the top boundary with consecutive momentum carries
+      // into a gentle elastic cushion and rebounds cleanly back to 0.
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, -180)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 64));
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, -180)));
+      var minOffset = offset();
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 24));
+        if (offset() < minOffset) minOffset = offset();
+      }
+      expect(minOffset, lessThan(-0.5));
+      await tester.pumpAndSettle();
+      expect(offset(), closeTo(0, .5));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

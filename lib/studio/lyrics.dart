@@ -24,7 +24,7 @@ String _normalizeLyric(String text) =>
     text.trim().replaceAll(_whitespacePattern, ' ').toLowerCase();
 
 List<LyricLine> _parseSingleTrack(String source) {
-  final timestamp = RegExp(r'\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]');
+  final timestamp = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]');
   final yrc = RegExp(r'^\[(\d+),\d+\]');
   final wordStamp = RegExp(r'\(\d+,\d+,\d+\)');
   final offset =
@@ -51,7 +51,10 @@ List<LyricLine> _parseSingleTrack(String source) {
           .trim();
       final time = int.tryParse(wordLine[1]!);
       if (text.isNotEmpty && time != null) {
-        timed.add(LyricLine(Duration(milliseconds: time), text));
+        final adjusted = time - offset;
+        timed.add(
+          LyricLine(Duration(milliseconds: adjusted < 0 ? 0 : adjusted), text),
+        );
       }
       continue;
     }
@@ -61,9 +64,15 @@ List<LyricLine> _parseSingleTrack(String source) {
     final stamps = timestamp.allMatches(row);
     if (stamps.isEmpty) plain.add(LyricLine(null, text));
     for (final stamp in stamps) {
+      final frac = stamp[3] ?? '';
+      final fractionMs = frac.isEmpty
+          ? 0
+          : int.parse(
+              frac.length >= 3 ? frac.substring(0, 3) : frac.padRight(3, '0'),
+            );
       final millis =
           (int.parse(stamp[1]!) * 60 + int.parse(stamp[2]!)) * 1000 +
-          int.parse((stamp[3] ?? '').padRight(3, '0')) -
+          fractionMs -
           offset;
       timed.add(
         LyricLine(Duration(milliseconds: millis < 0 ? 0 : millis), text),

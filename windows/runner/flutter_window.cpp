@@ -7,9 +7,12 @@
 
 #include <optional>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <vector>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <mmsystem.h>
 #include <flutter/standard_method_codec.h>
 #include <winrt/Windows.Networking.Connectivity.h>
 #include <windowsx.h>
@@ -150,8 +153,153 @@ bool EnableTransparentGlassWindow(HWND window, bool dark) {
     WindowCompositionAttribData data{19, &policy, sizeof(policy)};
     set_wca(window, &data);
   }
+  // Exclude the floating window from screen capture so live desktop pixels
+  // directly behind it can be sampled cleanly for real-time optical liquid
+  // glass lens refraction without flicker or self-feedback.
+  constexpr DWORD kWdaExcludeFromCapture = 0x00000011;
+  SetWindowDisplayAffinity(window, kWdaExcludeFromCapture);
   return true;
 }
+
+struct BackdropCache {
+  HWND hwnd = nullptr;
+  HDC mem_dc = nullptr;
+  HBITMAP bmp = nullptr;
+  HGDIOBJ old_bmp = nullptr;
+  void* bits = nullptr;
+  int w = 0;
+  int h = 0;
+  std::vector<uint32_t> prev;
+
+  void ResetBitmap() {
+    if (mem_dc && old_bmp) {
+      SelectObject(mem_dc, old_bmp);
+      old_bmp = nullptr;
+    }
+    if (bmp) {
+      DeleteObject(bmp);
+      bmp = nullptr;
+    }
+    bits = nullptr;
+    w = 0;
+    h = 0;
+  }
+
+  void Destroy() {
+    ResetBitmap();
+    if (mem_dc) {
+      DeleteDC(mem_dc);
+      mem_dc = nullptr;
+    }
+    prev.clear();
+    hwnd = nullptr;
+  }
+
+  bool EnsureBitmap(HDC screen_dc, int dst_w, int dst_h) {
+    if (mem_dc && bmp && bits && w == dst_w && h == dst_h) return true;
+    ResetBitmap();
+    if (!mem_dc) {
+      mem_dc = CreateCompatibleDC(screen_dc);
+      if (!mem_dc) return false;
+    }
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = dst_w;
+    bmi.bmiHeader.biHeight = -dst_h;  // Top-down BGRA rows
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) {
+      ResetBitmap();
+      return false;
+    }
+    old_bmp = SelectObject(mem_dc, bmp);
+    w = dst_w;
+    h = dst_h;
+    prev.clear();
+    return true;
+  }
+
+  int Capture(int pad_dip, uint8_t* out_bgra, int max_bytes,
+              int* out_w, int* out_h) {
+    if (!hwnd || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return 0;
+    RECT rect{};
+    if (!GetWindowRect(hwnd, &rect)) return 0;
+    const int win_w = rect.right - rect.left;
+    const int win_h = rect.bottom - rect.top;
+    if (win_w <= 0 || win_h <= 0) return 0;
+
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const int pad_px =
+        MulDiv(std::clamp(pad_dip, 0, 96), static_cast<int>(dpi), 96);
+    const int src_x = rect.left - pad_px;
+    const int src_y = rect.top - pad_px;
+    const int src_w = win_w + pad_px * 2;
+    const int src_h = win_h + pad_px * 2;
+
+    // Keep 1:1 native pixel resolution via direct BitBlt (no downscale blur).
+    constexpr int kMaxDim = 2560;
+    int dst_w = src_w;
+    int dst_h = src_h;
+    bool downscale = false;
+    if (dst_w > kMaxDim || dst_h > kMaxDim) {
+      const double scale =
+          std::min(static_cast<double>(kMaxDim) / dst_w,
+                   static_cast<double>(kMaxDim) / dst_h);
+      dst_w = std::max(1, static_cast<int>(std::lround(dst_w * scale)));
+      dst_h = std::max(1, static_cast<int>(std::lround(dst_h * scale)));
+      downscale = true;
+    }
+
+    if (out_w) *out_w = dst_w;
+    if (out_h) *out_h = dst_h;
+    const size_t pixel_count =
+        static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h);
+    const size_t byte_count = pixel_count * 4;
+    if (!out_bgra || byte_count > static_cast<size_t>(max_bytes)) return 0;
+
+    HDC screen_dc = GetDC(nullptr);
+    if (!screen_dc) return 0;
+    if (!EnsureBitmap(screen_dc, dst_w, dst_h)) {
+      ReleaseDC(nullptr, screen_dc);
+      return 0;
+    }
+
+    BOOL ok = FALSE;
+    if (downscale) {
+      SetStretchBltMode(mem_dc, COLORONCOLOR);
+      ok = StretchBlt(mem_dc, 0, 0, dst_w, dst_h,
+                      screen_dc, src_x, src_y, src_w, src_h, SRCCOPY);
+    } else {
+      ok = BitBlt(mem_dc, 0, 0, dst_w, dst_h, screen_dc, src_x, src_y, SRCCOPY);
+    }
+    ReleaseDC(nullptr, screen_dc);
+    if (!ok) return 0;
+
+    // Force opaque alpha in BGRA8888 (native Windows DIB layout, zero channel swap).
+    auto* pixels = static_cast<uint32_t*>(bits);
+    for (size_t i = 0; i < pixel_count; ++i) {
+      pixels[i] |= 0xFF000000u;
+    }
+
+    if (prev.size() == pixel_count &&
+        std::memcmp(prev.data(), pixels, byte_count) == 0) {
+      return 2;  // Unchanged frame: skip GPU upload.
+    }
+    prev.resize(pixel_count);
+    std::memcpy(prev.data(), pixels, byte_count);
+    std::memcpy(out_bgra, pixels, byte_count);
+    return 1;
+  }
+};
+
+BackdropCache g_backdrop;
+}  // namespace
+
+extern "C" __declspec(dllexport) int aonia_capture_backdrop(
+    int pad_dip, uint8_t* out_bgra, int max_bytes, int* out_w, int* out_h) {
+  return g_backdrop.Capture(pad_dip, out_bgra, max_bytes, out_w, out_h);
 }
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_parent)
@@ -200,6 +348,15 @@ bool FlutterWindow::OnCreate() {
   SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   if (player_parent_) {
+    // Keep the floating lyric card out of the Windows taskbar & Alt+Tab so
+    // Aonia never splits into two taskbar windows.
+    const LONG_PTR ex = GetWindowLongPtr(GetHandle(), GWL_EXSTYLE);
+    SetWindowLongPtr(
+        GetHandle(), GWL_EXSTYLE,
+        (ex | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW);
+    SetWindowPos(GetHandle(), HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    g_backdrop.hwnd = GetHandle();
     ApplyPlayerBackdrop(GetHandle());
     PositionPlayer(GetHandle(), player_parent_);
   }
@@ -237,6 +394,23 @@ bool FlutterWindow::OnCreate() {
   display_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "refreshRate") {
       result->Success(flutter::EncodableValue(MonitorRefreshRate(GetHandle())));
+      return;
+    }
+    if (call.method_name() == "setRefreshRate" && call.arguments()) {
+      int hz = 60;
+      if (const auto arg = std::get_if<int32_t>(call.arguments())) {
+        hz = *arg;
+      } else if (const auto arg64 = std::get_if<int64_t>(call.arguments())) {
+        hz = static_cast<int>(*arg64);
+      }
+      const bool want_high_res = hz > 60;
+      if (want_high_res && !high_res_timer_) {
+        if (timeBeginPeriod(1) == TIMERR_NOERROR) high_res_timer_ = true;
+      } else if (!want_high_res && high_res_timer_) {
+        timeEndPeriod(1);
+        high_res_timer_ = false;
+      }
+      result->Success();
       return;
     }
     result->NotImplemented();
@@ -346,6 +520,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (high_res_timer_) {
+    timeEndPeriod(1);
+    high_res_timer_ = false;
+  }
+  if (player_parent_) g_backdrop.Destroy();
   tray_.reset();
   if (recognition_channel_) recognition_channel_->SetMethodCallHandler(nullptr);
   recognition_channel_.reset();

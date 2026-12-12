@@ -11,6 +11,7 @@ import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'nav_follower.dart';
 import 'sidebar_chrome.dart';
+import 'smooth_scroll.dart';
 import 'water_scene.dart';
 import 'social_profile.dart';
 import 'social_widgets.dart';
@@ -459,10 +460,23 @@ class PlaylistSidebar extends StatefulWidget {
 
 class _PlaylistSidebarState extends State<PlaylistSidebar> {
   StudioController get studio => widget.studio;
+  final _localScroll = SmoothScrollController();
   String filter = '';
   PlaylistOrder order = PlaylistOrder.original;
   int _localRevision = -1;
   Future<List<LocalPlaylist>> _localLists = Future.value(const []);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _localScroll.reduceMotion = quiet(context);
+  }
+
+  @override
+  void dispose() {
+    _localScroll.dispose();
+    super.dispose();
+  }
 
   void _openLocal(SocialPlaylist list) {
     if (widget.onOpen != null) {
@@ -678,8 +692,16 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.sizeOf(context).height * .26,
                     ),
-                    child: SingleChildScrollView(
-                      child: Column(
+                    child: ScrollEdgeFade(
+                      controller: _localScroll,
+                      topExtent: 14,
+                      bottomExtent: 16,
+                      child: SingleChildScrollView(
+                        controller: _localScroll,
+                        physics: const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Padding(
@@ -753,6 +775,7 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                         ],
                       ),
                     ),
+                  ),
                   );
                 },
               ),
@@ -914,7 +937,7 @@ class _PlaylistRows extends StatefulWidget {
 
 class _PlaylistRowsState extends State<_PlaylistRows>
     with SingleTickerProviderStateMixin {
-  final scroll = ScrollController();
+  final scroll = SmoothScrollController();
   late final position = NavFollower(
     this,
     widget.selection.clamp(0, widget.count - 1).toDouble(),
@@ -936,7 +959,9 @@ class _PlaylistRowsState extends State<_PlaylistRows>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (quiet(context) && widget.selection >= 0) {
+    final reduced = quiet(context);
+    scroll.reduceMotion = reduced;
+    if (reduced && widget.selection >= 0) {
       position.jumpTo(widget.selection.toDouble());
     }
   }
@@ -954,43 +979,51 @@ class _PlaylistRowsState extends State<_PlaylistRows>
       44.0,
       80.0,
     );
-    return ClipRect(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          AnimatedBuilder(
-            animation: motion,
-            child: IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: widget.selection < 0 ? 0 : 1,
-                duration: motionTime(context, 150),
-                child: RailSelection(
-                  scene: widget.selection >= 0 ? widget.scene : null,
-                  movement: motion,
+    return ScrollEdgeFade(
+      controller: scroll,
+      topExtent: 18,
+      bottomExtent: 22,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedBuilder(
+              animation: motion,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: widget.selection < 0 ? 0 : 1,
+                  duration: motionTime(context, 150),
+                  child: RailSelection(
+                    scene: widget.selection >= 0 ? widget.scene : null,
+                    movement: motion,
+                  ),
                 ),
               ),
+              builder: (context, child) => Positioned(
+                key: const ValueKey('playlist-indicator'),
+                top:
+                    5 +
+                    pitch * position.value -
+                    (scroll.hasClients ? scroll.offset : 0),
+                height: pitch - 4,
+                left: 2,
+                right: 2,
+                child: child!,
+              ),
             ),
-            builder: (context, child) => Positioned(
-              key: const ValueKey('playlist-indicator'),
-              top:
-                  5 +
-                  pitch * position.value -
-                  (scroll.hasClients ? scroll.offset : 0),
-              height: pitch - 4,
-              left: 2,
-              right: 2,
-              child: child!,
+            ListView.builder(
+              controller: scroll,
+              primary: false,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+              itemExtent: pitch,
+              itemCount: widget.count,
+              itemBuilder: widget.itemBuilder,
             ),
-          ),
-          ListView.builder(
-            controller: scroll,
-            primary: false,
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-            itemExtent: pitch,
-            itemCount: widget.count,
-            itemBuilder: widget.itemBuilder,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

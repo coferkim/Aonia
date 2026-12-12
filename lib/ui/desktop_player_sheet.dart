@@ -4,6 +4,7 @@ class _DesktopPlayerSheet extends StatelessWidget {
   const _DesktopPlayerSheet({
     required this.idle,
     required this.resizing,
+    this.chromeOpacity = 1.0,
     required this.cover,
     required this.title,
     required this.artist,
@@ -16,6 +17,7 @@ class _DesktopPlayerSheet extends StatelessWidget {
     this.resize,
   });
   final bool idle, resizing;
+  final double chromeOpacity;
   final Widget cover, title, artist, header, tools, score, progress, transport;
   final double toolsWidth;
   final Widget? resize;
@@ -155,38 +157,61 @@ class _DesktopPlayerSheet extends StatelessWidget {
               actionWidth,
               44,
             ),
-            show(
-              FittedBox(
-                alignment: Alignment.centerRight,
-                fit: BoxFit.scaleDown,
-                child: tools,
+            GenieChromeRetract(
+              key: const ValueKey('desk-tools-retract'),
+              progress: chromeOpacity,
+              away: const Offset(0, 10),
+              child: show(
+                FittedBox(
+                  alignment: Alignment.centerRight,
+                  fit: BoxFit.scaleDown,
+                  child: tools,
+                ),
+                !idle,
               ),
-              !idle,
             ),
           ),
           cell('desk-reading', reading, score),
           cell(
             'desk-header',
             Rect.fromLTWH(0, 0, width, headerHeight),
-            show(header, !idle, away: const Offset(0, -.2)),
+            GenieChromeRetract(
+              key: const ValueKey('desk-header-retract'),
+              progress: chromeOpacity,
+              away: const Offset(0, -14),
+              child: show(header, !idle, away: const Offset(0, -.2)),
+            ),
           ),
           cell(
             'desk-rail',
             rail,
-            show(
-              Column(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Flexible(child: progress),
-                  transport,
-                  const SizedBox(height: 6),
-                ],
+            GenieChromeRetract(
+              key: const ValueKey('desk-rail-retract'),
+              progress: chromeOpacity,
+              away: const Offset(0, 16),
+              child: show(
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(child: progress),
+                    transport,
+                    const SizedBox(height: 6),
+                  ],
+                ),
+                !idle,
               ),
-              !idle,
             ),
           ),
           if (resize != null)
-            Positioned(left: 8, bottom: 8, child: show(resize!, !idle)),
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: GenieChromeRetract(
+                progress: chromeOpacity,
+                away: const Offset(-8, 8),
+                child: show(resize!, !idle),
+              ),
+            ),
         ],
       );
     },

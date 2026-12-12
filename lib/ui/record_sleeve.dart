@@ -169,8 +169,11 @@ class _RecordRotation extends StatefulWidget {
   State<_RecordRotation> createState() => _RecordRotationState();
 }
 
-class _RecordRotationState extends State<_RecordRotation> {
-  double turns = 0;
+class _RecordRotationState extends State<_RecordRotation>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turns = AnimationController.unbounded(
+    vsync: this,
+  );
   late Duration previous = current;
   Duration get current => widget.timeline?.value.position ?? widget.position;
 
@@ -185,9 +188,22 @@ class _RecordRotationState extends State<_RecordRotation> {
     final next = current;
     final movement = (next - previous).inMilliseconds;
     previous = next;
-    if (widget.playing && !quiet(context) && movement > 0 && movement < 1100) {
-      setState(() => turns += movement / 12500);
+    if (!mounted) return;
+    if (!widget.playing || quiet(context)) {
+      _turns.stop();
+      return;
     }
+    if (movement <= 0 || movement >= 1100) return;
+    // Anchor each step to the currently rendered angle (_turns.value) rather
+    // than accumulating turns while the window is hidden and vsync is paused.
+    final stepMs = movement.clamp(1, 300);
+    final base = _turns.value % 1.0;
+    _turns.value = base;
+    _turns.animateTo(
+      base + stepMs / 12500,
+      duration: motionTime(context, stepMs),
+      curve: Curves.linear,
+    );
   }
 
   @override
@@ -198,6 +214,7 @@ class _RecordRotationState extends State<_RecordRotation> {
       widget.timeline?.addListener(update);
       previous = current;
     } else if (oldWidget.playing != widget.playing) {
+      if (!widget.playing) _turns.stop();
       previous = current;
     } else if (oldWidget.position != widget.position) {
       update();
@@ -207,15 +224,14 @@ class _RecordRotationState extends State<_RecordRotation> {
   @override
   void dispose() {
     widget.timeline?.removeListener(update);
+    _turns.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedRotation(
+  Widget build(BuildContext context) => RotationTransition(
     key: const ValueKey('vinyl-rotation'),
-    turns: quiet(context) ? 0 : turns,
-    duration: motionTime(context, widget.timeline == null ? 280 : 220),
-    curve: Curves.linear,
+    turns: quiet(context) ? const AlwaysStoppedAnimation(0) : _turns,
     child: widget.child,
   );
 }

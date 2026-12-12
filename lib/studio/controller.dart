@@ -81,10 +81,18 @@ class StudioController extends ChangeNotifier {
     track.isLocal ? libraryRevision.value : accountRevision,
   );
 
+  LyricRequestKey? _parsedLyricKey;
+  List<LyricLine>? _parsedLyrics;
+
+  List<LyricLine>? cachedLyricsFor(StudioTrack track) =>
+      _parsedLyricKey == lyricKeyFor(track) ? _parsedLyrics : null;
+
   Future<String> lyricsFor(StudioTrack track, {bool retry = false}) {
     final key = lyricKeyFor(track);
     if (_lyricKey != key || retry || _lyrics == null) {
       _lyricKey = key;
+      _parsedLyricKey = null;
+      _parsedLyrics = null;
       if (track.id == current?.id && _hasLyricTranslation) {
         _translatedTrackId = track.id;
         _hasLyricTranslation = false;
@@ -98,7 +106,10 @@ class StudioController extends ChangeNotifier {
               lyricKeyFor(track) != key) {
             return;
           }
-          final available = hasChineseTranslation(parseLyrics(raw));
+          final parsed = parseLyrics(raw);
+          _parsedLyricKey = key;
+          _parsedLyrics = parsed;
+          final available = hasChineseTranslation(parsed);
           final changed =
               _translatedTrackId != track.id ||
               _hasLyricTranslation != available;
@@ -518,6 +529,16 @@ class StudioController extends ChangeNotifier {
       : null;
   bool get trial =>
       backend is QualityPlayback && (backend as QualityPlayback).trial;
+  Duration get trialOffset => trial && backend is QualityPlayback
+      ? (backend as QualityPlayback).trialOffset
+      : Duration.zero;
+  Duration get lyricPosition => timeline.value.position + trialOffset;
+  Future<void> seekLyric(Duration lineTime) {
+    final offset = trialOffset;
+    if (offset <= Duration.zero) return seek(lineTime);
+    final adjusted = lineTime - offset;
+    return seek(adjusted.isNegative ? Duration.zero : adjusted);
+  }
   Future<void> changeQuality(String level) => _command(() async {
     final player = backend;
     if (player is! QualityPlayback || !qualityNames.containsKey(level)) {

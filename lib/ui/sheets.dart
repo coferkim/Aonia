@@ -20,6 +20,7 @@ import 'design.dart';
 import 'cloud_pages.dart';
 import 'cover_swipe.dart';
 import 'feature_layout.dart';
+import 'genie_sheet.dart';
 import 'glass_popover.dart';
 import 'liquid_surface.dart';
 import 'water_scene.dart';
@@ -50,28 +51,55 @@ ValueNotifier<int>? _sheetCount(BuildContext context) {
 ValueListenable<int> openPlayerSheetCount(BuildContext context) =>
     _sheetCount(context) ?? const AlwaysStoppedAnimation(0);
 
-Future<void> openPlayer(
-  BuildContext context,
-  StudioController studio, {
-  WaterSceneLink? scene,
-}) async {
-  final source = scene ?? SceneScope.maybeOf(context);
-  final navigator = Navigator.of(context);
-  final route = RawDialogRoute<void>(
-    barrierLabel: '关闭面板',
-    barrierColor: const Color(0x230f1420),
-    transitionDuration: motionTime(context, 250),
-    transitionBuilder: (_, animation, secondary, child) => FadeTransition(
-      opacity: animation,
-      child: ScaleTransition(
-        scale: Tween(
-          begin: .96,
-          end: 1.0,
-        ).animate(animation.drive(CurveTween(curve: cleanEase))),
-        child: child,
-      ),
-    ),
-    pageBuilder: (context, animation, secondary) => SafeArea(
+Rect? _lastPlayerDockRect;
+
+void recordPlayerDock(BuildContext context) {
+  final box = context.findRenderObject();
+  if (box is RenderBox && box.attached && box.hasSize && !box.size.isEmpty) {
+    _lastPlayerDockRect = anchorRect(context);
+  }
+}
+
+class _PlayerSheetRoute extends PopupRoute<void> {
+  _PlayerSheetRoute({
+    required this.studio,
+    required this.scene,
+    required this.dockRect,
+    required this.reduced,
+    required this.transitionDuration,
+    required this.reverseTransitionDuration,
+  });
+
+  final StudioController studio;
+  final WaterSceneLink? scene;
+  final Rect? dockRect;
+  final bool reduced;
+  @override
+  final Duration transitionDuration;
+  @override
+  final Duration reverseTransitionDuration;
+  final _cardKey = GlobalKey();
+
+  @override
+  Color get barrierColor => const Color(0x230f1420);
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  String get barrierLabel => '关闭面板';
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => GenieSheetStage(
+    animation: animation,
+    cardKey: _cardKey,
+    dockGlobalRect: dockRect,
+    reduced: reduced,
+    builder: (context, chromeOpacity) => SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           10,
@@ -79,26 +107,79 @@ Future<void> openPlayer(
           10,
           MediaQuery.viewInsetsOf(context).bottom + 10,
         ),
-        child: _PlayerCanvas(studio: studio, scene: source),
+        child: _PlayerCanvas(
+          studio: studio,
+          scene: scene,
+          cardKey: _cardKey,
+          chromeOpacity: chromeOpacity,
+        ),
       ),
     ),
+  );
+}
+
+Future<void> openPlayer(
+  BuildContext context,
+  StudioController studio, {
+  WaterSceneLink? scene,
+  Rect? dockRect,
+}) async {
+  final source = scene ?? SceneScope.maybeOf(context);
+  final navigator = Navigator.of(context);
+  final reduced = quiet(context);
+  final resolvedDock = dockRect ?? _lastPlayerDockRect;
+  final route = _PlayerSheetRoute(
+    studio: studio,
+    scene: source,
+    dockRect: resolvedDock,
+    reduced: reduced,
+    transitionDuration: motionTime(context, 460),
+    reverseTransitionDuration: motionTime(context, 410),
   );
   // Hide only the source route's mini player behind the translucent sheet.
   // A detail page pushed from the sheet can still show its own controls.
   final openSheets = _sheetCount(context);
   if (openSheets != null) openSheets.value++;
+  var releasedDock = false;
+  void releaseDock() {
+    if (releasedDock) return;
+    releasedDock = true;
+    if (openSheets != null) openSheets.value--;
+  }
+
+  void syncLampHandoff() {
+    final anim = route.animation;
+    if (anim == null) return;
+    // Aladdin's lamp convergence: start pulling MiniPlayer outward right as the
+    // pouring Genie funnel reaches the lamp mouth (anim <= 0.36 while closing)
+    // so the funnel stream and expanding pill merge seamlessly with zero gap.
+    if (anim.status == AnimationStatus.reverse && anim.value <= .36) {
+      releaseDock();
+    }
+  }
+
   try {
-    await navigator.push(route);
+    final result = navigator.push(route);
+    route.animation?.addListener(syncLampHandoff);
+    await result;
     await route.completed;
   } finally {
-    if (openSheets != null) openSheets.value--;
+    route.animation?.removeListener(syncLampHandoff);
+    releaseDock();
   }
 }
 
 class _PlayerCanvas extends StatefulWidget {
-  const _PlayerCanvas({required this.studio, this.scene});
+  const _PlayerCanvas({
+    required this.studio,
+    this.scene,
+    required this.cardKey,
+    this.chromeOpacity = 1.0,
+  });
   final StudioController studio;
   final WaterSceneLink? scene;
+  final GlobalKey cardKey;
+  final double chromeOpacity;
   @override
   State<_PlayerCanvas> createState() => _PlayerCanvasState();
 }
@@ -196,6 +277,7 @@ class _PlayerCanvasState extends State<_PlayerCanvas> {
               builder: (_, offset, child) =>
                   Transform.translate(offset: offset, child: child),
               child: RepaintBoundary(
+                key: widget.cardKey,
                 child: PlayerPresence(
                   enabled: desktop,
                   builder: (context, idle) => PlayerSheet(
@@ -203,6 +285,7 @@ class _PlayerCanvasState extends State<_PlayerCanvas> {
                     scene: widget.scene,
                     idle: idle,
                     resizing: resizing,
+                    chromeOpacity: widget.chromeOpacity,
                     canFloat:
                         desktop &&
                         defaultTargetPlatform == TargetPlatform.windows,
@@ -868,11 +951,13 @@ class PlayerSheet extends StatefulWidget {
     this.idle = false,
     this.canFloat = false,
     this.resizing = false,
+    this.chromeOpacity = 1.0,
   });
   final StudioController studio;
   final WaterSceneLink? scene;
   final Widget? handle, resize;
   final bool idle, canFloat, resizing;
+  final double chromeOpacity;
   @override
   State<PlayerSheet> createState() => _PlayerSheetState();
 }
@@ -1044,7 +1129,11 @@ class _PlayerSheetState extends State<PlayerSheet> {
               children: [
                 Expanded(child: identity),
                 const SizedBox(width: 8),
-                tools,
+                GenieChromeRetract(
+                  progress: widget.chromeOpacity,
+                  away: const Offset(0, 8),
+                  child: tools,
+                ),
               ],
             ),
           );
@@ -1111,7 +1200,11 @@ class _PlayerSheetState extends State<PlayerSheet> {
           );
           final content = Column(
             children: [
-              header,
+              GenieChromeRetract(
+                progress: widget.chromeOpacity,
+                away: const Offset(0, -14),
+                child: header,
+              ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 7),
@@ -1119,11 +1212,19 @@ class _PlayerSheetState extends State<PlayerSheet> {
                 ),
               ),
               metadata,
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: progress,
+              GenieChromeRetract(
+                progress: widget.chromeOpacity,
+                away: const Offset(0, 14),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 22),
+                  child: progress,
+                ),
               ),
-              transport,
+              GenieChromeRetract(
+                progress: widget.chromeOpacity,
+                away: const Offset(0, 18),
+                child: transport,
+              ),
               const SizedBox(height: 16),
             ],
           );
@@ -1135,13 +1236,22 @@ class _PlayerSheetState extends State<PlayerSheet> {
               : SingleChildScrollView(
                   child: SizedBox(height: needed, child: content),
                 );
-          return LiquidSurface(
-            key: const ValueKey('player-glass'),
-            radius: 40,
-            scene: touch ? widget.scene : null,
-            panel: true,
-            density: touch ? (palette(context).dark ? .68 : .62) : .93,
-            diffusion: touch ? 32 : 0,
+          return TweenAnimationBuilder<double>(
+            tween: Tween(end: widget.chromeOpacity),
+            duration: widget.chromeOpacity < 1
+                ? Duration.zero
+                : motionTime(context, 120),
+            curve: Curves.easeOutCubic,
+            builder: (context, shadowElevation, child) => LiquidSurface(
+              key: const ValueKey('player-glass'),
+              radius: 40,
+              scene: touch ? widget.scene : null,
+              panel: true,
+              elevation: shadowElevation,
+              density: touch ? (palette(context).dark ? .68 : .62) : .93,
+              diffusion: touch ? 32 : 0,
+              child: child!,
+            ),
             child: Stack(
               children: [
                 Positioned.fill(
@@ -1157,6 +1267,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     : _DesktopPlayerSheet(
                         idle: widget.idle,
                         resizing: widget.resizing,
+                        chromeOpacity: widget.chromeOpacity,
                         cover: CoverSwipe.forStudio(
                           studio,
                           child: RecordSleeve(
@@ -1835,11 +1946,13 @@ class _LyricsState extends State<TrackLyrics> {
     onTap: widget.onBackToCover,
     child: Semantics(
       label: widget.onBackToCover == null ? null : '显示封面',
-      child: FutureBuilder(
+      child: FutureBuilder<List<LyricLine>>(
         key: ValueKey(_key),
+        initialData: widget.studio.cachedLyricsFor(widget.track),
         future: _lines,
         builder: (context, result) {
-          if (result.connectionState != ConnectionState.done) {
+          if (result.connectionState != ConnectionState.done &&
+              !result.hasData) {
             return softSwap(
               context,
               expand: true,

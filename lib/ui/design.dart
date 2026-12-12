@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
@@ -12,6 +13,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
 import 'appearance.dart';
+import 'smooth_scroll.dart';
 
 part 'glass_controls.dart';
 part 'skeleton.dart';
@@ -113,7 +115,11 @@ class StudioScrollBehavior extends CupertinoScrollBehavior {
         thickness: 3,
         thicknessWhileDragging: 8,
         radius: const Radius.circular(4),
-        child: child,
+        child:
+            details.controller is SmoothScrollController ||
+                details.controller.runtimeType.toString() == '_ScoreController'
+            ? child
+            : SmoothWheelScroll(controller: details.controller, child: child),
       ),
     _ => child,
   };

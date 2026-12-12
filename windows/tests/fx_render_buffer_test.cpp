@@ -205,6 +205,33 @@ void TestPlaybackTimeline() {
         "NaN rate fallback");
   Check(nearlyEqual(FxPlaybackTimeline::ClampRate(8.0), 4.0),
         "upper rate clamp");
+
+  // SyncAudible subtracts both unconsumed decoder queue and WASAPI padding.
+  timeline.Reset(0.0, 200000.0);
+  Check(nearlyEqual(timeline.SyncAudible(100.0, 3840.0, 48000, 960, 1.0, 48000),
+                    0.0),
+        "primed WASAPI buffer should report 0ms audible position");
+  Check(nearlyEqual(timeline.SyncAudible(100.0, 3360.0, 48000, 960, 1.0, 48000),
+                    10.0),
+        "audible position should advance by drained WASAPI frames");
+  // Post-seek keyframe alignment: decoder actually started at 77400ms.
+  Check(nearlyEqual(
+            timeline.SyncAudible(77500.0, 3840.0, 48000, 960, 1.0, 48000),
+            77400.0),
+        "audible position should anchor to decoder PTS after seek");
+  // Cross-rate (44.1kHz decoder into 48kHz WASAPI at 1.5x speed).
+  Check(nearlyEqual(
+            timeline.SyncAudible(10000.0, 4410.0, 44100, 960, 1.5, 48000),
+            9870.0),
+        "cross-rate SyncAudible calculation mismatch");
+  // Clamps to [0, duration].
+  Check(nearlyEqual(timeline.SyncAudible(10.0, 0.0, 48000, 4800, 1.0, 48000),
+                    0.0),
+        "SyncAudible should clamp negative audible time to 0");
+  Check(nearlyEqual(
+            timeline.SyncAudible(250000.0, 0.0, 48000, 0, 1.0, 48000),
+            200000.0),
+        "SyncAudible should clamp audible time to track duration");
 }
 
 }  // namespace

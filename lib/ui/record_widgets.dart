@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -13,6 +14,7 @@ import 'queue_modes.dart';
 import 'cloud_art.dart';
 import 'song_tools.dart';
 import 'liquid_surface.dart';
+import 'genie_sheet.dart';
 import 'sheets.dart';
 import 'glass_popover.dart';
 import 'full_player.dart';
@@ -492,114 +494,136 @@ class MiniPlayer extends StatelessWidget {
     valueListenable: openPlayerSheetCount(context),
     builder: (context, openSheets, _) {
       final current = studio.current;
-      if (current == null || openSheets > 0) return const SizedBox.shrink();
-      return _buildPlayer(context, current);
+      return _MiniPlayerDock(
+        visible: current != null && openSheets == 0,
+        track: current,
+        builder: (context, track, fullWidth, contentOpacity, pulling) =>
+            _buildPlayer(
+              context,
+              track,
+              fullWidth: fullWidth,
+              contentOpacity: contentOpacity,
+              pulling: pulling,
+            ),
+      );
     },
   );
 
-  Widget _buildPlayer(BuildContext context, StudioTrack current) {
+  Widget _buildPlayer(
+    BuildContext context,
+    StudioTrack current, {
+    double? fullWidth,
+    double contentOpacity = 1.0,
+    bool pulling = false,
+  }) {
+    warmGenieShader();
     final colors = palette(context);
-    return LiquidSurface(
-      key: const ValueKey('mini-glass'),
-      radius: 999,
-      scene: scene,
-      density: colors.dark ? .62 : .52,
-      diffusion: 16,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final wide = !docked && box.maxWidth >= 504;
-          final roomForNext = box.maxWidth >= (docked ? 240 : 420);
-          final buttonSize = wide ? 36.0 : 34.0;
-          Widget tool(
-            String id,
-            String label,
-            IconData icon,
-            void Function(BuildContext, Rect) tap,
-          ) => Builder(
-            builder: (button) => RoundTool(
-              key: ValueKey('mini-$id'),
-              size: buttonSize,
-              iconSize: wide ? 18 : 17,
-              label: label,
-              icon: icon,
-              onTap: () => tap(context, anchorRect(button)),
-            ),
-          );
-          final disc = _SpinningDisc(
-            key: ValueKey(current.id),
-            studio: studio,
-            track: current,
-            size: wide ? 44 : 42,
-          );
-          final meta = box.maxWidth >= 204
-              ? Expanded(
-                  child: softSwap(
-                    context,
-                    alignment: Alignment.centerLeft,
-                    child: Column(
-                      key: ValueKey(current.id),
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                studio.trial
-                                    ? '试听 · ${current.title}'
-                                    : current.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type(
-                                  wide ? 15 : 14.5,
-                                  weight: FontWeight.w700,
+    return Builder(
+      builder: (dockContext) => LiquidSurface(
+        key: const ValueKey('mini-glass'),
+        radius: 999,
+        scene: scene,
+        density: colors.dark ? .62 : .52,
+        diffusion: 16,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final layoutWidth = fullWidth ?? box.maxWidth;
+            final wide = !docked && layoutWidth >= 504;
+            final roomForNext = layoutWidth >= (docked ? 240 : 420);
+            final buttonSize = wide ? 36.0 : 34.0;
+            Widget tool(
+              String id,
+              String label,
+              IconData icon,
+              void Function(BuildContext, Rect) tap,
+            ) => Builder(
+              builder: (button) => RoundTool(
+                key: ValueKey('mini-$id'),
+                size: buttonSize,
+                iconSize: wide ? 18 : 17,
+                label: label,
+                icon: icon,
+                onTap: () => tap(context, anchorRect(button)),
+              ),
+            );
+            final disc = _SpinningDisc(
+              key: ValueKey(current.id),
+              studio: studio,
+              track: current,
+              size: wide ? 44 : 42,
+            );
+            final meta = layoutWidth >= 204
+                ? Expanded(
+                    child: softSwap(
+                      context,
+                      alignment: Alignment.centerLeft,
+                      child: Column(
+                        key: ValueKey(current.id),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  studio.trial
+                                      ? '试听 · ${current.title}'
+                                      : current.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type(
+                                    wide ? 15 : 14.5,
+                                    weight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (wide && current.hasMv) ...[
-                              const SizedBox(width: 6),
-                              MvBadge(
-                                key: const ValueKey('mini-mv'),
-                                track: current,
-                                compact: true,
-                                onTap: () =>
-                                    openSongMv(context, studio, current),
-                              ),
+                              if (wide && current.hasMv) ...[
+                                const SizedBox(width: 6),
+                                MvBadge(
+                                  key: const ValueKey('mini-mv'),
+                                  track: current,
+                                  compact: true,
+                                  onTap: () =>
+                                      openSongMv(context, studio, current),
+                                ),
+                              ],
                             ],
-                          ],
-                        ),
-                        const SizedBox(height: 1),
-                        ArtistByline(current, studio, size: 12, flush: true),
-                      ],
+                          ),
+                          const SizedBox(height: 1),
+                          ArtistByline(current, studio, size: 12, flush: true),
+                        ],
+                      ),
                     ),
-                  ),
-                )
-              : null;
-          final recordContent = wide
-              ? Row(
-                  mainAxisSize: MainAxisSize.max,
-                  children: [
-                    CoverSwipe.forStudio(studio, child: disc),
-                    if (meta != null) ...[const SizedBox(width: 10), meta],
-                  ],
-                )
-              : CoverSwipe.forStudio(
-                  studio,
-                  child: Row(
+                  )
+                : null;
+            final recordContent = wide
+                ? Row(
                     mainAxisSize: MainAxisSize.max,
                     children: [
-                      disc,
+                      CoverSwipe.forStudio(studio, child: disc),
                       if (meta != null) ...[const SizedBox(width: 10), meta],
                     ],
-                  ),
-                );
-          final record = SpringTap(
-            key: const ValueKey('open-player'),
-            label: '展开播放器，${current.title}',
-            onTap: onOpen,
-            hint: false,
-            child: recordContent,
-          );
+                  )
+                : CoverSwipe.forStudio(
+                    studio,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.max,
+                      children: [
+                        disc,
+                        if (meta != null) ...[const SizedBox(width: 10), meta],
+                      ],
+                    ),
+                  );
+            final record = SpringTap(
+              key: const ValueKey('open-player'),
+              label: '展开播放器，${current.title}',
+              onTap: () {
+                recordPlayerDock(dockContext);
+                onOpen();
+              },
+              hint: false,
+              child: recordContent,
+            );
           final progress = PlayerProgress(
             key: ValueKey(current.id),
             studio: studio,
@@ -626,8 +650,8 @@ class MiniPlayer extends StatelessWidget {
               fullscreen: () => openFullPlayer(context, studio),
             ),
           );
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
+            final body = Padding(
+              padding: EdgeInsets.fromLTRB(
               wide ? 18 : 10,
               wide ? 6 : 7,
               wide ? 16 : 10,
@@ -721,8 +745,156 @@ class MiniPlayer extends StatelessWidget {
                     ],
                   ),
           );
+          // Keep a stable widget tree across pulling & settled states so
+          // _SpinningDisc and RecordArt never remount or flash when expansion ends.
+          if (!layoutWidth.isFinite || layoutWidth <= 0) return body;
+          return UnconstrainedBox(
+            constrainedAxis: Axis.vertical,
+            alignment: Alignment.center,
+            clipBehavior: pulling ? Clip.hardEdge : Clip.none,
+            child: SizedBox(
+              width: layoutWidth,
+              child: Opacity(opacity: contentOpacity, child: body),
+            ),
+          );
         },
       ),
+      ),
+    );
+  }
+}
+
+/// Pulls the MiniPlayer pill symmetrically outward to both left and right from
+/// the exact center contraction point after PlayerSheet closes (and tucks it
+/// smoothly inward when PlayerSheet opens).
+class _MiniPlayerDock extends StatefulWidget {
+  const _MiniPlayerDock({
+    required this.visible,
+    required this.track,
+    required this.builder,
+  });
+
+  final bool visible;
+  final StudioTrack? track;
+  final Widget Function(
+    BuildContext context,
+    StudioTrack track,
+    double? fullWidth,
+    double contentOpacity,
+    bool pulling,
+  )
+  builder;
+
+  @override
+  State<_MiniPlayerDock> createState() => _MiniPlayerDockState();
+}
+
+class _MiniPlayerDockState extends State<_MiniPlayerDock>
+    with SingleTickerProviderStateMixin {
+  static const _pullCurve = Cubic(.16, 1, .30, 1);
+
+  late final AnimationController _expand = AnimationController(
+    vsync: this,
+    value: widget.visible ? 1.0 : 0.0,
+    duration: const Duration(milliseconds: 340),
+    reverseDuration: const Duration(milliseconds: 140),
+  );
+  StudioTrack? _cachedTrack;
+
+  @override
+  void initState() {
+    super.initState();
+    _cachedTrack = widget.track;
+  }
+
+  @override
+  void didUpdateWidget(_MiniPlayerDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.track != null) _cachedTrack = widget.track;
+    if (widget.visible == oldWidget.visible) return;
+    if (quiet(context)) {
+      _expand.value = widget.visible ? 1.0 : 0.0;
+    } else if (widget.visible) {
+      _expand.forward(from: 0);
+    } else {
+      _expand.reverse();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (quiet(context)) {
+      _expand.value = widget.visible ? 1.0 : 0.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _expand.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final track = widget.track ?? _cachedTrack;
+    if (track == null) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: _expand,
+      builder: (context, _) {
+        final raw = _expand.value;
+        if (!widget.visible && raw <= 0.001) {
+          return const SizedBox.shrink();
+        }
+        final settled = raw >= 0.999 && widget.visible;
+        final eased = settled
+            ? 1.0
+            : _expand.status == AnimationStatus.reverse
+            ? Curves.easeInCubic.transform(raw)
+            : _pullCurve.transform(raw);
+        final shellOpacity = settled
+            ? 1.0
+            : Curves.easeOut.transform((raw / .26).clamp(0.0, 1.0));
+        final contentOpacity = settled
+            ? 1.0
+            : Curves.easeOut.transform(((eased - .18) / .82).clamp(0.0, 1.0));
+        // Keep the exact same ancestor tree across settled & pulling states so
+        // LiquidSurface's shader/backdrop and _SpinningDisc never remount or
+        // flash on the final frame of expansion.
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final fullWidth = constraints.maxWidth;
+            final hasWidth = fullWidth.isFinite && fullWidth > 0;
+            final spoutWidth = hasWidth
+                ? math.min(fullWidth, (fullWidth * .14).clamp(72.0, 124.0))
+                : 0.0;
+            final currentWidth = !hasWidth
+                ? null
+                : settled
+                ? fullWidth
+                : ui.lerpDouble(spoutWidth, fullWidth, eased)!;
+            return Align(
+              alignment: Alignment.center,
+              child: IgnorePointer(
+                ignoring: !widget.visible,
+                child: Opacity(
+                  opacity: shellOpacity,
+                  child: SizedBox(
+                    width: currentWidth,
+                    child: widget.builder(
+                      context,
+                      track,
+                      hasWidth && !settled ? fullWidth : null,
+                      contentOpacity,
+                      hasWidth && !settled,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -819,30 +991,69 @@ class _SpinningDisc extends StatefulWidget {
   State<_SpinningDisc> createState() => _SpinningDiscState();
 }
 
-class _SpinningDiscState extends State<_SpinningDisc> {
-  double angle = 0;
-  late Duration last = widget.studio.timeline.value.position;
+class _SpinningDiscState extends State<_SpinningDisc>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turns = AnimationController.unbounded(
+    vsync: this,
+  );
+  late Duration _last = widget.studio.timeline.value.position;
+
   @override
   void initState() {
     super.initState();
-    widget.studio.timeline.addListener(tick);
+    widget.studio.timeline.addListener(_tick);
+    widget.studio.addListener(_onStudio);
   }
 
-  void tick() {
-    final now = widget.studio.timeline.value.position,
-        elapsed = (now - last).inMilliseconds;
-    last = now;
-    if (widget.studio.playing &&
-        elapsed > 0 &&
-        elapsed <= 1500 &&
-        !quiet(context)) {
-      setState(() => angle += elapsed / 18000);
+  @override
+  void didUpdateWidget(_SpinningDisc oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.studio != widget.studio) {
+      oldWidget.studio.timeline.removeListener(_tick);
+      oldWidget.studio.removeListener(_onStudio);
+      widget.studio.timeline.addListener(_tick);
+      widget.studio.addListener(_onStudio);
+      _last = widget.studio.timeline.value.position;
+      if (!widget.studio.playing) _turns.stop();
+    } else if (oldWidget.track.id != widget.track.id) {
+      _last = widget.studio.timeline.value.position;
     }
+  }
+
+  void _onStudio() {
+    if (!widget.studio.playing) {
+      _turns.stop();
+      _last = widget.studio.timeline.value.position;
+    }
+  }
+
+  void _tick() {
+    final now = widget.studio.timeline.value.position;
+    final elapsed = (now - _last).inMilliseconds;
+    _last = now;
+    if (!mounted) return;
+    if (!widget.studio.playing || quiet(context)) {
+      _turns.stop();
+      return;
+    }
+    if (elapsed <= 0 || elapsed > 1500) return;
+    // Anchor each step to the currently rendered angle (_turns.value) rather
+    // than accumulating turns while the window is hidden and vsync is paused.
+    final stepMs = elapsed.clamp(1, 300);
+    final current = _turns.value % 1.0;
+    _turns.value = current;
+    _turns.animateTo(
+      current + stepMs / 18000,
+      duration: motionTime(context, stepMs),
+      curve: Curves.linear,
+    );
   }
 
   @override
   void dispose() {
-    widget.studio.timeline.removeListener(tick);
+    widget.studio.timeline.removeListener(_tick);
+    widget.studio.removeListener(_onStudio);
+    _turns.dispose();
     super.dispose();
   }
 
@@ -850,10 +1061,9 @@ class _SpinningDiscState extends State<_SpinningDisc> {
   Widget build(BuildContext context) => Stack(
     alignment: Alignment.center,
     children: [
-      AnimatedRotation(
-        turns: quiet(context) ? 0 : angle,
-        duration: motionTime(context, 200),
-        curve: Curves.linear,
+      RotationTransition(
+        key: const ValueKey('mini-disc-rotation'),
+        turns: quiet(context) ? const AlwaysStoppedAnimation(0) : _turns,
         child: RecordArt(
           widget.track,
           backend: widget.studio.backend,

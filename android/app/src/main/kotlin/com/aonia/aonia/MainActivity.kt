@@ -22,6 +22,53 @@ class MainActivity : AudioServiceActivity() {
     private val activityChannels = mutableListOf<MethodChannel>()
     private val pickDownloadDirCode = 18947
     private var pendingDirResult: MethodChannel.Result? = null
+    private var requestedRefreshRate: Float = 0f
+
+    private fun applyRefreshRate(requested: Float) {
+        if (requested < 60f) return
+        requestedRefreshRate = requested
+        val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+        val attrs = window.attributes
+        if (activeDisplay != null && android.os.Build.VERSION.SDK_INT >= 23) {
+            val current = activeDisplay.mode
+            val sameSize = activeDisplay.supportedModes.filter {
+                it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+            }
+            val preferred = sameSize
+                .filter { it.refreshRate <= requested + 0.5f }
+                .maxByOrNull { it.refreshRate }
+                ?: sameSize.minByOrNull { kotlin.math.abs(it.refreshRate - requested) }
+            if (preferred != null) attrs.preferredDisplayModeId = preferred.modeId
+        }
+        attrs.preferredRefreshRate = requested
+        window.attributes = attrs
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            fun applySurface(view: android.view.View) {
+                if (view is android.view.SurfaceView) {
+                    val surface = view.holder.surface
+                    if (surface != null && surface.isValid) {
+                        runCatching {
+                            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                surface.setFrameRate(
+                                    requested,
+                                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                                    android.view.Surface.CHANGE_FRAME_RATE_ALWAYS,
+                                )
+                            } else {
+                                surface.setFrameRate(
+                                    requested,
+                                    android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                                )
+                            }
+                        }
+                    }
+                } else if (view is android.view.ViewGroup) {
+                    for (i in 0 until view.childCount) applySurface(view.getChildAt(i))
+                }
+            }
+            window.decorView?.let { applySurface(it) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The media service and each Activity use the same engine and live player.
@@ -40,6 +87,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (requestedRefreshRate >= 60f) applyRefreshRate(requestedRefreshRate)
         if (packageName.endsWith(".designpreview")) return
         if (android.os.Build.VERSION.SDK_INT < 33) return
         val permission = android.Manifest.permission.POST_NOTIFICATIONS
@@ -141,21 +189,7 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "setRefreshRate" -> {
                     val requested = (call.arguments as? Number)?.toFloat() ?: 60f
-                    val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
-                    val attrs = window.attributes
-                    if (activeDisplay != null && android.os.Build.VERSION.SDK_INT >= 23) {
-                        val current = activeDisplay.mode
-                        val sameSize = activeDisplay.supportedModes.filter {
-                            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
-                        }
-                        val preferred = sameSize
-                            .filter { it.refreshRate <= requested + 0.5f }
-                            .maxByOrNull { it.refreshRate }
-                            ?: sameSize.minByOrNull { kotlin.math.abs(it.refreshRate - requested) }
-                        if (preferred != null) attrs.preferredDisplayModeId = preferred.modeId
-                    }
-                    attrs.preferredRefreshRate = requested
-                    window.attributes = attrs
+                    applyRefreshRate(requested)
                     result.success(null)
                 }
                 else -> result.notImplemented()

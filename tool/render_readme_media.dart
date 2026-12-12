@@ -106,6 +106,8 @@ class _ReadmeBackend
   String? streamLevel = 'lossless';
   @override
   bool trial = false;
+  @override
+  Duration trialOffset = Duration.zero;
 
   Json _session = {
     'MUSIC_U': {'value': 'ferkim-preview-session', 'until': null},

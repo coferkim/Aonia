@@ -64,6 +64,11 @@ struct FxPlayer {
   int openResult = -1;
   long long openGen = -1;
   std::thread worker;
+  HANDLE controlEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+  void SignalControl() {
+    if (controlEvent) SetEvent(controlEvent);
+  }
 
   static FxPlayer& Instance() {
     static FxPlayer instance;
@@ -173,6 +178,28 @@ struct FxPlayer {
       return;
     }
 
+    // 查询解码器实际输出采样率与声道数（避免源采样率与 WASAPI 不一致时漂移）
+    UINT32 decoderRate = mixRate;
+    UINT32 decoderChannels = 2;
+    auto refreshDecoderFormat = [&]() {
+      ComPtr<IMFMediaType> actual;
+      if (SUCCEEDED(reader->GetCurrentMediaType(
+              static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+              &actual))) {
+        UINT32 sr = 0;
+        if (SUCCEEDED(actual->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &sr)) &&
+            sr > 0) {
+          decoderRate = sr;
+        }
+        UINT32 ch = 0;
+        if (SUCCEEDED(actual->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &ch)) &&
+            ch > 0) {
+          decoderChannels = ch;
+        }
+      }
+    };
+    refreshDecoderFormat();
+
     // 时长（无法获知时保持 0）
     aonia::FxPlaybackTimeline timeline;
     if (gen == generation.load()) {
@@ -201,43 +228,49 @@ struct FxPlayer {
     input.reserve(static_cast<size_t>(bufferFrames) * 2);
     double cursor = 0.0;        // 消费游标（帧）
     bool eof = false;
-
-    auto doSeek = [&]() {
-      const double target = seekMs.load();
-      PROPVARIANT pv;
-      PropVariantInit(&pv);
-      pv.vt = VT_I8;
-      pv.hVal.QuadPart =
-          static_cast<LONGLONG>(target * 10000.0);  // 100ns 单位
-      reader->SetCurrentPosition(GUID_NULL, pv);
-      PropVariantClear(&pv);
-      input.clear();
-      cursor = 0.0;
-      eof = false;
-      timeline.Seek(target);
-      positionMs.store(timeline.position_ms());
-      engine.reset();
-    };
+    bool wasapiRunning = false;
+    bool hasDecodedEnd = false;
+    bool needPtsAnchor = true;
+    double decodedEndMs = 0.0;
+    LONGLONG lastSampleTime = -1;
 
     double producedRate = 1.0;
     auto produce = [&](float* block, UINT32 want, UINT32& produced) -> HRESULT {
-      const double step = aonia::FxPlaybackTimeline::ClampRate(rate.load());
-      producedRate = step;
-
-      const bool direct = step == 1.0 && cursor == 0.0;
-      // Include a lookahead frame for fractional playback rates.
-      const size_t needFrames = direct ? want : (std::max)(
-          static_cast<size_t>(cursor + (want - 1) * step) + 2,
-          static_cast<size_t>(cursor + want * step));
+      const double playbackRate =
+          aonia::FxPlaybackTimeline::ClampRate(rate.load());
+      producedRate = playbackRate;
+      double step = 1.0;
+      bool direct = false;
+      size_t needFrames = want;
+      auto updateResampleStep = [&]() {
+        const double rateRatio =
+            static_cast<double>(decoderRate) / static_cast<double>(mixRate);
+        step = playbackRate * rateRatio;
+        direct = step == 1.0 && cursor == 0.0;
+        // Include a lookahead frame for fractional playback rates.
+        needFrames = direct ? want : (std::max)(
+            static_cast<size_t>(cursor + (want - 1) * step) + 2,
+            static_cast<size_t>(cursor + want * step));
+      };
+      updateResampleStep();
       while (!eof && input.size() / 2 < needFrames) {
         if (!active()) return E_ABORT;
         DWORD flags = 0;
+        LONGLONG sampleTime = -1;
         ComPtr<IMFSample> sample;
         HRESULT result = reader->ReadSample(
             static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
-            nullptr, &flags, nullptr, &sample);
+            nullptr, &flags, &sampleTime, &sample);
         if (FAILED(result)) return result;
         if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+          refreshDecoderFormat();
+          updateResampleStep();
+          needPtsAnchor = true;
+        }
+        if (flags & MF_SOURCE_READERF_STREAMTICK) {
+          needPtsAnchor = true;
+        }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) eof = true;
         if (!sample) continue;
 
@@ -248,14 +281,48 @@ struct FxPlayer {
         DWORD length = 0;
         result = buffer->Lock(&data, nullptr, &length);
         if (FAILED(result)) return result;
-        if (length % kStereoFrameBytes != 0 || (length && !data)) {
+        const UINT32 frameBytes =
+            static_cast<UINT32>(decoderChannels * sizeof(float));
+        if (frameBytes == 0 || length % frameBytes != 0 ||
+            (length && !data)) {
           buffer->Unlock();
           return MF_E_INVALIDMEDIATYPE;
         }
-        if (length != 0) {
+        const size_t sampleFrames = length / frameBytes;
+        if (sampleFrames != 0) {
           const size_t offset = input.size();
-          input.resize(offset + length / sizeof(float));
-          std::memcpy(input.data() + offset, data, length);
+          input.resize(offset + sampleFrames * 2);
+          const float* src = reinterpret_cast<const float*>(data);
+          if (decoderChannels == 2) {
+            std::memcpy(input.data() + offset, data, length);
+          } else if (decoderChannels == 1) {
+            for (size_t i = 0; i < sampleFrames; ++i) {
+              input[offset + i * 2] = src[i];
+              input[offset + i * 2 + 1] = src[i];
+            }
+          } else {
+            for (size_t i = 0; i < sampleFrames; ++i) {
+              input[offset + i * 2] = src[i * decoderChannels];
+              input[offset + i * 2 + 1] = src[i * decoderChannels + 1];
+            }
+          }
+          const double sampleDurMs =
+              static_cast<double>(sampleFrames) /
+              static_cast<double>(decoderRate) * 1000.0;
+          const bool validPts = sampleTime >= 0 &&
+              (flags & MF_SOURCE_READERF_STREAMTICK) == 0;
+          if (validPts && (needPtsAnchor || sampleTime != lastSampleTime)) {
+            decodedEndMs =
+                static_cast<double>(sampleTime) / 10000.0 + sampleDurMs;
+            lastSampleTime = sampleTime;
+            hasDecodedEnd = true;
+            needPtsAnchor = false;
+          } else if (hasDecodedEnd) {
+            decodedEndMs += sampleDurMs;
+          } else {
+            decodedEndMs = timeline.position_ms() + sampleDurMs;
+            hasDecodedEnd = true;
+          }
         }
         buffer->Unlock();
       }
@@ -302,14 +369,64 @@ struct FxPlayer {
       return S_OK;
     };
 
+    auto syncAudiblePosition = [&](UINT32 wasapiPadding, double activeRate) {
+      if (!active()) return;
+      if (hasDecodedEnd) {
+        const double queuedSource =
+            static_cast<double>(input.size() / 2) - cursor;
+        positionMs.store(timeline.SyncAudible(
+            decodedEndMs, queuedSource > 0.0 ? queuedSource : 0.0, decoderRate,
+            wasapiPadding, activeRate, mixRate));
+      }
+    };
+
     auto refill = [&](UINT32 padding) {
       UINT32 written = 0;
-      producedRate = 1.0;
+      producedRate = aonia::FxPlaybackTimeline::ClampRate(rate.load());
       const HRESULT result = output.Refill(padding, produce, written);
-      if (written != 0 && active()) {
-        positionMs.store(timeline.Advance(written, producedRate, mixRate));
+      if (active()) {
+        if (hasDecodedEnd) {
+          syncAudiblePosition(padding + written, producedRate);
+        } else if (written != 0) {
+          positionMs.store(timeline.Advance(written, producedRate, mixRate));
+        }
       }
       return result;
+    };
+
+    auto doSeek = [&]() -> HRESULT {
+      const double target = seekMs.load();
+      if (wasapiRunning) {
+        client->Stop();
+        wasapiRunning = false;
+      }
+      client->Reset();
+      PROPVARIANT pv;
+      PropVariantInit(&pv);
+      pv.vt = VT_I8;
+      pv.hVal.QuadPart =
+          static_cast<LONGLONG>(target * 10000.0);  // 100ns 单位
+      reader->SetCurrentPosition(GUID_NULL, pv);
+      PropVariantClear(&pv);
+      input.clear();
+      cursor = 0.0;
+      eof = false;
+      hasDecodedEnd = false;
+      needPtsAnchor = true;
+      decodedEndMs = target;
+      lastSampleTime = -1;
+      timeline.Seek(target);
+      positionMs.store(timeline.position_ms());
+      engine.reset();
+      if (state.load() == kStatePlaying && active()) {
+        HRESULT r = refill(0);
+        if (FAILED(r)) return r;
+        if (!active()) return E_ABORT;
+        r = client->Start();
+        if (FAILED(r)) return r;
+        wasapiRunning = true;
+      }
+      return S_OK;
     };
 
     // Prime the stream before the device asks for its first packet.
@@ -319,21 +436,46 @@ struct FxPlayer {
       fail(hr);
       return;
     }
+    wasapiRunning = true;
     ReportOpen(gen, 0, kStatePlaying);
 
+    HANDLE waitHandles[2] = {event, controlEvent};
+    const DWORD waitCount = controlEvent ? 2 : 1;
     bool completed = false;
     while (active()) {
       if (resetPending.exchange(false)) engine.reset();
-      if (seekPending.exchange(false)) doSeek();
-      const DWORD wait = WaitForSingleObject(event, 100);
+      if (seekPending.exchange(false)) {
+        if (FAILED(doSeek())) break;
+      }
+      const int curState = state.load();
+      if (curState == kStatePaused) {
+        if (wasapiRunning) {
+          client->Stop();
+          wasapiRunning = false;
+        }
+      } else if (curState == kStatePlaying && !wasapiRunning) {
+        UINT32 padding = 0;
+        if (FAILED(client->GetCurrentPadding(&padding))) break;
+        if (padding == 0 && !(eof && input.empty())) {
+          if (FAILED(refill(0))) break;
+        }
+        if (FAILED(client->Start())) break;
+        wasapiRunning = true;
+      }
+
+      const DWORD wait =
+          WaitForMultipleObjects(waitCount, waitHandles, FALSE, 100);
       if (!active()) break;
       if (wait == WAIT_TIMEOUT) continue;
+      if (wait == WAIT_OBJECT_0 + 1) continue;  // controlEvent: 立刻进入下一轮处理暂停/恢复/Seek
       if (wait != WAIT_OBJECT_0) break;
       if (state.load() == kStatePaused || seekPending.load()) continue;
 
       UINT32 padding = 0;
       if (FAILED(client->GetCurrentPadding(&padding))) break;
       if (eof && input.empty()) {
+        syncAudiblePosition(padding,
+                            aonia::FxPlaybackTimeline::ClampRate(rate.load()));
         if (padding == 0) {
           completed = true;
           break;
@@ -343,7 +485,7 @@ struct FxPlayer {
       }
     }
 
-    client->Stop();
+    if (wasapiRunning) client->Stop();
     if (active()) state.store(completed ? kStateCompleted : kStateStopped);
     cleanup();
   }
@@ -358,8 +500,11 @@ AEFX_API int aefx_play(const wchar_t* source, int timeoutMs) {
   FxPlayer& p = FxPlayer::Instance();
   const long long gen = p.generation.fetch_add(1) + 1;
   p.stopFlag.store(true);
+  p.seekPending.store(false);
+  p.resetPending.store(false);
   p.durationMs.store(0.0);
   p.positionMs.store(0.0);
+  p.SignalControl();
   {
     std::lock_guard<std::mutex> lock(p.apiMutex);
     p.openDone = false;
@@ -384,27 +529,35 @@ AEFX_API int aefx_play(const wchar_t* source, int timeoutMs) {
 AEFX_API void aefx_pause(void) {
   FxPlayer& p = FxPlayer::Instance();
   int expected = kStatePlaying;
-  p.state.compare_exchange_strong(expected, kStatePaused);
+  if (p.state.compare_exchange_strong(expected, kStatePaused)) {
+    p.SignalControl();
+  }
 }
 
 AEFX_API void aefx_resume(void) {
   FxPlayer& p = FxPlayer::Instance();
   int expected = kStatePaused;
-  p.state.compare_exchange_strong(expected, kStatePlaying);
+  if (p.state.compare_exchange_strong(expected, kStatePlaying)) {
+    p.SignalControl();
+  }
 }
 
 AEFX_API void aefx_stop(void) {
   FxPlayer& p = FxPlayer::Instance();
   p.stopFlag.store(true);
+  p.seekPending.store(false);
   p.state.store(kStateStopped);
   p.positionMs.store(0.0);
+  p.SignalControl();
 }
 
 AEFX_API void aefx_seek_ms(double milliseconds) {
   FxPlayer& p = FxPlayer::Instance();
   if (milliseconds < 0) milliseconds = 0;
   p.seekMs.store(milliseconds);
+  p.positionMs.store(milliseconds);
   p.seekPending.store(true);
+  p.SignalControl();
 }
 
 AEFX_API void aefx_set_volume(double value) {
