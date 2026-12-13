@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 namespace {
 
@@ -54,7 +55,12 @@ void TestWorkAreaMath() {
         "ptMaxTrackSize should expand to fit maximized work area");
 }
 
+bool fullscreen = false;
+int resize_events = 0;
 LRESULT CALLBACK TestWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+  if (msg == WM_SIZE) ++resize_events;
+  if (fullscreen && msg == WM_NCCALCSIZE && wparam) return 0;
+  if (fullscreen) return DefWindowProc(hwnd, msg, wparam, lparam);
   if (msg == WM_GETMINMAXINFO) {
     DefWindowProc(hwnd, msg, wparam, lparam);
     auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
@@ -80,7 +86,34 @@ LRESULT CALLBACK TestWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
   return DefWindowProc(hwnd, msg, wparam, lparam);
 }
 
-void TestLiveFramelessMaximize() {
+void CheckPlayerExit(HWND hwnd) {
+  const BOOL zoomed = IsZoomed(hwnd);
+  aonia::FullscreenFrame frame;
+  RECT screen{};
+  Check(frame.Capture(hwnd, screen), "capture player frame");
+  RECT original_client{};
+  GetClientRect(hwnd, &original_client);
+  fullscreen = true;
+  Check(frame.Enter(hwnd, screen), "apply fullscreen");
+  RECT rect{};
+  GetWindowRect(hwnd, &rect);
+  Check(SameRect(rect, screen), "fullscreen must cover the monitor");
+  resize_events = 0;
+  fullscreen = false;
+  frame.Restore(hwnd);
+  Check(resize_events <= 1, "exit must resize the surface at most once");
+  Check(IsZoomed(hwnd) == zoomed, "exit must preserve maximize state");
+  GetWindowRect(hwnd, &rect);
+  Check(SameRect(rect, frame.bounds), "exit must recover the original bounds");
+  GetClientRect(hwnd, &rect);
+  Check(SameRect(rect, original_client), "exit must recover client dimensions");
+  WINDOWPLACEMENT after{sizeof(WINDOWPLACEMENT)};
+  GetWindowPlacement(hwnd, &after);
+  Check(SameRect(after.rcNormalPosition, frame.placement.rcNormalPosition),
+        "fullscreen must not overwrite the previous restore target");
+}
+
+void TestLiveFramelessMaximize(bool hidden) {
   constexpr wchar_t kClass[] = L"Aonia.TestMaximizeWindow";
   WNDCLASSW wc{};
   wc.lpfnWndProc = TestWndProc;
@@ -95,8 +128,18 @@ void TestLiveFramelessMaximize() {
       100, 100, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
   Check(hwnd != nullptr, "CreateWindowW failed");
 
-  ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-  ShowWindow(hwnd, SW_MAXIMIZE);
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE |
+               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  CheckPlayerExit(hwnd);
+  if (hidden) {
+    const auto style = GetWindowLongPtr(hwnd, GWL_STYLE);
+    Check(aonia::FullscreenFrame::Apply(hwnd, style | WS_MAXIMIZE,
+                                       aonia::MaximizedWorkArea(hwnd)),
+          "hidden test maximize");
+  } else {
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    ShowWindow(hwnd, SW_MAXIMIZE);
+  }
 
   Check(IsZoomed(hwnd) != FALSE, "window should report IsZoomed after SW_MAXIMIZE");
   const RECT expected = aonia::MaximizedWorkArea(hwnd);
@@ -111,8 +154,11 @@ void TestLiveFramelessMaximize() {
             (client_rect.bottom - client_rect.top) == (expected.bottom - expected.top),
         "maximized client rect must match monitor work area");
 
-  ShowWindow(hwnd, SW_RESTORE);
-  Check(IsZoomed(hwnd) == FALSE, "window should leave zoomed state on SW_RESTORE");
+  CheckPlayerExit(hwnd);
+  if (!hidden) {
+    ShowWindow(hwnd, SW_RESTORE);
+    Check(IsZoomed(hwnd) == FALSE, "window should leave zoomed state on SW_RESTORE");
+  }
 
   DestroyWindow(hwnd);
   UnregisterClassW(kClass, wc.hInstance);
@@ -120,8 +166,8 @@ void TestLiveFramelessMaximize() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   TestWorkAreaMath();
-  TestLiveFramelessMaximize();
+  TestLiveFramelessMaximize(argc > 1 && std::string(argv[1]) == "--hidden");
   return EXIT_SUCCESS;
 }

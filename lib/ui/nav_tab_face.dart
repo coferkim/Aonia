@@ -139,7 +139,25 @@ class NavTabFace extends StatelessWidget {
                               ),
                             ),
                             if (item.$3 == '个人心动')
-                              Text('FM', style: mono(10, color: colors.muted)),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: colors.accentWash,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 2,
+                                  ),
+                                  child: Text(
+                                    'FM',
+                                    style: mono(
+                                      10,
+                                      color: colors.lyricInk,
+                                    ).copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       )

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/physics.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform, ValueListenable;
@@ -39,6 +41,7 @@ import 'social_widgets.dart';
 import 'social_profile.dart' show ProfilePage;
 
 part 'desktop_player_sheet.dart';
+part 'player_flight.dart';
 
 final _playerSheets = Expando<ValueNotifier<int>>();
 
@@ -54,23 +57,20 @@ Future<void> openPlayer(
   BuildContext context,
   StudioController studio, {
   WaterSceneLink? scene,
+  Rect? origin,
+  PlayerSource? sourceParts,
 }) async {
   final source = scene ?? SceneScope.maybeOf(context);
   final navigator = Navigator.of(context);
+  final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
+  final anchor = origin == null
+      ? null
+      : overlay.globalToLocal(origin.topLeft) & origin.size;
   final route = RawDialogRoute<void>(
     barrierLabel: '关闭面板',
     barrierColor: const Color(0x230f1420),
-    transitionDuration: motionTime(context, 250),
-    transitionBuilder: (_, animation, secondary, child) => FadeTransition(
-      opacity: animation,
-      child: ScaleTransition(
-        scale: Tween(
-          begin: .96,
-          end: 1.0,
-        ).animate(animation.drive(CurveTween(curve: cleanEase))),
-        child: child,
-      ),
-    ),
+    transitionDuration: motionTime(context, sourceParts == null ? 285 : 455),
+    transitionBuilder: (_, animation, secondary, child) => child,
     pageBuilder: (context, animation, secondary) => SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -79,7 +79,18 @@ Future<void> openPlayer(
           10,
           MediaQuery.viewInsetsOf(context).bottom + 10,
         ),
-        child: _PlayerCanvas(studio: studio, scene: source),
+        child: _PlayerCanvas(
+          studio: studio,
+          scene: source,
+          sourceParts: sourceParts,
+          origin: anchor?.shift(
+            Offset(
+              -10 - MediaQuery.paddingOf(context).left,
+              -10 - MediaQuery.paddingOf(context).top,
+            ),
+          ),
+          animation: animation,
+        ),
       ),
     ),
   );
@@ -87,16 +98,35 @@ Future<void> openPlayer(
   // A detail page pushed from the sheet can still show its own controls.
   final openSheets = _sheetCount(context);
   if (openSheets != null) openSheets.value++;
+  var restored = false;
+  void restoreDock(AnimationStatus status) {
+    if (status != AnimationStatus.dismissed || restored) return;
+    restored = true;
+    if (openSheets != null) openSheets.value--;
+  }
+
   try {
-    await navigator.push(route);
+    final popped = navigator.push(route);
+    route.animation?.addStatusListener(restoreDock);
+    await popped;
     await route.completed;
   } finally {
-    if (openSheets != null) openSheets.value--;
+    restoreDock(AnimationStatus.dismissed);
+    sourceParts?.dispose();
   }
 }
 
 class _PlayerCanvas extends StatefulWidget {
-  const _PlayerCanvas({required this.studio, this.scene});
+  const _PlayerCanvas({
+    required this.studio,
+    required this.animation,
+    this.scene,
+    this.origin,
+    this.sourceParts,
+  });
+  final PlayerSource? sourceParts;
+  final Animation<double> animation;
+  final Rect? origin;
   final StudioController studio;
   final WaterSceneLink? scene;
   @override
@@ -104,13 +134,20 @@ class _PlayerCanvas extends StatefulWidget {
 }
 
 class _PlayerCanvasState extends State<_PlayerCanvas> {
+  final destinations = _PlayerTargets();
   Rect? custom, start;
   Offset origin = Offset.zero;
   final translation = ValueNotifier(Offset.zero);
   bool resizing = false;
+  late final arrival = CurvedAnimation(
+    parent: widget.animation,
+    curve: const Cubic(.30, .12, .28, 1),
+    reverseCurve: const Cubic(.30, .025, .28, 1).flipped,
+  );
 
   @override
   void dispose() {
+    arrival.dispose();
     translation.dispose();
     super.dispose();
   }
@@ -186,53 +223,67 @@ class _PlayerCanvasState extends State<_PlayerCanvas> {
         });
       }
 
-      return Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fromRect(
-            rect: rect,
-            child: ValueListenableBuilder<Offset>(
-              valueListenable: translation,
-              builder: (_, offset, child) =>
-                  Transform.translate(offset: offset, child: child),
-              child: RepaintBoundary(
-                child: PlayerPresence(
-                  enabled: desktop,
-                  builder: (context, idle) => PlayerSheet(
-                    studio: widget.studio,
-                    scene: widget.scene,
-                    idle: idle,
-                    resizing: resizing,
-                    canFloat:
-                        desktop &&
-                        defaultTargetPlatform == TargetPlatform.windows,
-                    handle: movable
-                        ? PlayerGrip(
-                            key: const ValueKey('player-drag'),
-                            resize: false,
-                            onStart: (details) => begin(details),
-                            onUpdate: (details) => update(details, false),
-                            onEnd: end,
-                          )
-                        : null,
-                    resize: movable
-                        ? PlayerGrip(
-                            key: const ValueKey('player-resize'),
-                            resize: true,
-                            onStart: (details) => begin(details, resize: true),
-                            onUpdate: (details) => update(details, true),
-                            onEnd: end,
-                          )
-                        : null,
-                  ),
-                ),
+      return _PlayerTransfer(
+        animation: arrival,
+        target: rect,
+        source: widget.origin,
+        parts: widget.sourceParts,
+        destinations: destinations,
+        studio: widget.studio,
+        desktop: desktop,
+        child: ValueListenableBuilder<Offset>(
+          valueListenable: translation,
+          builder: (_, offset, child) =>
+              Transform.translate(offset: offset, child: child),
+          child: RepaintBoundary(
+            child: PlayerPresence(
+              enabled: desktop,
+              builder: (context, idle) => PlayerSheet(
+                studio: widget.studio,
+                scene: widget.scene,
+                idle: idle,
+                resizing: resizing,
+                canFloat:
+                    desktop && defaultTargetPlatform == TargetPlatform.windows,
+                handle: movable
+                    ? PlayerGrip(
+                        key: const ValueKey('player-drag'),
+                        resize: false,
+                        onStart: (details) => begin(details),
+                        onUpdate: (details) => update(details, false),
+                        onEnd: end,
+                      )
+                    : null,
+                resize: movable
+                    ? PlayerGrip(
+                        key: const ValueKey('player-resize'),
+                        resize: true,
+                        onStart: (details) => begin(details, resize: true),
+                        onUpdate: (details) => update(details, true),
+                        onEnd: end,
+                      )
+                    : null,
               ),
             ),
           ),
-        ],
+        ),
       );
     },
   );
+}
+
+class _PlayerAperture extends CustomClipper<Path> {
+  const _PlayerAperture(this.frame, this.radius);
+  final Rect frame;
+  final double radius;
+
+  @override
+  Path getClip(Size size) =>
+      Path()..addRRect(RRect.fromRectAndRadius(frame, Radius.circular(radius)));
+
+  @override
+  bool shouldReclip(_PlayerAperture oldClipper) =>
+      frame != oldClipper.frame || radius != oldClipper.radius;
 }
 
 class _SheetHeader extends StatelessWidget {
@@ -279,7 +330,10 @@ class _SheetHeader extends StatelessWidget {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: type(compact ? 19 : 21, weight: FontWeight.w700),
+                          style: type(
+                            compact ? 19 : 21,
+                            weight: FontWeight.w700,
+                          ),
                         ),
                       ),
                       ListenableBuilder(
@@ -315,7 +369,7 @@ class _SheetHeader extends StatelessWidget {
                       : null,
                   axis: Axis.horizontal,
                 ),
-                ?queue,
+                if (queue != null) _slot(context, 'queue', queue!),
                 if (canFloat)
                   RoundTool(
                     key: const ValueKey('detach-player'),
@@ -336,13 +390,17 @@ class _SheetHeader extends StatelessWidget {
                       }
                     },
                   ),
-                RoundTool(
-                  key: const ValueKey('sheet-fullscreen'),
-                  label: '全屏播放',
-                  icon: CupertinoIcons.fullscreen,
-                  size: buttonSize,
-                  iconSize: compact ? 19 : 21,
-                  onTap: () => openFullPlayer(context, studio),
+                _slot(
+                  context,
+                  'fullscreen',
+                  RoundTool(
+                    key: const ValueKey('sheet-fullscreen'),
+                    label: '全屏播放',
+                    icon: CupertinoIcons.fullscreen,
+                    size: buttonSize,
+                    iconSize: compact ? 19 : 21,
+                    onTap: () => openFullPlayer(context, studio),
+                  ),
                 ),
                 RoundTool(
                   key: const ValueKey('close-sheet'),
@@ -908,9 +966,13 @@ class _PlayerSheetState extends State<PlayerSheet> {
             }
           });
 
+          final source = context
+              .dependOnInheritedWidgetOfExactType<_TransferScope>()
+              ?.parts;
           Widget cover(double size, {double radius = 26}) => RecordArt(
             track,
             backend: studio.backend,
+            placeholder: source?.preview(track.id),
             online: true,
             size: size,
             radius: radius,
@@ -958,10 +1020,17 @@ class _PlayerSheetState extends State<PlayerSheet> {
                       builder: (context, space) => Center(
                         child: CoverSwipe.forStudio(
                           studio,
-                          child: cover(
-                            math.min(
-                              space.maxHeight,
-                              math.min(320, space.maxWidth),
+                          child: _slot(
+                            context,
+                            'cover',
+                            PlaybackScale(
+                              playing: studio.playing,
+                              child: cover(
+                                math.min(
+                                  space.maxHeight,
+                                  math.min(320, space.maxWidth),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -972,18 +1041,27 @@ class _PlayerSheetState extends State<PlayerSheet> {
               },
             ),
           );
-          final title = Text(
-            track.title,
+          final title = KeyedSubtree(
             key: ValueKey(track.id),
-            style: type(22, weight: FontWeight.w700),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            child: _slot(
+              context,
+              'title',
+              Text(
+                studio.trial ? '试听 · ${track.title}' : track.title,
+                style: type(22, weight: FontWeight.w700),
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.fade,
+              ),
+            ),
           );
-          final artist = ArtistByline(
-            track,
-            studio,
+          final artist = KeyedSubtree(
             key: ValueKey(track.id),
-            flush: !touch,
+            child: _slot(
+              context,
+              'artist',
+              ArtistByline(track, studio, flush: !touch, fadeOverflow: true),
+            ),
           );
           final identity = softSwap(
             context,
@@ -1029,7 +1107,11 @@ class _PlayerSheetState extends State<PlayerSheet> {
                   ),
                   axis: Axis.horizontal,
                 ),
-              VolumeButton(studio: studio, id: 'sheet', size: 40),
+              _slot(
+                context,
+                'volume',
+                VolumeButton(studio: studio, id: 'sheet', size: 40),
+              ),
               _SheetLikeButton(
                 key: const ValueKey('sheet-like'),
                 liked: liked,
@@ -1051,35 +1133,48 @@ class _PlayerSheetState extends State<PlayerSheet> {
           final progress = PlayerProgress(
             key: ValueKey(track.id),
             studio: studio,
+            transfer: true,
           );
           final transport = Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              RoundTool(
-                label: '上一首',
-                icon: CupertinoIcons.backward_end_fill,
-                iconSize: 28,
-                onTap: studio.canSkip(-1) ? () => studio.skip(-1) : null,
+              _slot(
+                context,
+                'previous',
+                RoundTool(
+                  label: '上一首',
+                  icon: CupertinoIcons.backward_end_fill,
+                  iconSize: 28,
+                  onTap: studio.canSkip(-1) ? () => studio.skip(-1) : null,
+                ),
               ),
               const SizedBox(width: 20),
-              RoundTool(
-                key: const ValueKey('sheet-play'),
-                label: studio.playing ? '暂停播放' : '继续播放',
-                icon: studio.playing
-                    ? CupertinoIcons.pause_fill
-                    : CupertinoIcons.play_fill,
-                fill: palette(context).ink,
-                color: palette(context).surface,
-                size: 54,
-                iconSize: 32,
-                onTap: studio.togglePlayback,
+              _slot(
+                context,
+                'play',
+                RoundTool(
+                  key: const ValueKey('sheet-play'),
+                  label: studio.playing ? '暂停播放' : '继续播放',
+                  icon: studio.playing
+                      ? CupertinoIcons.pause_fill
+                      : CupertinoIcons.play_fill,
+                  fill: palette(context).ink,
+                  color: palette(context).surface,
+                  size: 54,
+                  iconSize: 32,
+                  onTap: studio.togglePlayback,
+                ),
               ),
               const SizedBox(width: 20),
-              RoundTool(
-                label: '下一首',
-                icon: CupertinoIcons.forward_end_fill,
-                iconSize: 28,
-                onTap: studio.canSkip(1) ? () => studio.skip(1) : null,
+              _slot(
+                context,
+                'next',
+                RoundTool(
+                  label: '下一首',
+                  icon: CupertinoIcons.forward_end_fill,
+                  iconSize: 28,
+                  onTap: studio.canSkip(1) ? () => studio.skip(1) : null,
+                ),
               ),
             ],
           );
@@ -1135,17 +1230,18 @@ class _PlayerSheetState extends State<PlayerSheet> {
               : SingleChildScrollView(
                   child: SizedBox(height: needed, child: content),
                 );
-          return LiquidSurface(
+          return LiquidSurface.opaque(
             key: const ValueKey('player-glass'),
             radius: 40,
-            scene: touch ? widget.scene : null,
             panel: true,
-            density: touch ? (palette(context).dark ? .68 : .62) : .93,
-            diffusion: touch ? 32 : 0,
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: AlbumBackdrop(art: track.art, panel: true),
+                  child: AlbumBackdrop(
+                    art: track.art,
+                    panel: true,
+                    playing: studio.playing,
+                  ),
                 ),
                 Positioned.fill(
                   child: PlayerAmbience(
@@ -1157,13 +1253,17 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     : _DesktopPlayerSheet(
                         idle: widget.idle,
                         resizing: widget.resizing,
-                        cover: CoverSwipe.forStudio(
-                          studio,
-                          child: RecordSleeve(
-                            key: ValueKey(track.id),
-                            playing: studio.playing,
-                            timeline: studio.timeline,
-                            cover: cover(420, radius: 0),
+                        cover: _slot(
+                          context,
+                          'cover',
+                          CoverSwipe.forStudio(
+                            studio,
+                            child: RecordSleeve(
+                              key: ValueKey(track.id),
+                              playing: studio.playing,
+                              timeline: studio.timeline,
+                              cover: cover(420, radius: 0),
+                            ),
                           ),
                         ),
                         title: softSwap(
@@ -1269,14 +1369,15 @@ class _SheetLikeButton extends StatelessWidget {
                     key: const ValueKey('sheet-like-count'),
                     maxLines: 1,
                     softWrap: false,
-                    style: mono(
-                      9.5,
-                      color: liked ? colors.accent : colors.muted,
-                    ).copyWith(
-                      fontWeight: FontWeight.w700,
-                      height: 1.0,
-                      letterSpacing: -0.2,
-                    ),
+                    style:
+                        mono(
+                          9.5,
+                          color: liked ? colors.accent : colors.muted,
+                        ).copyWith(
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                          letterSpacing: -0.2,
+                        ),
                   ),
                 ),
               ),
@@ -1333,10 +1434,11 @@ class PlayerProgress extends StatefulWidget {
     this.volume = false,
     this.compact = false,
     this.slim = false,
+    this.transfer = false,
     this.controlKey,
   });
   final StudioController studio;
-  final bool volume, compact, slim;
+  final bool volume, compact, slim, transfer;
   final String? controlKey;
   @override
   State<PlayerProgress> createState() => _ProgressState();
@@ -1373,13 +1475,13 @@ class _ProgressState extends State<PlayerProgress>
         : hovered || focus
         ? .62
         : 0,
-    .31,
+    .18,
   );
   void contact(bool down) {
     if (scrubbing == down) return;
     setState(() => scrubbing = down);
     visibility();
-    spring(strain, down ? .15 : 0, .22);
+    spring(strain, down && !quiet(context) ? .15 : 0, .15);
   }
 
   @override
@@ -1469,9 +1571,13 @@ class _ProgressState extends State<PlayerProgress>
                     final next = at(details.localPosition);
                     spring(
                       strain,
-                      ((widget.volume ? -details.delta.dy : details.delta.dx) /
-                              15)
-                          .clamp(-1, 1),
+                      quiet(context)
+                          ? 0
+                          : ((widget.volume
+                                        ? -details.delta.dy
+                                        : details.delta.dx) /
+                                    15)
+                                .clamp(-1, 1),
                       .12,
                     );
                     setState(() => _drag = next);
@@ -1551,10 +1657,9 @@ class _ProgressState extends State<PlayerProgress>
                         value: label(position),
                         child: TweenAnimationBuilder<double>(
                           tween: Tween(end: position),
-                          duration: motionTime(
-                            context,
-                            _drag == null ? 140 : 85,
-                          ),
+                          duration: _drag != null || scrubbing
+                              ? Duration.zero
+                              : motionTime(context, 115),
                           curve: cleanEase,
                           builder: (context, displayed, _) => Focus(
                             onFocusChange: (value) {
@@ -1581,71 +1686,33 @@ class _ProgressState extends State<PlayerProgress>
                               _seek((position + delta).clamp(0, max));
                               return KeyEventResult.handled;
                             },
-                            child: Builder(
-                              builder: (context) => Stack(
-                                alignment: Alignment.center,
-                                fit: StackFit.expand,
-                                children: [
-                                  Padding(
-                                    padding: widget.volume
-                                        ? EdgeInsets.symmetric(vertical: inset)
-                                        : EdgeInsets.symmetric(
-                                            horizontal: inset,
-                                          ),
-                                    child: RotatedBox(
-                                      quarterTurns: widget.volume ? 3 : 0,
-                                      child: AnimatedBuilder(
-                                        animation: Listenable.merge([
-                                          thumb,
-                                          strain,
-                                        ]),
-                                        builder: (context, _) => CustomPaint(
-                                          painter: GlassTrackPaint(
-                                            (displayed / max).clamp(0, 1),
-                                            palette(context),
-                                            thumb.value,
-                                            strain.value,
-                                            focus,
-                                          ),
-                                          size: const Size(double.infinity, 44),
-                                        ),
+                            child: Padding(
+                              padding: widget.volume
+                                  ? EdgeInsets.symmetric(vertical: inset)
+                                  : EdgeInsets.symmetric(horizontal: inset),
+                              child: RotatedBox(
+                                quarterTurns: widget.volume ? 3 : 0,
+                                child: AnimatedBuilder(
+                                  animation: Listenable.merge([thumb, strain]),
+                                  builder: (context, _) {
+                                    final track = CustomPaint(
+                                      key: widget.controlKey == 'mini-progress'
+                                          ? const ValueKey('mini-rail')
+                                          : null,
+                                      painter: GlassTrackPaint(
+                                        (displayed / max).clamp(0, 1),
+                                        palette(context),
+                                        thumb.value,
+                                        strain.value,
+                                        focus,
                                       ),
-                                    ),
-                                  ),
-                                  if (widget.compact && !widget.volume)
-                                    IgnorePointer(
-                                      child: AnimatedOpacity(
-                                        duration: motionTime(context, 160),
-                                        opacity: scrubbing ? 1 : 0,
-                                        child: Align(
-                                          alignment: Alignment.topCenter,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: palette(context).surface
-                                                  .withValues(alpha: .94),
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 5,
-                                                  ),
-                                              child: Text(
-                                                '${label(position)} / $endLabel',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: mono(
-                                                  10,
-                                                  color: palette(context).ink,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                                      size: const Size(double.infinity, 44),
+                                    );
+                                    return widget.transfer
+                                        ? _slot(context, 'progress', track)
+                                        : track;
+                                  },
+                                ),
                               ),
                             ),
                           ),
@@ -1657,21 +1724,41 @@ class _ProgressState extends State<PlayerProgress>
               ),
             ),
             if (!widget.volume && !widget.compact)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    clockText(Duration(milliseconds: position.round())),
-                    style: mono(11),
-                  ),
-                  Flexible(
-                    child: Text(
-                      endLabel,
-                      textAlign: TextAlign.end,
+              FadeTransition(
+                key: const ValueKey('progress-times'),
+                opacity: widget.transfer
+                    ? context
+                              .dependOnInheritedWidgetOfExactType<
+                                _TransferScope
+                              >()
+                              ?.flight
+                              .drive(
+                                CurveTween(
+                                  curve: const Interval(
+                                    .81,
+                                    .98,
+                                    curve: Curves.easeInOut,
+                                  ),
+                                ),
+                              ) ??
+                          kAlwaysCompleteAnimation
+                    : kAlwaysCompleteAnimation,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      clockText(Duration(milliseconds: position.round())),
                       style: mono(11),
                     ),
-                  ),
-                ],
+                    Flexible(
+                      child: Text(
+                        endLabel,
+                        textAlign: TextAlign.end,
+                        style: mono(11),
+                      ),
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -1695,7 +1782,7 @@ class GlassTrackPaint extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final middle = size.height / 2, end = size.width * fraction;
     final paint = Paint()
-      ..strokeWidth = 1.6 + 4.4 * ((presence - .62) / .38).clamp(0, 1.25)
+      ..strokeWidth = 2.6 + 3.2 * presence.clamp(0, 1.1)
       ..strokeCap = StrokeCap.round
       ..color = colors.ink.withValues(alpha: .16);
     canvas.drawLine(Offset(0, middle), Offset(size.width, middle), paint);
@@ -1705,6 +1792,9 @@ class GlassTrackPaint extends CustomPainter {
       paint..color = colors.accent,
     );
     final center = Offset(end, middle);
+    if (fraction > 0 && fraction < 1 && !colors.high) {
+      canvas.drawCircle(center, 2.25, Paint()..color = colors.accent);
+    }
     if (focused && presence <= .005) {
       canvas.drawCircle(center, 4, Paint()..color = colors.accent);
     }

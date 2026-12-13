@@ -297,7 +297,7 @@ class _ReleaseSettingsState extends State<ReleaseSettings> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(
-                '独立界面预览，不连接账号、播放服务或自动更新。',
+                '视觉预览版保留音乐播放和登录功能，使用独立数据目录，已关闭自动更新。',
                 style: type(14, color: colors.muted),
               ),
             ),

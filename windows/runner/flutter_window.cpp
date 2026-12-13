@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <algorithm>
+#include <string>
 #include <vector>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -17,6 +18,17 @@
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
+std::wstring Utf16FromUtf8(const std::string& utf8) {
+  if (utf8.empty()) return {};
+  const int needed = MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (needed <= 0) return {};
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
+  return out;
+}
+
 bool UnmeteredNetwork() {
   using namespace winrt::Windows::Networking::Connectivity;
   try {
@@ -61,12 +73,55 @@ void PositionPlayer(HWND window, DWORD parent_pid) {
   SetWindowPos(window, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE);
 }
 
-LRESULT PlayerResizeEdge(HWND window, LPARAM location) {
+bool IsPlayerResizeHit(LRESULT edge) {
+  switch (edge) {
+    case HTLEFT:
+    case HTRIGHT:
+    case HTTOP:
+    case HTBOTTOM:
+    case HTTOPLEFT:
+    case HTTOPRIGHT:
+    case HTBOTTOMLEFT:
+    case HTBOTTOMRIGHT:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool PointInsideRoundedRect(LONG x, LONG y, const RECT& bounds, LONG radius) {
+  if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) {
+    return false;
+  }
+  if (radius <= 0) return true;
+  const LONG dx = x < bounds.left + radius
+      ? (bounds.left + radius - x)
+      : (x >= bounds.right - radius ? (x - (bounds.right - radius - 1)) : 0);
+  const LONG dy = y < bounds.top + radius
+      ? (bounds.top + radius - y)
+      : (y >= bounds.bottom - radius ? (y - (bounds.bottom - radius - 1)) : 0);
+  if (dx == 0 || dy == 0) return true;
+  return static_cast<int64_t>(dx) * dx + static_cast<int64_t>(dy) * dy <=
+         static_cast<int64_t>(radius) * radius;
+}
+
+LRESULT PlayerResizeEdge(HWND window, LPARAM location, bool floating = false, int corner_dip = 44) {
   if (IsZoomed(window)) return HTCLIENT;
   RECT bounds{};
   GetWindowRect(window, &bounds);
-  const LONG edge = MulDiv(6, GetDpiForWindow(window), 96);
+  const UINT dpi = GetDpiForWindow(window);
+  const LONG edge = MulDiv(6, dpi, 96);
   const LONG horizontal = GET_X_LPARAM(location), vertical = GET_Y_LPARAM(location);
+  if (floating) {
+    const LONG width = bounds.right - bounds.left;
+    const LONG height = bounds.bottom - bounds.top;
+    const LONG radius = std::min<LONG>(
+        MulDiv(corner_dip, dpi, 96),
+        std::min<LONG>(width, height) / 2);
+    if (!PointInsideRoundedRect(horizontal, vertical, bounds, radius)) {
+      return HTNOWHERE;
+    }
+  }
   const bool left = horizontal < bounds.left + edge, right = horizontal >= bounds.right - edge;
   if (vertical < bounds.top + edge) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
   if (vertical >= bounds.bottom - edge) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
@@ -75,10 +130,12 @@ LRESULT PlayerResizeEdge(HWND window, LPARAM location) {
 
 LRESULT CALLBACK PlayerViewProc(HWND view, UINT message, WPARAM wparam, LPARAM lparam,
                                 UINT_PTR subclass, DWORD_PTR floating) {
-  if (floating && message == WM_ERASEBKGND) return 1;
+  // Flutter paints the entire swap chain. A GDI erase while the view is
+  // resizing can expose the window class brush between the two Flutter frames.
+  if (message == WM_ERASEBKGND) return 1;
   if (message == WM_NCHITTEST) {
     const HWND parent = GetParent(view);
-    const LRESULT edge = PlayerResizeEdge(parent, lparam);
+    const LRESULT edge = PlayerResizeEdge(parent, lparam, floating != 0);
     if (floating && edge != HTCLIENT) return HTTRANSPARENT;
     if (!floating && !IsZoomed(parent) && (GetWindowLongPtr(parent, GWL_STYLE) & WS_THICKFRAME) &&
         (edge == HTTOP || edge == HTTOPLEFT || edge == HTTOPRIGHT)) return HTTRANSPARENT;
@@ -116,14 +173,15 @@ struct WindowCompositionAttribData {
 
 using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
 
-// Configures true per-pixel alpha transparency for the floating player so
-// underlying windows/desktop content remains live and visible even when
-// unfocused, with Flutter painting arbitrary smooth pill corners up to
-// height / 2 (exact semicircles at minimum height).
+// Configures clean per-pixel alpha transparency for the floating player without
+// legacy SetWindowRgn clipping or undocumented Win10 WCA accent policies, which
+// otherwise desynchronize from DirectComposition and leave ghost trails on Win11
+// window drags.
 bool EnableTransparentGlassWindow(HWND window, bool dark) {
   const MARGINS margins{-1, -1, -1, -1};
   DwmExtendFrameIntoClientArea(window, &margins);
 
+  constexpr DWORD kTransitionsForceDisabled = 3;
   constexpr DWORD kUseImmersiveDarkMode = 20;
   constexpr DWORD kWindowCornerPreference = 33;
   constexpr DWORD kBorderColor = 34;
@@ -132,21 +190,23 @@ bool EnableTransparentGlassWindow(HWND window, bool dark) {
   constexpr DWORD kNoBorder = 0xfffffffe; // DWMWA_COLOR_NONE
   constexpr DWORD kBackdropNone = 1;      // Avoid Win11 opaque inactive fallback
 
+  const BOOL disable_transitions = TRUE;
   const BOOL dark_attr = dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(window, kTransitionsForceDisabled, &disable_transitions, sizeof(disable_transitions));
   DwmSetWindowAttribute(window, kUseImmersiveDarkMode, &dark_attr, sizeof(dark_attr));
   DwmSetWindowAttribute(window, kBorderColor, &kNoBorder, sizeof(kNoBorder));
   DwmSetWindowAttribute(window, kWindowCornerPreference, &kCornerDoNotRound, sizeof(kCornerDoNotRound));
   DwmSetWindowAttribute(window, kSystemBackdropType, &kBackdropNone, sizeof(kBackdropNone));
 
-  // Clear any legacy accent policy so DirectComposition premultiplied alpha
-  // composites cleanly over the real desktop at 165Hz without resize flicker.
+  // Explicitly disable legacy WCA accent layers (ACCENT_DISABLED = 0) so DWM
+  // composites only Flutter's premultiplied RGBA surface with zero drag trails.
   static const auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
       GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
   if (set_wca) {
     WindowAccentPolicy policy{};
-    policy.accent_state = 2;  // ACCENT_ENABLE_TRANSPARENTGRADIENT
-    policy.accent_flags = 2;
-    policy.gradient_color = 0x00000000;  // Fully transparent backing
+    policy.accent_state = 0;  // ACCENT_DISABLED
+    policy.accent_flags = 0;
+    policy.gradient_color = 0x00000000;
     WindowCompositionAttribData data{19, &policy, sizeof(policy)};
     set_wca(window, &data);
   }
@@ -165,31 +225,99 @@ void FlutterWindow::ApplyPlayerBackdrop(HWND window) {
   player_native_corner_dip_ = 44;
 }
 
-void FlutterWindow::UpdatePlayerRegion(HWND window) {
-  if (!player_parent_ || IsIconic(window)) return;
-  RECT bounds{};
-  if (!GetWindowRect(window, &bounds)) return;
-  const LONG width = bounds.right - bounds.left;
-  const LONG height = bounds.bottom - bounds.top;
-  if (width <= 0 || height <= 0) return;
-
-  const int raw_radius = IsZoomed(window)
-      ? 0
-      : MulDiv(player_native_corner_dip_, GetDpiForWindow(window), 96);
-  const int radius = std::min<int>(raw_radius, static_cast<int>(std::min(width, height) / 2));
-  if (region_size_.cx == width && region_size_.cy == height && region_radius_ == radius) return;
-
-  HRGN region = nullptr;
-  if (radius > 0) {
-    region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-    if (!region) return;
+void FlutterWindow::StartPlayerResize(HWND window, LRESULT edge) {
+  if (!player_parent_ || !IsPlayerResizeHit(edge) || player_resizing_) return;
+  if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) return;
+  if (!GetWindowRect(window, &player_resize_start_)) return;
+  GetCursorPos(&player_resize_origin_);
+  player_resize_edge_ = edge;
+  player_resizing_ = true;
+  player_moving_ = true;
+  SetCapture(window);
+  if (window_channel_) {
+    window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(true));
   }
-  if (!SetWindowRgn(window, region, IsWindowVisible(window))) {
-    if (region) DeleteObject(region);
+}
+
+void FlutterWindow::UpdatePlayerResize(HWND window) {
+  if (!player_resizing_) return;
+  if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) {
+    EndPlayerResize(window, false);
     return;
   }
-  region_size_ = {width, height};
-  region_radius_ = radius;
+  POINT cursor{};
+  GetCursorPos(&cursor);
+  const LONG dx = cursor.x - player_resize_origin_.x;
+  const LONG dy = cursor.y - player_resize_origin_.y;
+  const UINT dpi = GetDpiForWindow(window);
+  const LONG min_w = MulDiv(236, dpi, 96);
+  const LONG min_h = MulDiv(88, dpi, 96);
+
+  RECT next = player_resize_start_;
+  const bool resize_left = player_resize_edge_ == HTLEFT ||
+      player_resize_edge_ == HTTOPLEFT || player_resize_edge_ == HTBOTTOMLEFT;
+  const bool resize_right = player_resize_edge_ == HTRIGHT ||
+      player_resize_edge_ == HTTOPRIGHT || player_resize_edge_ == HTBOTTOMRIGHT;
+  const bool resize_top = player_resize_edge_ == HTTOP ||
+      player_resize_edge_ == HTTOPLEFT || player_resize_edge_ == HTTOPRIGHT;
+  const bool resize_bottom = player_resize_edge_ == HTBOTTOM ||
+      player_resize_edge_ == HTBOTTOMLEFT || player_resize_edge_ == HTBOTTOMRIGHT;
+
+  if (resize_left) {
+    next.left = std::min<LONG>(player_resize_start_.left + dx, player_resize_start_.right - min_w);
+  }
+  if (resize_right) {
+    next.right = std::max<LONG>(player_resize_start_.right + dx, player_resize_start_.left + min_w);
+  }
+  if (resize_top) {
+    next.top = std::min<LONG>(player_resize_start_.top + dy, player_resize_start_.bottom - min_h);
+  }
+  if (resize_bottom) {
+    next.bottom = std::max<LONG>(player_resize_start_.bottom + dy, player_resize_start_.top + min_h);
+  }
+  SetWindowPos(window, nullptr, next.left, next.top,
+               next.right - next.left, next.bottom - next.top,
+               SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void FlutterWindow::EndPlayerResize(HWND window, bool restore) {
+  if (!player_resizing_) return;
+  player_resizing_ = false;
+  player_resize_edge_ = HTNOWHERE;
+  if (GetCapture() == window) ReleaseCapture();
+  if (restore) {
+    SetWindowPos(window, nullptr, player_resize_start_.left, player_resize_start_.top,
+                 player_resize_start_.right - player_resize_start_.left,
+                 player_resize_start_.bottom - player_resize_start_.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  player_moving_ = false;
+  if (window_channel_) {
+    window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(false));
+  }
+}
+
+// Keep search local to the app's own Flutter view. Native dialogs, child
+// web views and the detached lyric player keep their own key handling.
+bool FlutterWindow::HandleWorkspaceShortcut(const MSG& message) {
+  if (message.message != WM_KEYDOWN || player_parent_ || fullscreen_ ||
+      !flutter_controller_ || !flutter_controller_->view() ||
+      (message.hwnd != GetHandle() &&
+       message.hwnd != flutter_controller_->view()->GetNativeWindow())) {
+    return false;
+  }
+  const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+  const bool search = (message.wParam == VK_F3 && !control) ||
+                      (message.wParam == 'K' && control);
+  if (!search || (GetKeyState(VK_SHIFT) & 0x8000) ||
+      (GetKeyState(VK_MENU) & 0x8000)) return false;
+  if (!(message.lParam & (1L << 30))) {
+    flutter::MethodChannel<flutter::EncodableValue> workspace(
+        flutter_controller_->engine()->messenger(), "aonia/workspace",
+        &flutter::StandardMethodCodec::GetInstance());
+    workspace.InvokeMethod("search", nullptr);
+  }
+  return true;
 }
 
 bool FlutterWindow::OnCreate() {
@@ -197,11 +325,18 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
-  SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
-               SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   if (player_parent_) {
+    // Pure WS_POPUP without WS_THICKFRAME avoids Win11 rectangular outer DWM
+    // drop shadows and frame-cache trails while keeping native HTCAPTION drags
+    // and custom edge/grip resizing.
+    SetWindowLongPtr(GetHandle(), GWL_STYLE, WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN);
+    SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ApplyPlayerBackdrop(GetHandle());
     PositionPlayer(GetHandle(), player_parent_);
+  } else {
+    SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   }
   RECT frame = GetClientArea();
 
@@ -226,6 +361,34 @@ bool FlutterWindow::OnCreate() {
     network_channel_->SetMethodCallHandler([](const auto& call, auto result) {
       if (call.method_name() == "unmetered") result->Success(flutter::EncodableValue(UnmeteredNetwork()));
       else result->NotImplemented();
+    });
+    notification_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+        flutter_controller_->engine()->messenger(), "aonia/notifications", &flutter::StandardMethodCodec::GetInstance());
+    notification_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+      if (call.method_name() == "notifyTogetherInvite") {
+        std::wstring title = L"收到一起听邀请";
+        std::wstring body = L"好友邀请你一起听歌";
+        if (call.arguments()) {
+          if (const auto* map = std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto read_text = [&](const char* key) -> std::string {
+              const auto it = map->find(flutter::EncodableValue(key));
+              if (it == map->end()) return {};
+              if (const auto* s = std::get_if<std::string>(&it->second)) return *s;
+              return {};
+            };
+            const auto raw_title = read_text("title");
+            const auto raw_body = read_text("body");
+            if (!raw_title.empty()) title = Utf16FromUtf8(raw_title);
+            if (!raw_body.empty()) body = Utf16FromUtf8(raw_body);
+          }
+        }
+        if (tray_) tray_->Notify(title, body);
+        result->Success(flutter::EncodableValue(true));
+      } else if (call.method_name() == "cancelTogetherInvite") {
+        result->Success();
+      } else {
+        result->NotImplemented();
+      }
     });
   }
   const HWND view = flutter_controller_->view()->GetNativeWindow();
@@ -266,7 +429,6 @@ bool FlutterWindow::OnCreate() {
         return;
       }
       ApplyPlayerBackdrop(window);
-      UpdatePlayerRegion(window);
       ShowWindow(window, SW_SHOWNOACTIVATE);
       result->Success(flutter::EncodableValue(player_native_corner_dip_));
       return;
@@ -304,29 +466,41 @@ bool FlutterWindow::OnCreate() {
     } else if (name == "fullscreen" && call.arguments()) {
       const auto value = std::get_if<bool>(call.arguments());
       if (value && *value != fullscreen_) {
-        fullscreen_ = *value;
-        constexpr DWORD corner_preference_attribute = 33;
-        if (fullscreen_) {
-          placement_.length = sizeof(WINDOWPLACEMENT);
-          GetWindowPlacement(window, &placement_);
-          stored_style_ = GetWindowLongPtr(window, GWL_STYLE);
-          MONITORINFO monitor{sizeof(MONITORINFO)};
-          GetMonitorInfo(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
-          const auto& rect = monitor.rcMonitor;
+        if (*value) {
+          RECT screen{};
+          if (!player_frame_.Capture(window, screen)) {
+            result->Success();
+            return;
+          }
+          fullscreen_ = true;
+          constexpr DWORD corner_preference_attribute = 33;
           constexpr DWORD do_not_round = 1;
           DwmSetWindowAttribute(window, corner_preference_attribute, &do_not_round, sizeof(do_not_round));
-          SetWindowLongPtr(window, GWL_STYLE,
-                           stored_style_ & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
-          SetWindowPos(window, HWND_TOP, rect.left, rect.top, rect.right - rect.left,
-                       rect.bottom - rect.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+          if (!player_frame_.Enter(window, screen)) {
+            fullscreen_ = false;
+            player_frame_.Restore(window);
+          }
         } else {
-          constexpr DWORD default_round = 0;
-          DwmSetWindowAttribute(window, corner_preference_attribute, &default_round, sizeof(default_round));
-          SetWindowLongPtr(window, GWL_STYLE, stored_style_ & ~WS_MAXIMIZE);
-          SetWindowPlacement(window, &placement_);
-          SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE |
-                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+          fullscreen_ = false;
+          // The outgoing Flutter page already has a crossfade. Don't let the
+          // compositor replay an older monitor-sized surface on top of it.
+          BOOL disabled = FALSE;
+          const bool suspend =
+              SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
+                                              &disabled, sizeof(disabled))) &&
+              !disabled;
+          if (suspend) {
+            const BOOL temporary = TRUE;
+            DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
+                                  &temporary, sizeof(temporary));
+          }
+          player_frame_.Restore(window);
+          if (suspend) {
+            DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
+                                  &disabled, sizeof(disabled));
+          }
         }
+        if (flutter_controller_) flutter_controller_->ForceRedraw();
       }
     } else {
       result->NotImplemented();
@@ -346,6 +520,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (player_resizing_) {
+    if (GetCapture() == GetHandle()) ReleaseCapture();
+    player_resizing_ = false;
+  }
   tray_.reset();
   if (recognition_channel_) recognition_channel_->SetMethodCallHandler(nullptr);
   recognition_channel_.reset();
@@ -355,6 +533,8 @@ void FlutterWindow::OnDestroy() {
   verify_channel_.reset();
   if (network_channel_) network_channel_->SetMethodCallHandler(nullptr);
   network_channel_.reset();
+  if (notification_channel_) notification_channel_->SetMethodCallHandler(nullptr);
+  notification_channel_.reset();
   if (display_channel_) display_channel_->SetMethodCallHandler(nullptr);
   display_channel_.reset();
   taskbar_player_.reset();
@@ -386,23 +566,50 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (taskbar_player_ && taskbar_player_->Handle(message, wparam, lparam)) {
     return message == WM_APPCOMMAND ? TRUE : 0;
   }
+  if (!player_parent_ && message == WM_ERASEBKGND) return 1;
   if (player_parent_) {
-    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_ERASEBKGND) {
+      RECT rc{};
+      GetClientRect(hwnd, &rc);
+      // In DWM Sheet-of-Glass mode (margins = -1), RGB(0,0,0) with alpha 0 is
+      // fully transparent; clearing exposed parent areas prevents stale GDI
+      // pixels from trailing during window drag/resize.
+      FillRect(reinterpret_cast<HDC>(wparam), &rc,
+               static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+      return 1;
+    }
     if (message == WM_NCCALCSIZE) return 0;
-    if (message == WM_NCHITTEST) return PlayerResizeEdge(hwnd, lparam);
+    if (message == WM_NCHITTEST) {
+      return PlayerResizeEdge(hwnd, lparam, true, player_native_corner_dip_);
+    }
+    if (message == WM_NCLBUTTONDOWN && IsPlayerResizeHit(static_cast<LRESULT>(wparam))) {
+      StartPlayerResize(hwnd, static_cast<LRESULT>(wparam));
+      return 0;
+    }
+    if (player_resizing_) {
+      if (message == WM_MOUSEMOVE) {
+        UpdatePlayerResize(hwnd);
+        return 0;
+      }
+      if (message == WM_LBUTTONUP || message == WM_CAPTURECHANGED) {
+        EndPlayerResize(hwnd, false);
+        return 0;
+      }
+      if (message == WM_KEYDOWN && wparam == VK_ESCAPE) {
+        EndPlayerResize(hwnd, true);
+        return 0;
+      }
+    }
     if (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) {
       player_moving_ = (message == WM_ENTERSIZEMOVE);
       if (window_channel_) {
         window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(player_moving_));
       }
     }
-    if (message == WM_SIZE || message == WM_DPICHANGED) {
-      UpdatePlayerRegion(hwnd);
-      if (message == WM_SIZE) {
-        const LRESULT res = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
-        if (flutter_controller_) flutter_controller_->ForceRedraw();
-        return res;
-      }
+    if (message == WM_SIZE) {
+      const LRESULT res = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      if (flutter_controller_) flutter_controller_->ForceRedraw();
+      return res;
     }
   }
   if (player_parent_ && message == WM_GETMINMAXINFO) {

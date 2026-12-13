@@ -35,6 +35,7 @@ class ListeningShelvesPage extends StatefulWidget {
 class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
   late final api = SocialApi(widget.studio.backend.runFeature);
   PodcastStation? station;
+  final _entrance = TrackListEntrance();
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +50,7 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
       String? id,
     ]) => SocialFeed<StudioTrack>(
       key: ValueKey(id ?? dest),
+      trackEntrance: _entrance,
       bottom: bottom,
       load: (offset, _) => read(offset),
       identity: (track) => track.id,
@@ -102,7 +104,13 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
                       : TrackListSkeleton(
                           count: 8,
                           scrollable: true,
-                          padding: EdgeInsets.fromLTRB(side, 12, side, bottom),
+                          statistic: dest == RoomDestination.recent,
+                          padding: EdgeInsets.fromLTRB(
+                            side,
+                            dest == RoomDestination.recent ? 56 : 12,
+                            side,
+                            bottom,
+                          ),
                         ))
                 : result.hasError
                 ? Center(
@@ -220,7 +228,12 @@ class _PrivateFmState extends State<_PrivateFm> {
     return pool;
   }
 
-  (StudioTrack left, StudioTrack center, StudioTrack right, List<StudioTrack> pool)
+  (
+    StudioTrack left,
+    StudioTrack center,
+    StudioTrack right,
+    List<StudioTrack> pool,
+  )
   _pickThree(List<StudioTrack> tracks, bool live) {
     final pool = _resolvePool(tracks, live);
     final current = live ? widget.studio.current : null;
@@ -412,7 +425,8 @@ class _FmCardFanState extends State<_FmCardFan>
         final maxSpread = math.max(0.0, (available - cardWidth * 0.96) / 2);
         final targetSpread = math.min(cardWidth * 0.78, maxSpread);
         final restSpread = targetSpread * 0.42;
-        const baseTiltRad = 0.125; // ~7.2 deg: bottom tilts inward toward center
+        const baseTiltRad =
+            0.125; // ~7.2 deg: bottom tilts inward toward center
 
         return AnimatedBuilder(
           animation: _spread,
@@ -427,61 +441,70 @@ class _FmCardFanState extends State<_FmCardFan>
             }) {
               final hovered = _hoveredSlot == slot;
               final sign = slot.toDouble(); // -1 for left, +1 for right
-              return TweenAnimationBuilder<double>(
-                key: ValueKey('fm-slot-$slot'),
-                tween: Tween(end: hovered ? 1.0 : 0.0),
-                duration: motionTime(context, 220),
-                curve: cleanEase,
-                builder: (context, lift, child) {
-                  final dx =
-                      sign *
-                      (restSpread +
-                          (targetSpread - restSpread) * t +
-                          10.0 * lift);
-                  final dy = 8.0 + 10.0 * t - 8.0 * lift;
-                  // Negative Z rotation for left card (-sign) tilts its bottom
-                  // right toward center; positive Z rotation for right card
-                  // (+sign) tilts its bottom left toward center.
-                  final angle = sign * (0.03 + (baseTiltRad - 0.03) * t);
-                  final scale = 0.86 + 0.04 * t + 0.045 * lift;
-                  final opacity = (0.72 + 0.21 * t + 0.07 * lift).clamp(
-                    0.0,
-                    1.0,
-                  );
-                  return Transform(
-                    key: ValueKey(transformKey),
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()
-                      ..translateByDouble(dx, dy, 0, 1)
-                      ..rotateZ(angle)
-                      ..scaleByDouble(scale, scale, 1, 1),
-                    child: Opacity(opacity: opacity, child: child),
-                  );
-                },
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setState(() => _hoveredSlot = slot),
-                  onExit: (_) {
-                    if (_hoveredSlot == slot) {
-                      setState(() => _hoveredSlot = null);
-                    }
+              // The fan sets the pointer region. Hover feedback is painted
+              // inside it, so lifting a card cannot remove it from under a
+              // stationary pointer and restart the enter / exit animation.
+              final spread = restSpread + (targetSpread - restSpread) * t;
+              final angle = sign * (0.03 + (baseTiltRad - 0.03) * t);
+              final scale = 0.86 + 0.04 * t;
+              return Transform(
+                key: ValueKey(transformKey),
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..translateByDouble(sign * spread, 8.0 + 10.0 * t, 0, 1)
+                  ..rotateZ(angle)
+                  ..scaleByDouble(scale, scale, 1, 1),
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('fm-slot-$slot'),
+                  tween: Tween(end: hovered ? 1.0 : 0.0),
+                  duration: motionTime(context, 220),
+                  curve: cleanEase,
+                  builder: (context, lift, child) {
+                    final motion = quiet(context) ? 0.0 : lift;
+                    final zoom = 1 + .05 * motion;
+                    final opacity = (0.72 + 0.21 * t + 0.07 * lift).clamp(
+                      0.0,
+                      1.0,
+                    );
+                    return Transform(
+                      transformHitTests: false,
+                      alignment: Alignment.center,
+                      transform: Matrix4.identity()
+                        ..translateByDouble(
+                          sign * 10 * motion,
+                          -8 * motion,
+                          0,
+                          1,
+                        )
+                        ..scaleByDouble(zoom, zoom, 1, 1),
+                      child: Opacity(opacity: opacity, child: child),
+                    );
                   },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => widget.onPlaySide(song),
-                    child: SizedBox(
-                      width: cardWidth,
-                      child: TiltSurface(
-                        key: ValueKey(cardKey),
-                        angle: .11,
-                        child: _FmTrackCard(
-                          song: song,
-                          studio: widget.studio,
-                          width: cardWidth,
-                          isCenter: false,
-                          hovered: hovered,
-                          playing: false,
-                          tag: tag,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    onEnter: (_) => setState(() => _hoveredSlot = slot),
+                    onExit: (_) {
+                      if (_hoveredSlot == slot) {
+                        setState(() => _hoveredSlot = null);
+                      }
+                    },
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.onPlaySide(song),
+                      child: SizedBox(
+                        width: cardWidth,
+                        child: TiltSurface(
+                          key: ValueKey(cardKey),
+                          angle: .11,
+                          child: _FmTrackCard(
+                            song: song,
+                            studio: widget.studio,
+                            width: cardWidth,
+                            isCenter: false,
+                            hovered: hovered,
+                            playing: false,
+                            tag: tag,
+                          ),
                         ),
                       ),
                     ),

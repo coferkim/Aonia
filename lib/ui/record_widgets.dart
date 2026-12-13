@@ -10,6 +10,7 @@ import 'design.dart';
 import 'artist_page.dart';
 import 'cover_swipe.dart';
 import 'queue_modes.dart';
+import 'record_sleeve.dart';
 import 'cloud_art.dart';
 import 'song_tools.dart';
 import 'liquid_surface.dart';
@@ -27,11 +28,13 @@ class RecordArt extends StatefulWidget {
     this.online = false,
     this.size = 50,
     this.radius = 15,
+    this.placeholder,
   });
   final StudioTrack track;
   final StudioBackend backend;
   final bool online;
   final double size, radius;
+  final Widget? placeholder;
   @override
   State<RecordArt> createState() => _RecordArtState();
 }
@@ -55,18 +58,20 @@ class _RecordArtState extends State<RecordArt> {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
-    final placeholder = ColoredBox(
-      color: colors.fill,
-      child: LayoutBuilder(
-        builder: (context, bounds) => Center(
-          child: Icon(
-            CupertinoIcons.double_music_note,
-            color: colors.muted,
-            size: math.min(widget.size, bounds.biggest.shortestSide) * .43,
+    final placeholder =
+        widget.placeholder ??
+        ColoredBox(
+          color: colors.fill,
+          child: LayoutBuilder(
+            builder: (context, bounds) => Center(
+              child: Icon(
+                CupertinoIcons.double_music_note,
+                color: colors.muted,
+                size: math.min(widget.size, bounds.biggest.shortestSide) * .43,
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
     final pixels = (widget.size * MediaQuery.devicePixelRatioOf(context))
         .ceil()
         .clamp(48, 1200);
@@ -128,13 +133,16 @@ class TrackRow extends StatelessWidget {
     final colors = palette(context), active = track.id == studio.current?.id;
     final responsiveRow = LayoutBuilder(
       builder: (context, bounds) {
+        final hot = _TrackScope.hot(context);
         final compactActions = bounds.maxWidth < 470;
-        final artSize = compact
-            ? 42.0
-            : (compactActions ? 44.0 : 50.0);
-        final artRadius = compact
-            ? 11.0
-            : (compactActions ? 11.0 : 13.0);
+        final titleInk = active
+            ? colors.lyricInk
+            : hot
+            ? Color.lerp(colors.ink, colors.lyricInk, .52)!
+            : colors.ink;
+        final toolInk = hot ? colors.ink : colors.muted;
+        final artSize = compact ? 42.0 : (compactActions ? 44.0 : 50.0);
+        final artRadius = compact ? 11.0 : (compactActions ? 11.0 : 13.0);
         final toolSize = bounds.maxWidth < 340
             ? 28.0
             : (compactActions ? 32.0 : 42.0);
@@ -155,6 +163,8 @@ class TrackRow extends StatelessWidget {
                   onTap: () => studio.toggle(track, playlist, fm: fm),
                   hint: false,
                   hoverTint: false,
+                  // A fixed 3% squeeze can shift a desktop title by 15 px.
+                  pressedScale: 1 - (5 / bounds.maxWidth).clamp(0.0, .025),
                   child: Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal: compactActions ? 4 : 8,
@@ -166,36 +176,42 @@ class TrackRow extends StatelessWidget {
                           SizedBox(
                             width: compactActions ? 22 : 30,
                             child: Center(
-                              child: softSwap(
-                                context,
-                                child: _TrackScope.hot(context)
-                                    ? Icon(
-                                        active && studio.playing
-                                            ? CupertinoIcons.pause_fill
-                                            : CupertinoIcons.play_fill,
-                                        key: const ValueKey('number-play'),
-                                        size: 15,
-                                        color: colors.accent,
-                                      )
-                                    : Text(
-                                        '${order + 1}',
-                                        key: ValueKey('number-${track.id}'),
-                                        style: mono(
-                                          13,
+                              child: Builder(
+                                builder: (context) => softSwap(
+                                  context,
+                                  millis: feedbackTime,
+                                  child: hot
+                                      ? Icon(
+                                          active && studio.playing
+                                              ? CupertinoIcons.pause_fill
+                                              : CupertinoIcons.play_fill,
+                                          key: const ValueKey('number-play'),
+                                          size: 15,
                                           color: active
-                                              ? colors.accent
-                                              : colors.muted,
+                                              ? colors.lyricInk
+                                              : colors.ink,
+                                        )
+                                      : Text(
+                                          '${order + 1}',
+                                          key: ValueKey('number-${track.id}'),
+                                          style: mono(
+                                            13,
+                                            color: active
+                                                ? colors.accent
+                                                : colors.muted,
+                                          ),
                                         ),
-                                      ),
+                                ),
                               ),
                             ),
                           ),
                           SizedBox(width: compactActions ? 2 : 4),
                         ],
-                        AnimatedScale(
-                          scale: active ? 1.055 : 1,
-                          duration: motionTime(context, 280),
-                          curve: cleanEase,
+                        _TrackCover(
+                          hot: hot,
+                          active: active,
+                          radius: artRadius,
+                          showPlay: !numbered && !active,
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
@@ -222,14 +238,29 @@ class TrackRow extends StatelessWidget {
                                         ),
                                         child: softSwap(
                                           context,
-                                          child: Icon(
-                                            key: ValueKey(studio.playing),
-                                            studio.playing
-                                                ? CupertinoIcons.waveform
-                                                : CupertinoIcons.play_fill,
-                                            color: white,
-                                            size: 20,
-                                          ),
+                                          millis: feedbackTime,
+                                          child:
+                                              studio.playing && !quiet(context)
+                                              ? RepaintBoundary(
+                                                  key: const ValueKey(
+                                                    'playing-meter',
+                                                  ),
+                                                  child: CustomPaint(
+                                                    size: const Size(20, 20),
+                                                    painter: _PlayingMeter(
+                                                      studio.timeline,
+                                                    ),
+                                                  ),
+                                                )
+                                              : Icon(
+                                                  key: ValueKey(studio.playing),
+                                                  studio.playing
+                                                      ? CupertinoIcons.waveform
+                                                      : CupertinoIcons
+                                                            .play_fill,
+                                                  color: white,
+                                                  size: 20,
+                                                ),
                                         ),
                                       ),
                               ),
@@ -253,9 +284,7 @@ class TrackRow extends StatelessWidget {
                                       curve: stateEase,
                                       style: type(
                                         compact ? 15 : 16,
-                                        color: active
-                                            ? colors.lyricInk
-                                            : colors.ink,
+                                        color: titleInk,
                                         weight: FontWeight.w600,
                                       ),
                                       child: Text(
@@ -314,7 +343,7 @@ class TrackRow extends StatelessWidget {
                   icon: CupertinoIcons.ellipsis,
                   iconSize: compactActions ? 17 : 19,
                   size: toolSize,
-                  color: colors.muted,
+                  color: toolInk,
                   onTap: () => songTools(
                     context,
                     studio,
@@ -331,7 +360,7 @@ class TrackRow extends StatelessWidget {
                 icon: CupertinoIcons.text_insert,
                 iconSize: compactActions ? 16 : 18,
                 size: toolSize,
-                color: colors.muted,
+                color: toolInk,
                 onTap: active ? null : () => studio.playNext(track),
               ),
               SizedBox(width: compactActions ? 2 : 8),
@@ -347,7 +376,7 @@ class TrackRow extends StatelessWidget {
                         : CupertinoIcons.heart,
                     iconSize: compactActions ? 17 : 21,
                     size: toolSize,
-                    color: currentLike ? colors.accent : colors.muted,
+                    color: currentLike ? colors.accent : toolInk,
                     selected: currentLike,
                     onTap: () => studio.toggleFavorite(track),
                   );
@@ -367,14 +396,126 @@ class TrackRow extends StatelessWidget {
         final anchor = details.globalPosition & const Size(1, 1);
         songTools(context, studio, track, anchor, removal: removal);
       },
-      child: _TrackHover(active: active, child: responsiveRow),
+      child: _TrackHover(
+        active: active,
+        compact: compact,
+        child: responsiveRow,
+      ),
     );
   }
 }
 
+class _TrackCover extends StatelessWidget {
+  const _TrackCover({
+    required this.hot,
+    required this.active,
+    required this.showPlay,
+    required this.radius,
+    required this.child,
+  });
+
+  final bool hot, active, showPlay;
+  final double radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = quiet(context);
+    final corners = BorderRadius.circular(radius);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: hot ? 1 : active ? .38 : 0),
+      duration: motionTime(context, hot ? 155 : 205),
+      curve: cleanEase,
+      child: child,
+      builder: (context, value, cover) {
+        final lift = still ? 0.0 : value;
+        return Transform(
+          key: const ValueKey('track-cover'),
+          alignment: Alignment.center,
+          transformHitTests: false,
+          transform: Matrix4.identity()
+            ..translateByDouble(0, -1.6 * lift, 0, 1)
+            ..rotateZ(-.045 * lift)
+            ..scaleByDouble(1 + .078 * lift, 1 + .078 * lift, 1, 1),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: corners,
+              boxShadow: value == 0
+                  ? null
+                  : [
+                      BoxShadow(
+                        blurRadius: 9 * value,
+                        offset: Offset(0, 4 * value),
+                        color: const Color(0xff000000).withValues(alpha: .23 * value),
+                      ),
+                    ],
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                cover!,
+                if (showPlay && value > 0)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: corners,
+                          color: const Color(0xff000000).withValues(alpha: .28 * value),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.play_fill,
+                          size: 19,
+                          color: white.withValues(alpha: value),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Decorative playback indicator. It follows the existing clock and never
+/// requests frames of its own or rebuilds a song row.
+class _PlayingMeter extends CustomPainter {
+  _PlayingMeter(this.clock) : super(repaint: clock);
+  final ValueNotifier<Timeline> clock;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = clock.value.position.inMilliseconds / 1000;
+    final paint = Paint()
+      ..color = white
+      ..strokeWidth = 2.3
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 5; i++) {
+      final envelope = .68 + .32 * math.cos((i - 2) * 1.25);
+      final half =
+          1.4 + envelope * (4.4 + 2.3 * math.sin(t * (5.2 + i * .7) + i * 2));
+      final x = size.width * (i + .5) / 5;
+      canvas.drawLine(
+        Offset(x, size.height / 2 - half),
+        Offset(x, size.height / 2 + half),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlayingMeter oldDelegate) => clock != oldDelegate.clock;
+}
+
 class _TrackHover extends StatefulWidget {
-  const _TrackHover({required this.active, required this.child});
-  final bool active;
+  const _TrackHover({
+    required this.active,
+    required this.compact,
+    required this.child,
+  });
+  final bool active, compact;
   final Widget child;
   @override
   State<_TrackHover> createState() => _TrackHoverState();
@@ -382,32 +523,67 @@ class _TrackHover extends StatefulWidget {
 
 class _TrackHoverState extends State<_TrackHover> {
   bool hovered = false;
+
   @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => hovered = true),
-    onExit: (_) => setState(() => hovered = false),
-    child: AnimatedContainer(
-      duration: motionTime(context, 165),
-      curve: cleanEase,
-      decoration: BoxDecoration(
-        color: palette(context).accent.withValues(
-          alpha: hovered
-              ? .085
-              : widget.active
-              ? .035
-              : 0,
-        ),
-        borderRadius: BorderRadius.circular(16),
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final active = widget.active;
+    final inset = widget.compact ? 2.0 : 3.0;
+    final tint = active && !colors.high ? colors.accent : colors.ink;
+    final strength = active
+        ? (hovered ? .13 : .092)
+        : hovered
+        ? (colors.dark ? .078 : .048)
+        : 0.0;
+    // Keep the whole row interactive, including the gap between paint bounds.
+    // The cover only moves in paint. Action targets stay fixed.
+    return MouseRegion(
+      onEnter: (_) => setState(() => hovered = true),
+      onExit: (_) => setState(() => hovered = false),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            top: inset,
+            bottom: inset,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                key: const ValueKey('track-surface'),
+                duration: motionTime(context, hovered ? 105 : feedbackTime),
+                curve: cleanEase,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      tint.withValues(alpha: strength),
+                      tint.withValues(
+                        alpha: active ? strength * .24 : strength,
+                      ),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(widget.compact ? 12 : 15),
+                  border: colors.high && hovered
+                      ? Border.all(color: colors.ink)
+                      : null,
+                ),
+                alignment: Alignment.centerLeft,
+                child: AnimatedContainer(
+                  key: const ValueKey('track-marker'),
+                  duration: motionTime(context, 190),
+                  curve: cleanEase,
+                  width: 3,
+                  height: active ? (widget.compact ? 19 : 25) : 0,
+                  decoration: BoxDecoration(
+                    color: colors.lyricInk,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          _TrackScope(hovered: hovered, child: widget.child),
+        ],
       ),
-      child: AnimatedScale(
-        scale: hovered ? 1.004 : 1,
-        duration: motionTime(context, 165),
-        curve: cleanEase,
-        alignment: Alignment.centerLeft,
-        child: _TrackScope(hovered: hovered, child: widget.child),
-      ),
-    ),
-  );
+    );
+  }
 }
 
 class _TrackScope extends InheritedWidget {
@@ -477,14 +653,14 @@ class MiniPlayer extends StatelessWidget {
   const MiniPlayer({
     super.key,
     required this.studio,
-    required this.onOpen,
+    this.onOpen,
     this.scene,
     this.docked = false,
   });
 
   static const mobileMaxWidth = 470.0;
   final StudioController studio;
-  final VoidCallback onOpen;
+  final VoidCallback? onOpen;
   final WaterSceneLink? scene;
   final bool docked;
   @override
@@ -492,22 +668,34 @@ class MiniPlayer extends StatelessWidget {
     valueListenable: openPlayerSheetCount(context),
     builder: (context, openSheets, _) {
       final current = studio.current;
-      if (current == null || openSheets > 0) return const SizedBox.shrink();
-      return _buildPlayer(context, current);
+      if (current == null) return const SizedBox.shrink();
+      // Keep the decoded disc, rotation and playback state across the flight.
+      return Offstage(
+        offstage: openSheets > 0,
+        child: ExcludeFocus(
+          excluding: openSheets > 0,
+          child: TickerMode(
+            enabled: openSheets == 0,
+            child: _buildPlayer(context, current),
+          ),
+        ),
+      );
     },
   );
 
   Widget _buildPlayer(BuildContext context, StudioTrack current) {
     final colors = palette(context);
-    return LiquidSurface(
+    return LiquidSurface.player(
       key: const ValueKey('mini-glass'),
+      scene: docked ? null : scene,
       radius: 999,
-      scene: scene,
-      density: colors.dark ? .62 : .52,
-      diffusion: 16,
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = !docked && box.maxWidth >= 504;
+          final spacious =
+              wide &&
+              box.maxWidth >= 730 &&
+              MediaQuery.textScalerOf(context).scale(12) < 17;
           final roomForNext = box.maxWidth >= (docked ? 240 : 420);
           final buttonSize = wide ? 36.0 : 34.0;
           Widget tool(
@@ -525,11 +713,14 @@ class MiniPlayer extends StatelessWidget {
               onTap: () => tap(context, anchorRect(button)),
             ),
           );
-          final disc = _SpinningDisc(
-            key: ValueKey(current.id),
-            studio: studio,
-            track: current,
-            size: wide ? 44 : 42,
+          final disc = RepaintBoundary(
+            key: const ValueKey('mini-cover'),
+            child: _SpinningDisc(
+              key: ValueKey(current.id),
+              studio: studio,
+              track: current,
+              size: wide ? 44 : 42,
+            ),
           );
           final meta = box.maxWidth >= 204
               ? Expanded(
@@ -548,8 +739,10 @@ class MiniPlayer extends StatelessWidget {
                                 studio.trial
                                     ? '试听 · ${current.title}'
                                     : current.title,
+                                key: const ValueKey('mini-title'),
                                 maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                softWrap: false,
+                                overflow: TextOverflow.fade,
                                 style: type(
                                   wide ? 15 : 14.5,
                                   weight: FontWeight.w700,
@@ -569,7 +762,14 @@ class MiniPlayer extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 1),
-                        ArtistByline(current, studio, size: 12, flush: true),
+                        ArtistByline(
+                          current,
+                          studio,
+                          key: const ValueKey('mini-artist'),
+                          fadeOverflow: true,
+                          size: 12,
+                          flush: true,
+                        ),
                       ],
                     ),
                   ),
@@ -595,8 +795,20 @@ class MiniPlayer extends StatelessWidget {
                 );
           final record = SpringTap(
             key: const ValueKey('open-player'),
+            pressedScale: .99,
+            hoverTint: false,
             label: '展开播放器，${current.title}',
-            onTap: onOpen,
+            onTap:
+                onOpen ??
+                () => openPlayer(
+                  context,
+                  studio,
+                  scene: SceneScope.maybeOf(context) ?? scene,
+                  origin: anchorRect(context),
+                  sourceParts: quiet(context)
+                      ? null
+                      : PlayerSource.capture(context),
+                ),
             hint: false,
             child: recordContent,
           );
@@ -646,8 +858,8 @@ class MiniPlayer extends StatelessWidget {
                             label: studio.playing ? '暂停播放' : '继续播放',
                             size: 36,
                             iconSize: 18,
-                            fill: colors.accentWash,
-                            color: colors.lyricInk,
+                            fill: colors.ink,
+                            color: colors.paper,
                             icon: studio.playing
                                 ? CupertinoIcons.pause_fill
                                 : CupertinoIcons.play_fill,
@@ -682,9 +894,9 @@ class MiniPlayer extends StatelessWidget {
                   )
                 : Row(
                     children: [
-                      Expanded(child: record),
+                      Expanded(flex: spacious ? 3 : 1, child: record),
                       Expanded(
-                        flex: 2,
+                        flex: spacious ? 5 : 2,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -694,29 +906,52 @@ class MiniPlayer extends StatelessWidget {
                               compact: true,
                               dock: true,
                             ),
-                            progress,
+                            if (spacious)
+                              Row(
+                                children: [
+                                  _Clock(
+                                    studio,
+                                    key: const ValueKey('mini-elapsed'),
+                                    elapsed: true,
+                                  ),
+                                  Expanded(child: progress),
+                                  _Clock(
+                                    studio,
+                                    key: const ValueKey('mini-duration'),
+                                    elapsed: false,
+                                  ),
+                                ],
+                              )
+                            else
+                              progress,
                           ],
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: [
-                          tool(
-                            'fullscreen',
-                            '全屏播放',
-                            CupertinoIcons.fullscreen,
-                            (context, _) => openFullPlayer(context, studio),
-                          ),
-                          queue,
-                          VolumeButton(
-                            studio: studio,
-                            id: 'mini',
-                            size: buttonSize,
-                          ),
-                          more,
-                        ],
+                      Flexible(
+                        flex: spacious ? 3 : 0,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          mainAxisSize: spacious
+                              ? MainAxisSize.max
+                              : MainAxisSize.min,
+                          spacing: 6,
+                          children: [
+                            tool(
+                              'fullscreen',
+                              '全屏播放',
+                              CupertinoIcons.fullscreen,
+                              (context, _) => openFullPlayer(context, studio),
+                            ),
+                            queue,
+                            VolumeButton(
+                              studio: studio,
+                              id: 'mini',
+                              size: buttonSize,
+                            ),
+                            more,
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -725,6 +960,67 @@ class MiniPlayer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Rebuild labels only when the displayed second changes.
+class _Clock extends StatefulWidget {
+  const _Clock(this.studio, {super.key, required this.elapsed});
+  final StudioController studio;
+  final bool elapsed;
+  @override
+  State<_Clock> createState() => _ClockState();
+}
+
+class _ClockState extends State<_Clock> {
+  late int seconds = readSeconds();
+  int readSeconds() {
+    final value = widget.studio.timeline.value;
+    return (widget.elapsed ? value.position : value.total).inSeconds;
+  }
+
+  void updateClock() {
+    final next = readSeconds();
+    if (next != seconds) setState(() => seconds = next);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.studio.timeline.addListener(updateClock);
+  }
+
+  @override
+  void didUpdateWidget(_Clock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.studio != widget.studio) {
+      oldWidget.studio.timeline.removeListener(updateClock);
+      widget.studio.timeline.addListener(updateClock);
+    }
+    seconds = readSeconds();
+  }
+
+  @override
+  void dispose() {
+    widget.studio.timeline.removeListener(updateClock);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: SizedBox(
+      width: 48,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: widget.elapsed
+            ? Alignment.centerRight
+            : Alignment.centerLeft,
+        child: Text(
+          clockText(Duration(seconds: seconds)),
+          style: mono(11, color: palette(context).muted),
+        ),
+      ),
+    ),
+  );
 }
 
 class TransportControls extends StatelessWidget {
@@ -765,6 +1061,7 @@ class TransportControls extends StatelessWidget {
         children: [
           if (previous)
             RoundTool(
+              key: dock ? const ValueKey('mini-previous') : null,
               label: '上一首',
               size: size,
               iconSize: icon,
@@ -776,16 +1073,8 @@ class TransportControls extends StatelessWidget {
             label: studio.playing ? '暂停播放' : '继续播放',
             size: size,
             iconSize: icon + 3,
-            fill: fullscreen
-                ? colors.ink
-                : dock
-                ? colors.accentWash
-                : null,
-            color: fullscreen
-                ? colors.paper
-                : dock
-                ? colors.lyricInk
-                : null,
+            fill: fullscreen || dock ? colors.ink : null,
+            color: fullscreen || dock ? colors.paper : null,
             icon: studio.playing
                 ? CupertinoIcons.pause_fill
                 : CupertinoIcons.play_fill,
@@ -805,7 +1094,7 @@ class TransportControls extends StatelessWidget {
   }
 }
 
-class _SpinningDisc extends StatefulWidget {
+class _SpinningDisc extends StatelessWidget {
   const _SpinningDisc({
     super.key,
     required this.studio,
@@ -816,61 +1105,35 @@ class _SpinningDisc extends StatefulWidget {
   final StudioTrack track;
   final double size;
   @override
-  State<_SpinningDisc> createState() => _SpinningDiscState();
-}
-
-class _SpinningDiscState extends State<_SpinningDisc> {
-  double angle = 0;
-  late Duration last = widget.studio.timeline.value.position;
-  @override
-  void initState() {
-    super.initState();
-    widget.studio.timeline.addListener(tick);
-  }
-
-  void tick() {
-    final now = widget.studio.timeline.value.position,
-        elapsed = (now - last).inMilliseconds;
-    last = now;
-    if (widget.studio.playing &&
-        elapsed > 0 &&
-        elapsed <= 1500 &&
-        !quiet(context)) {
-      setState(() => angle += elapsed / 18000);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.studio.timeline.removeListener(tick);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Stack(
-    alignment: Alignment.center,
-    children: [
-      AnimatedRotation(
-        turns: quiet(context) ? 0 : angle,
-        duration: motionTime(context, 200),
-        curve: Curves.linear,
-        child: RecordArt(
-          widget.track,
-          backend: widget.studio.backend,
-          online: true,
-          size: widget.size,
-          radius: widget.size / 2,
+  Widget build(BuildContext context) => PlaybackScale(
+    playing: studio.playing,
+    paused: .86,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        RecordRotation(
+          playing: studio.playing,
+          timeline: studio.timeline,
+          periodMs: 18000,
+          rotationKey: const ValueKey('disc-angle'),
+          child: RecordArt(
+            track,
+            backend: studio.backend,
+            online: true,
+            size: size,
+            radius: size / 2,
+          ),
         ),
-      ),
-      Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: palette(context).paper,
-          border: Border.all(width: 1.2, color: const Color(0xaaffffff)),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: palette(context).paper,
+            border: Border.all(width: 1.2, color: const Color(0xaaffffff)),
+          ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
 }

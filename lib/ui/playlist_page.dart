@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui show Image;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
@@ -13,6 +14,7 @@ import 'download_widgets.dart';
 import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'playlist_tools.dart';
+import 'playlist_flight.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
 import 'share_song.dart';
@@ -35,10 +37,14 @@ class SocialPlaylistPage extends StatefulWidget {
     required this.studio,
     required this.playlist,
     this.onBack,
+    this.heroTag,
+    this.preview,
     this.showHeading = true,
   });
   final StudioController studio;
   final SocialPlaylist playlist;
+  final Object? heroTag;
+  final ui.Image? preview;
   final VoidCallback? onBack;
   final bool showHeading;
   @override
@@ -48,6 +54,7 @@ class SocialPlaylistPage extends StatefulWidget {
 class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
   late final api = SocialApi(widget.studio.backend.runFeature);
   late Future<PlaylistContents> data = api.openPlaylist(widget.playlist);
+  late TrackListEntrance _entrance;
   late final search = TextEditingController();
   final selected = <String>{};
   String query = '', message = '';
@@ -58,6 +65,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
   @override
   void initState() {
     super.initState();
+    _entrance = TrackListEntrance.playlist(embedded: widget.onBack != null);
     widget.studio.libraryRevision.addListener(reload);
   }
 
@@ -66,6 +74,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playlist.id != widget.playlist.id) {
       _subscribedOverride = null;
+      _entrance = TrackListEntrance.playlist(embedded: widget.onBack != null);
       data = api.openPlaylist(widget.playlist);
     }
   }
@@ -427,6 +436,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<PlaylistContents>(
+    key: ValueKey(widget.playlist.id),
     future: data,
     builder: (context, result) {
       final list = result.data?.list ?? widget.playlist,
@@ -473,12 +483,15 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                         LayoutBuilder(
                           builder: (context, box) {
                             final wide = box.maxWidth >= 540;
-                            final edge = wide ? 132.0 : 88.0;
-                            final cover = SocialImage(
-                              list.cover ?? widget.playlist.cover,
-                              size: edge,
-                              person: false,
-                              radius: 20,
+                            final edge = wide
+                                ? (box.maxWidth * .215).clamp(140.0, 168.0)
+                                : (box.maxWidth * .28).clamp(76.0, 108.0);
+                            final cover = PlaylistHeaderArt(
+                              list: list,
+                              fallback: widget.playlist.cover,
+                              edge: edge,
+                              heroTag: widget.heroTag,
+                              preview: widget.preview,
                             );
                             final info = Column(
                               mainAxisSize: MainAxisSize.min,
@@ -489,11 +502,12 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: type(
-                                    wide ? 26 : 20,
+                                    wide ? 32 : 21,
+                                    color: colors.ink,
                                     weight: FontWeight.w700,
                                   ),
                                 ),
-                                const SizedBox(height: 5),
+                                SizedBox(height: wide ? 9 : 5),
                                 Text(
                                   [
                                     ?owner,
@@ -504,23 +518,39 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                   overflow: TextOverflow.ellipsis,
                                   style: type(13, color: colors.muted),
                                 ),
-                                const SizedBox(height: 7),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                SizedBox(height: wide ? 18 : 8),
+                                Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    RoundTool(
-                                      key: const ValueKey('playlist-play'),
-                                      label: '播放歌单',
-                                      icon: CupertinoIcons.play_fill,
-                                      fill: colors.ink,
-                                      color: colors.paper,
-                                      size: 39,
-                                      iconSize: 16,
-                                      onTap: songs.isEmpty
-                                          ? null
-                                          : () =>
-                                                studio.play(queue.first, queue),
-                                    ),
+                                    if (wide)
+                                      ActionPill(
+                                        '播放全部',
+                                        key: const ValueKey('playlist-play'),
+                                        icon: CupertinoIcons.play_fill,
+                                        primary: true,
+                                        onTap: songs.isEmpty
+                                            ? null
+                                            : () => studio.play(
+                                                queue.first,
+                                                queue,
+                                              ),
+                                      )
+                                    else
+                                      RoundTool(
+                                        key: const ValueKey('playlist-play'),
+                                        label: '播放歌单',
+                                        icon: CupertinoIcons.play_fill,
+                                        fill: colors.ink,
+                                        color: colors.paper,
+                                        size: 39,
+                                        iconSize: 16,
+                                        onTap: songs.isEmpty
+                                            ? null
+                                            : () => studio.play(
+                                                queue.first,
+                                                queue,
+                                              ),
+                                      ),
                                     const SizedBox(width: 8),
                                     Builder(
                                       builder: (button) => RoundTool(
@@ -559,19 +589,14 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                 ),
                               ],
                             );
-                            return Container(
-                              padding: const EdgeInsets.all(13),
-                              decoration: BoxDecoration(
-                                color: colors.surface.withValues(
-                                  alpha: colors.dark ? .31 : .61,
-                                ),
-                                border: Border.all(color: colors.rule),
-                                borderRadius: BorderRadius.circular(23),
+                            return Padding(
+                              padding: EdgeInsets.symmetric(
+                                vertical: wide ? 10 : 6,
                               ),
                               child: Row(
                                 children: [
                                   cover,
-                                  SizedBox(width: wide ? 18 : 13),
+                                  SizedBox(width: wide ? 27 : 15),
                                   Expanded(child: info),
                                 ],
                               ),
@@ -645,7 +670,8 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                         builder: (button) => RoundTool(
                                           key: const ValueKey('batch-download'),
                                           label: '批量下载',
-                                          icon: CupertinoIcons.arrow_down_circle,
+                                          icon:
+                                              CupertinoIcons.arrow_down_circle,
                                           onTap: busy || selected.isEmpty
                                               ? null
                                               : () => batch(
@@ -704,7 +730,8 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                             onAction: refresh,
                           ),
                         )
-                      : result.connectionState != ConnectionState.done
+                      : !result.hasData &&
+                            result.connectionState != ConnectionState.done
                       ? const SliverToBoxAdapter(
                           child: TrackListSkeleton(count: 8, numbered: true),
                         )
@@ -714,7 +741,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                             query.isEmpty ? '歌单里还没有歌曲' : '没有匹配的歌曲',
                           ),
                         )
-                      : SliverList.builder(
+                      : _entrance.sliver(
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final song = visible[index];
@@ -746,36 +773,13 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                                     : null,
                               ),
                             );
-                            return KeyedSubtree(
+                            return TrackSelection(
                               key: ValueKey(song.id),
-                              child: editing
-                                  ? SpringTap(
-                                      label: '选择 ${song.title}',
-                                      selected: selected.contains(song.id),
-                                      hint: false,
-                                      hoverTint: false,
-                                      onTap: busy
-                                          ? null
-                                          : () => toggle(song.id),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            selected.contains(song.id)
-                                                ? CupertinoIcons
-                                                      .checkmark_circle_fill
-                                                : CupertinoIcons.circle,
-                                            color: colors.accent,
-                                            size: 20,
-                                          ),
-                                          Expanded(
-                                            child: ExcludeFocus(
-                                              child: IgnorePointer(child: row),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    )
-                                  : row,
+                              title: song.title,
+                              editing: editing,
+                              checked: selected.contains(song.id),
+                              onSelect: busy ? null : () => toggle(song.id),
+                              child: row,
                             );
                           },
                         ),

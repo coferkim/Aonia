@@ -1,9 +1,16 @@
 package com.aonia.aonia
 
+import android.Manifest
 import android.app.DownloadManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -273,6 +280,68 @@ class MainActivity : AudioServiceActivity() {
                             }
                         }
                     }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+        channel("notifications").setMethodCallHandler { call, result ->
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val roomId = call.argument<String>("roomId").orEmpty()
+            val notifyId = 7100 + (roomId.hashCode() and 0x0fff)
+            when (call.method) {
+                "notifyTogetherInvite" -> {
+                    val title = call.argument<String>("title")?.takeIf { it.isNotBlank() } ?: "收到一起听邀请"
+                    val body = call.argument<String>("body")?.takeIf { it.isNotBlank() } ?: "好友邀请你一起听歌"
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val channelId = "aonia_together_invites"
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val ch = NotificationChannel(
+                                channelId,
+                                "一起听邀请",
+                                NotificationManager.IMPORTANCE_HIGH
+                            ).apply {
+                                description = "好友邀请一起听歌时弹出提醒"
+                                enableVibration(true)
+                            }
+                            manager.createNotificationChannel(ch)
+                        }
+                        val openIntent = Intent(this, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                        val pendingIntent = PendingIntent.getActivity(this, notifyId, openIntent, pendingFlags)
+                        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            Notification.Builder(this, channelId)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            Notification.Builder(this)
+                                .setPriority(Notification.PRIORITY_HIGH)
+                                .setDefaults(Notification.DEFAULT_ALL)
+                        }
+                        val notification = builder
+                            .setSmallIcon(R.drawable.ic_stat_music)
+                            .setContentTitle(title)
+                            .setContentText(body)
+                            .setCategory(Notification.CATEGORY_SOCIAL)
+                            .setAutoCancel(true)
+                            .setContentIntent(pendingIntent)
+                            .build()
+                        manager.notify(notifyId, notification)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "cancelTogetherInvite" -> {
+                    runCatching { manager.cancel(notifyId) }
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

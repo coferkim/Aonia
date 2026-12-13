@@ -156,19 +156,30 @@ Widget _trackSkeletonTile({
   required bool avatarCircle,
   required bool showActions,
   required bool narrow,
+  bool statistic = false,
 }) {
-  final art = avatarCircle ? 46.0 : (compact ? 42.0 : 50.0);
-  final radius = compact ? 11.0 : 13.0;
+  final phoneTrack = narrow && !avatarCircle && showActions;
+  final art = avatarCircle
+      ? 46.0
+      : compact
+      ? 42.0
+      : phoneTrack
+      ? 44.0
+      : 50.0;
+  final radius = compact || phoneTrack ? 11.0 : 13.0;
   final titleFactor = _titleWidths[index % _titleWidths.length];
   final detailFactor = _detailWidths[index % _detailWidths.length];
   return Padding(
-    padding: EdgeInsets.symmetric(horizontal: 16, vertical: compact ? 7 : 11),
+    padding: EdgeInsets.symmetric(
+      horizontal: phoneTrack ? 8 : 16,
+      vertical: compact ? 7 : 11,
+    ),
     child: Row(
       children: [
         if (numbered) ...[
-          const SizedBox(
-            width: 30,
-            child: Center(
+          SizedBox(
+            width: phoneTrack ? 24 : 34,
+            child: const Center(
               child: SkeletonBone(
                 width: 16,
                 height: 12,
@@ -184,7 +195,7 @@ Widget _trackSkeletonTile({
           radius: radius,
           circle: avatarCircle,
         ),
-        const SizedBox(width: 12),
+        SizedBox(width: phoneTrack ? 8 : 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -193,21 +204,23 @@ Widget _trackSkeletonTile({
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: titleFactor,
-                child: SkeletonBone(
-                  height: compact ? 14 : 15,
-                  radius: 6,
-                ),
+                child: SkeletonBone(height: compact ? 14 : 15, radius: 6),
               ),
               const SizedBox(height: 7),
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: detailFactor,
-                child: const SkeletonBone(
+                child: const SkeletonBone(height: 11, radius: 5, opacity: .72),
+              ),
+              if (statistic) ...[
+                const SizedBox(height: 6),
+                const SkeletonBone(
+                  width: 32,
                   height: 11,
                   radius: 5,
-                  opacity: .72,
+                  opacity: .54,
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -231,6 +244,7 @@ Widget _trackSkeletonBody({
   required bool compact,
   required bool numbered,
   required bool split,
+  bool statistic = false,
   required bool avatarCircle,
   required bool showActions,
 }) => LayoutBuilder(
@@ -252,6 +266,7 @@ Widget _trackSkeletonBody({
               avatarCircle: avatarCircle,
               showActions: showActions,
               narrow: narrow,
+              statistic: statistic,
             ),
         ],
       );
@@ -300,13 +315,20 @@ class TrackListSkeleton extends StatelessWidget {
     this.compact = false,
     this.numbered = false,
     this.split = false,
+    this.statistic = false,
     this.avatarCircle = false,
     this.showActions = true,
     this.padding = EdgeInsets.zero,
     this.scrollable = false,
   });
   final int count;
-  final bool compact, numbered, split, avatarCircle, showActions, scrollable;
+  final bool compact,
+      numbered,
+      split,
+      avatarCircle,
+      showActions,
+      scrollable,
+      statistic;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -318,6 +340,7 @@ class TrackListSkeleton extends StatelessWidget {
       compact: compact,
       numbered: numbered,
       split: split,
+      statistic: statistic,
       avatarCircle: avatarCircle,
       showActions: showActions,
     ),
@@ -445,8 +468,15 @@ class SidebarPlaylistsSkeleton extends StatelessWidget {
                 Expanded(
                   child: FractionallySizedBox(
                     alignment: Alignment.centerLeft,
-                    widthFactor: const [.74, .56, .82, .64, .48, .70, .60][i %
-                        7],
+                    widthFactor: const [
+                      .74,
+                      .56,
+                      .82,
+                      .64,
+                      .48,
+                      .70,
+                      .60,
+                    ][i % 7],
                     child: const SkeletonBone(height: 12, radius: 5),
                   ),
                 ),
@@ -528,10 +558,7 @@ class FmCardSkeleton extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AspectRatio(
-                    aspectRatio: 1,
-                    child: SkeletonBone(radius: 20),
-                  ),
+                  AspectRatio(aspectRatio: 1, child: SkeletonBone(radius: 20)),
                   SizedBox(height: 14),
                   FractionallySizedBox(
                     widthFactor: .72,
@@ -545,7 +572,12 @@ class FmCardSkeleton extends StatelessWidget {
                   SizedBox(height: 12),
                   Row(
                     children: [
-                      SkeletonBone(width: 64, height: 14, radius: 6, opacity: .7),
+                      SkeletonBone(
+                        width: 64,
+                        height: 14,
+                        radius: 6,
+                        opacity: .7,
+                      ),
                       Spacer(),
                       SkeletonBone(height: 36, circle: true),
                       SizedBox(width: 6),
@@ -662,7 +694,9 @@ class ConversationSkeleton extends StatelessWidget {
                     ? Alignment.centerLeft
                     : Alignment.centerRight,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: widths[i % widths.length]),
+                  constraints: BoxConstraints(
+                    maxWidth: widths[i % widths.length],
+                  ),
                   child: SkeletonBone(
                     width: double.infinity,
                     height: heights[i % heights.length],

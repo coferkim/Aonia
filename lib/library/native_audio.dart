@@ -3,14 +3,14 @@ import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:path_provider/path_provider.dart';
 
+import '../studio/support_directory.dart';
 import 'local_music_library.dart';
 import 'local_player.dart';
 import 'playback_clock.dart';
 
 Future<LocalPlayer> openLocalPlayer() async {
-  final root = await getApplicationSupportDirectory();
+  final root = await studioSupportDirectory();
   return LocalPlayer(
     LocalMusicLibrary(Directory.fromUri(root.uri.resolve('music/'))),
     NativeAudioOutput(),
@@ -68,7 +68,7 @@ class NativeAudioOutput
     if (Platform.isWindows || Platform.isAndroid) {
       _engine.positionUpdater = PlaybackClock(
         _engine.getCurrentPosition,
-        interval: Duration(milliseconds: Platform.isAndroid ? 350 : 150),
+        interval: const Duration(milliseconds: 120),
       );
     }
   }

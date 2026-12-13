@@ -73,6 +73,59 @@ inline RECT MaximizedWorkAreaForRect(const RECT& rect) {
       MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST));
 }
 
+// A borderless fullscreen player is a temporary frame change. Keep WS_MAXIMIZE
+// set throughout so Windows retains the pre-maximize restore rectangle. Calling
+// SetWindowPlacement(SW_SHOWMAXIMIZED) here plays a second system zoom.
+struct FullscreenFrame {
+  LONG_PTR style = 0;
+  RECT bounds{};
+  RECT work{};
+  WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+  HMONITOR monitor = nullptr;
+
+  bool Capture(HWND window, RECT& screen) {
+    monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(MONITORINFO)};
+    if (!monitor || !GetMonitorInfo(monitor, &info) ||
+        !GetWindowRect(window, &bounds) ||
+        !GetWindowPlacement(window, &placement)) {
+      return false;
+    }
+    style = GetWindowLongPtr(window, GWL_STYLE);
+    work = info.rcWork;
+    screen = info.rcMonitor;
+    return true;
+  }
+
+  static bool Apply(HWND window, LONG_PTR next, const RECT& rect) {
+    SetWindowLongPtr(window, GWL_STYLE, next);
+    return SetWindowPos(window, nullptr, rect.left, rect.top,
+                        rect.right - rect.left, rect.bottom - rect.top,
+                        SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                            SWP_NOACTIVATE) != FALSE;
+  }
+
+  bool Enter(HWND window, const RECT& screen) const {
+    return Apply(window, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW),
+                 screen);
+  }
+
+  void Restore(HWND window) const {
+    MONITORINFO info{sizeof(MONITORINFO)};
+    if (GetMonitorInfo(monitor, &info) && EqualRect(&info.rcWork, &work) &&
+        !IsIconic(window) && Apply(window, style, bounds)) {
+      return;
+    }
+    // Windows owns placement correction if a display disappeared or its
+    // work area changed while the player was open.
+    SetWindowLongPtr(window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_MAXIMIZE));
+    SetWindowPlacement(window, &placement);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+  }
+};
+
 inline void ApplyMaximizedMinMaxInfo(MINMAXINFO& info,
                                      const RECT& monitor_rect,
                                      const RECT& work_rect) {

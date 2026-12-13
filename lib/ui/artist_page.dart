@@ -19,11 +19,12 @@ class ArtistByline extends StatelessWidget {
     super.key,
     this.size = 13,
     this.flush = false,
+    this.fadeOverflow = false,
   });
   final StudioTrack track;
   final StudioController studio;
   final double size;
-  final bool flush;
+  final bool flush, fadeOverflow;
 
   Future<void> open(BuildContext context, Rect anchor) async {
     final linked = track.credits.where((artist) => artist.linked).toList();
@@ -61,7 +62,8 @@ class ArtistByline extends StatelessWidget {
     final text = Text(
       track.credit,
       maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      softWrap: !fadeOverflow,
+      overflow: fadeOverflow ? TextOverflow.fade : TextOverflow.ellipsis,
       style: type(size, color: palette(context).muted),
     );
     if (!track.credits.any((artist) => artist.linked)) return text;
@@ -244,10 +246,7 @@ class _ArtistPageState extends State<ArtistPage> {
           ),
         ),
       if (loadingAlbums)
-        TrackListSkeleton(
-          count: albums.isEmpty ? 5 : 2,
-          showActions: false,
-        )
+        TrackListSkeleton(count: albums.isEmpty ? 5 : 2, showActions: false)
       else if (albumError != null)
         SocialNotice(socialError(albumError), onAction: _albums)
       else if (albums.isEmpty && !moreAlbums)

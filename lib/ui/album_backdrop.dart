@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../studio/track.dart';
 import 'design.dart';
+import 'player_ambience.dart';
 
 class AlbumBackdrop extends StatefulWidget {
   const AlbumBackdrop({
@@ -12,10 +14,15 @@ class AlbumBackdrop extends StatefulWidget {
     required this.art,
     this.path,
     this.panel = false,
+    this.focus = false,
+    this.playing = false,
+    this.illustrated = false,
+    this.artwork,
   });
 
   final String? art, path;
-  final bool panel;
+  final bool panel, focus, playing, illustrated;
+  final Widget? artwork;
 
   @override
   State<AlbumBackdrop> createState() => _AlbumBackdropState();
@@ -135,35 +142,185 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
     }
     final first = light?.$1 ?? colors.accent;
     final second = light?.$2 ?? const Color(0xff8c9ca2);
-    return RepaintBoundary(
-      child: AnimatedContainer(
-        duration: motionTime(context, 400),
-        curve: stateEase,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color.lerp(
-                colors.paper,
-                first,
-                colors.dark ? .23 : .19,
-              )!.withValues(alpha: widget.panel ? .70 : 1),
-              Color.lerp(
-                colors.paper,
-                second,
-                colors.dark ? .085 : .075,
-              )!.withValues(alpha: widget.panel ? .21 : 1),
-              Color.lerp(
-                colors.paper,
-                second,
-                colors.dark ? .17 : .14,
-              )!.withValues(alpha: widget.panel ? .53 : 1),
+    final dark = colors.dark;
+    final focus = widget.focus;
+    final panel = widget.panel;
+    final base = focus && dark ? const Color(0xff0c1022) : colors.paper;
+    final primary = focus ? Color.lerp(first, colors.accent, .52)! : first;
+    final secondary = focus ? Color.lerp(second, colors.accent, .31)! : second;
+    final strength = focus ? (dark ? .53 : .26) : (dark ? .33 : .24);
+    final motion = motionTime(context, 490);
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedContainer(
+              duration: motion,
+              curve: stateEase,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color.lerp(
+                      base,
+                      primary,
+                      strength * .58,
+                    )!.withValues(alpha: panel ? .72 : 1),
+                    Color.lerp(
+                      base,
+                      secondary,
+                      strength * .13,
+                    )!.withValues(alpha: panel ? .22 : 1),
+                    Color.lerp(
+                      base,
+                      primary,
+                      strength * .32,
+                    )!.withValues(alpha: panel ? .55 : 1),
+                  ],
+                  stops: const [0, .56, 1],
+                ),
+              ),
+            ),
+            for (final (shade, origin) in [
+              (primary, const Alignment(-.85, -.75)),
+              (secondary, const Alignment(.76, .80)),
+            ])
+              AnimatedContainer(
+                duration: motion,
+                curve: stateEase,
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: origin,
+                    radius: focus ? .93 : .75,
+                    colors: [
+                      shade.withValues(alpha: strength * (panel ? .48 : .72)),
+                      shade.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            if (widget.illustrated && widget.artwork != null) ...[
+              RepaintBoundary(child: widget.artwork!),
+              AnimatedContainer(
+                duration: motionTime(context, 260),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color.lerp(
+                        colors.paper,
+                        colors.accent,
+                        dark ? .06 : .04,
+                      )!.withValues(alpha: dark ? .51 : .60),
+                      colors.paper.withValues(alpha: dark ? .72 : .78),
+                      Color.lerp(
+                        colors.paper,
+                        colors.accent,
+                        .10,
+                      )!.withValues(alpha: dark ? .80 : .65),
+                    ],
+                  ),
+                ),
+              ),
+            ] else if (focus) ...[
+              if (dark)
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment(0, -.08),
+                      radius: .77,
+                      colors: [Color(0x800a1022), Color(0x000a1022)],
+                    ),
+                  ),
+                ),
+              AmbientMotion(
+                enabled: widget.playing,
+                period: const Duration(seconds: 29),
+                builder: (context, phase) => ClipRect(
+                  child: AnimatedBuilder(
+                    animation: phase,
+                    child: const RepaintBoundary(
+                      child: CustomPaint(painter: _Harmonics()),
+                    ),
+                    builder: (context, child) {
+                      final t = phase.value * math.pi * 2;
+                      return FractionalTranslation(
+                        translation: Offset(
+                          .027 * math.sin(t),
+                          .032 * math.cos(t),
+                        ),
+                        child: Transform.scale(scale: 1.10, child: child),
+                      );
+                    },
+                  ),
+                ),
+              ),
             ],
-            stops: const [0, .61, 1],
-          ),
+          ],
         ),
       ),
     );
   }
+}
+
+/// The linework is rasterized once. Only its compositor transform changes.
+class _Harmonics extends CustomPainter {
+  const _Harmonics();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final strand = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .8;
+    for (var i = 0; i < 17; i++) {
+      final v = i / 16;
+      strand.color = const Color(0xffc9e7ff).withValues(alpha: .10 - .075 * v);
+      canvas.drawPath(
+        Path()
+          ..moveTo(-.1 * w, (.25 - .22 * v) * h)
+          ..cubicTo(
+            .12 * w,
+            (.40 + v * .28) * h,
+            .33 * w,
+            (-.12 + v * .16) * h,
+            .82 * w,
+            -.08 * h,
+          ),
+        strand,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(.20 * w, 1.10 * h)
+          ..cubicTo(
+            .53 * w,
+            (.88 - v * .19) * h,
+            .79 * w,
+            (1.01 - v * .26) * h,
+            1.08 * w,
+            (.46 + .25 * v) * h,
+          ),
+        strand,
+      );
+    }
+    final dust = Paint();
+    final random = math.Random(37);
+    for (var i = 0; i < 130; i++) {
+      final x = random.nextDouble(), y = random.nextDouble();
+      if (x > .12 && x < .88 && y > .33 && y < .66) continue;
+      dust.color = const Color(0xfff1f8ff)
+          .withValues(alpha: .06 + .23 * random.nextDouble());
+      canvas.drawCircle(
+        Offset(x * w, y * h),
+        .42 + random.nextDouble() * .91,
+        dust,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Harmonics oldDelegate) => false;
 }

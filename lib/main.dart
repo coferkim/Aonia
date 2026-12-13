@@ -9,6 +9,7 @@ import 'studio/backend.dart';
 import 'features/social.dart';
 import 'studio/controller.dart';
 import 'studio/system_playback.dart';
+import 'studio/together.dart';
 import 'ui/cloud_pages.dart';
 import 'ui/appearance.dart';
 import 'ui/appearance_page.dart';
@@ -23,6 +24,7 @@ import 'ui/frosted.dart';
 import 'ui/glass_nav.dart';
 import 'ui/workspace_geometry.dart';
 import 'ui/playlist_tools.dart';
+import 'ui/playlist_flight.dart';
 import 'ui/room_destination.dart';
 import 'ui/sidebar_chrome.dart';
 import 'ui/listening_shelves_page.dart';
@@ -34,6 +36,7 @@ import 'ui/record_widgets.dart';
 import 'ui/sheets.dart';
 import 'ui/social_messages.dart';
 import 'ui/social_profile.dart';
+import 'ui/social_widgets.dart' show socialError;
 import 'ui/water_scene.dart';
 
 void main() {
@@ -154,6 +157,7 @@ class _AoniaAppState extends State<AoniaApp> with WidgetsBindingObserver {
           ),
           home: _ListeningRoom(
             key: room,
+            navigator: navigator,
             connect: widget.connect,
             releases: releases,
           ),
@@ -166,9 +170,11 @@ class _AoniaAppState extends State<AoniaApp> with WidgetsBindingObserver {
 class _ListeningRoom extends StatefulWidget {
   const _ListeningRoom({
     super.key,
+    required this.navigator,
     required this.connect,
     required this.releases,
   });
+  final GlobalKey<NavigatorState> navigator;
   final ReleaseUpdates releases;
   final Future<StudioBackend> Function() connect;
   @override
@@ -178,6 +184,20 @@ class _ListeningRoom extends StatefulWidget {
 class _ListeningRoomState extends State<_ListeningRoom>
     with WidgetsBindingObserver {
   final _scene = WaterSceneLink();
+  static const _workspace = MethodChannel('aonia/workspace');
+
+  Future<void> _workspaceAction(MethodCall call) async {
+    if (call.method != 'search' ||
+        !mounted ||
+        _studio?.ready != true ||
+        _studio?.loadError != null ||
+        _failed ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    _select(RoomDestination.search, focusSearch: true);
+  }
+
   StudioController? _studio;
   SystemPlayback? _system;
   WindowsTransport? _windows;
@@ -195,10 +215,13 @@ class _ListeningRoomState extends State<_ListeningRoom>
   String? _message;
   Appearance? _look;
   String _spatialSignature = '';
+  final Set<String> _promptedInvites = {};
+  bool _showingInviteDialog = false;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (Platform.isWindows) _workspace.setMethodCallHandler(_workspaceAction);
     widget.releases.beforeInstall = () async {
       final studio = _studio;
       if (studio == null) return;
@@ -254,7 +277,9 @@ class _ListeningRoomState extends State<_ListeningRoom>
         _shared = true;
         _studio = studio;
         studio.addListener(_changed);
+        studio.together.addListener(_onTogetherChanged);
         _changed();
+        _onTogetherChanged();
         return;
       }
       final backend = await widget.connect();
@@ -267,8 +292,10 @@ class _ListeningRoomState extends State<_ListeningRoom>
         _system = SystemPlayback(studio, _windows = WindowsTransport(studio));
       }
       studio.addListener(_changed);
+      studio.together.addListener(_onTogetherChanged);
       await studio.initialize();
       _syncSpatial();
+      _onTogetherChanged();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -282,6 +309,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
       _collection = null;
       _librarySelection = false;
       _showFriends = false;
+      _promptedInvites.clear();
     }
     if (_notice != studio.noticeNumber) {
       _notice = studio.noticeNumber;
@@ -292,6 +320,64 @@ class _ListeningRoomState extends State<_ListeningRoom>
       });
     }
     setState(() {});
+  }
+
+  void _onTogetherChanged() {
+    if (!mounted) return;
+    final studio = _studio;
+    if (studio == null) return;
+    final together = studio.together;
+    final pending = together.incomingInvite;
+    if (pending == null || together.room != null) return;
+    final roomId = pending.invite.roomId;
+    if (_showingInviteDialog || !_promptedInvites.add(roomId)) return;
+    _showingInviteDialog = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showTogetherInviteDialog(studio, pending));
+    });
+  }
+
+  Future<void> _showTogetherInviteDialog(
+    StudioController studio,
+    TogetherIncomingInvite pending,
+  ) async {
+    try {
+      if (!mounted) return;
+      final together = studio.together;
+      if (together.room != null || !pending.sameAs(together.incomingInvite)) {
+        return;
+      }
+      final dialogContext = widget.navigator.currentState?.overlay?.context;
+      if (dialogContext == null || !dialogContext.mounted) {
+        _promptedInvites.remove(pending.invite.roomId);
+        return;
+      }
+      final accepted = await confirmFeature(
+        dialogContext,
+        '加入一起听',
+        title: '收到一起听邀请',
+        detail: '${pending.sender.name} 邀请你一起听歌，加入后将同步播放进度与队列。',
+        cancel: '暂不加入',
+        submit: '加入一起听',
+        dialogKey: const ValueKey('together-invite-dialog'),
+      );
+      if (!mounted) return;
+      if (accepted) {
+        try {
+          await together.acceptIncomingInvite(pending);
+          if (mounted) {
+            studio.notifyUser('已加入 ${pending.sender.name} 的一起听房间');
+          }
+        } catch (error) {
+          if (mounted) studio.notifyUser(socialError(error));
+        }
+      } else if (pending.sameAs(together.incomingInvite)) {
+        together.dismissIncomingInvite(pending.invite.roomId);
+      }
+    } finally {
+      _showingInviteDialog = false;
+      if (mounted) _onTogetherChanged();
+    }
   }
 
   void _onAppResumed() {
@@ -324,12 +410,14 @@ class _ListeningRoomState extends State<_ListeningRoom>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (Platform.isWindows) _workspace.setMethodCallHandler(null);
     widget.releases.beforeInstall = null;
     if (_studio case final StudioController studio) {
       FloatingBridge.release(studio);
     }
     _timer?.cancel();
     _look?.removeListener(_syncSpatial);
+    _studio?.together.removeListener(_onTogetherChanged);
     _studio?.removeListener(_changed);
     _system?.dispose();
     _windows?.dispose();
@@ -351,393 +439,484 @@ class _ListeningRoomState extends State<_ListeningRoom>
         statusBarColor: clear,
         systemNavigationBarColor: colors.paper,
       ),
-      child: GlassPage(
-        color: colors.paper,
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints.expand(),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final side = pageInset(box.maxWidth);
-                  final size = box.biggest, desktop = desktopWorkspace(size);
-                  return TweenAnimationBuilder<double>(
-                    tween: Tween(end: desktop ? 1 : 0),
-                    duration: motionTime(context, 440),
-                    curve: cleanEase,
-                    builder: (context, morph, _) {
-                      final railWidth = sidebarWidth(size.width);
-                      final railHeight = (size.height * .36).clamp(
-                        188.0,
-                        40.0 * RoomDestination.desktop.length + 22.0,
-                      );
-                      final brandInCaption = BrandInCaption.of(context);
-                      final brandSpace = brandInCaption ? 0.0 : 44.0;
-                      final railTop = 73.0 + brandSpace;
-                      final desktopItems = morph >= .5;
-                      final destinations = desktopItems
-                          ? RoomDestination.desktop
-                          : RoomDestination.mobile;
-                      final navIndex = destinations.indexOf(_page);
-                      final contentLeft =
-                          math.min(
-                            railWidth + 20,
-                            math.max(0.0, size.width - 322),
-                          ) *
-                          morph;
-                      final navRect = Rect.lerp(
-                        Rect.fromCenter(
-                          center: Offset(size.width / 2, size.height - 48),
-                          width: math.max(0, math.min(size.width - 32, 372)),
-                          height: 88,
-                        ),
-                        Rect.fromLTWH(20, railTop, railWidth - 16, railHeight),
-                        morph,
-                      )!;
-                      return Stack(
-                        children: [
-                          Positioned.fill(
-                            key: const ValueKey('workspace-content'),
-                            child: WaterScene(
-                              link: _scene,
-                              child: AnimatedContainer(
-                                duration: motionTime(context, 260),
-                                decoration: BoxDecoration(
-                                  gradient: colors.background,
-                                ),
-                                child: Padding(
-                                  padding: EdgeInsets.only(left: contentLeft),
-                                  child: Column(
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          if (ready)
+            const SingleActivator(
+              LogicalKeyboardKey.f3,
+              includeRepeats: false,
+            ): () =>
+                _select(RoomDestination.search, focusSearch: true),
+          if (ready)
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+                _select(RoomDestination.search, focusSearch: true),
+          if (ready)
+            const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+                _select(RoomDestination.search, focusSearch: true),
+        },
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          child: GlassPage(
+            color: colors.paper,
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints.expand(),
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final side = pageInset(box.maxWidth);
+                      final size = box.biggest,
+                          desktop = desktopWorkspace(size);
+                      return TweenAnimationBuilder<double>(
+                        tween: Tween(end: desktop ? 1 : 0),
+                        duration: motionTime(context, 320),
+                        curve: cleanEase,
+                        builder: (context, morph, _) {
+                          final railWidth = sidebarWidth(size.width);
+                          final railHeight = (size.height * .36).clamp(
+                            188.0,
+                            40.0 * RoomDestination.desktop.length + 22.0,
+                          );
+                          final brandInCaption = BrandInCaption.of(context);
+                          final brandSpace = brandInCaption ? 0.0 : 44.0;
+                          final railTop = 73.0 + brandSpace;
+                          final desktopItems = morph >= .5;
+                          final destinations = desktopItems
+                              ? RoomDestination.desktop
+                              : RoomDestination.mobile;
+                          final navIndex = destinations.indexOf(_page);
+                          final contentLeft =
+                              math.min(
+                                railWidth + 20,
+                                math.max(0.0, size.width - 322),
+                              ) *
+                              morph;
+                          final navRect = Rect.lerp(
+                            Rect.fromCenter(
+                              center: Offset(size.width / 2, size.height - 48),
+                              width: math.max(
+                                0,
+                                math.min(size.width - 32, 372),
+                              ),
+                              height: 88,
+                            ),
+                            Rect.fromLTWH(
+                              20,
+                              railTop,
+                              railWidth - 16,
+                              railHeight,
+                            ),
+                            morph,
+                          )!;
+                          return PlaylistWorkspace(
+                            selection: _librarySelection ? _collection : null,
+                            children: [
+                              Positioned.fill(
+                                key: const ValueKey('workspace-content'),
+                                child: WaterScene(
+                                  link: _scene,
+                                  child: Stack(
+                                    fit: StackFit.expand,
                                     children: [
-                                      _WorkspaceToolbar(
-                                        inset: side,
-                                        page: _page,
-                                        desktop: desktopItems,
-                                        brandInCaption: brandInCaption,
-                                        playlist: _collection != null,
-                                        back: () => _select(_page),
-                                        inbox: ready
-                                            ? () =>
-                                                  _select(RoomDestination.inbox)
-                                            : null,
-                                        search: ready
-                                            ? () => _select(
-                                                RoomDestination.search,
-                                                focusSearch: true,
-                                              )
-                                            : null,
-                                        settings: () => _push(
-                                          AppearancePage(studio: studio),
+                                      AnimatedContainer(
+                                        duration: motionTime(context, 260),
+                                        decoration: BoxDecoration(
+                                          gradient: colors.background,
                                         ),
-                                      ),
-                                      Expanded(
-                                        child: softSwap(
-                                          context,
-                                          expand: true,
-                                          child: !ready
-                                              ? (_failed ||
-                                                        studio?.loadError !=
-                                                            null
-                                                    ? Center(
-                                                        key: const ValueKey(
-                                                          true,
-                                                        ),
-                                                        child: EmptyShelf(
-                                                          icon: CupertinoIcons
-                                                              .music_albums,
-                                                          text:
-                                                              studio
-                                                                  ?.loadError ??
-                                                              '播放器暂不可用',
-                                                          action: '重试',
-                                                          onTap:
-                                                              studio
-                                                                  ?.initialize ??
-                                                              _start,
-                                                        ),
+                                        child: Padding(
+                                          padding: EdgeInsets.only(
+                                            left: contentLeft,
+                                          ),
+                                          child: Column(
+                                            children: [
+                                              _WorkspaceToolbar(
+                                                inset: side,
+                                                page: _page,
+                                                desktop: desktopItems,
+                                                brandInCaption: brandInCaption,
+                                                playlist: _collection != null,
+                                                back: () => _select(_page),
+                                                inbox: ready
+                                                    ? () => _select(
+                                                        RoomDestination.inbox,
                                                       )
-                                                    : const WorkspaceSkeleton(
-                                                        key: ValueKey(false),
-                                                      ))
-                                              : _collection != null
-                                              ? SocialPlaylistPage(
-                                                  key: ValueKey(
-                                                    _collection!.id,
-                                                  ),
-                                                  studio: studio,
-                                                  playlist: _collection!,
-                                                  showHeading: !desktopItems,
-                                                  onBack: () => _select(_page),
-                                                )
-                                              : switch (_page) {
-                                                  RoomDestination.recommend =>
-                                                    RecommendationPage(
-                                                      key: ValueKey(
-                                                        studio.accountRevision,
-                                                      ),
-                                                      studio: studio,
-                                                      revealSignal:
-                                                          _recommendReveal,
-                                                      onOpenFm: desktop
-                                                          ? () => _select(
-                                                              RoomDestination
-                                                                  .fm,
-                                                            )
-                                                          : () => _push(
-                                                              FeatureFrame(
-                                                                name: '个人心动',
-                                                                player: studio,
-                                                                child: ListeningShelvesPage(
-                                                                  destination:
-                                                                      RoomDestination
-                                                                          .fm,
-                                                                  studio:
-                                                                      studio,
-                                                                  onPlaylist:
-                                                                      _openList,
-                                                                  showHeading:
-                                                                      false,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                      showHeading:
-                                                          !desktopItems,
-                                                    ),
-                                                  RoomDestination.local =>
-                                                    LocalMusicPage(
-                                                      key: ValueKey(
-                                                        'local-${studio.accountRevision}',
-                                                      ),
-                                                      studio: studio,
-                                                      embedded: true,
-                                                      showHeading:
-                                                          !desktopItems,
-                                                    ),
-                                                  RoomDestination.search =>
-                                                    SearchPage(
-                                                      studio: studio,
-                                                      showHeading:
-                                                          !desktopItems,
-                                                      openSignal: _focusSearch
-                                                          ? _searchRequest
-                                                          : 0,
-                                                    ),
-                                                  RoomDestination.inbox =>
-                                                    MessagesPage(
-                                                      showFriends: _showFriends,
-                                                      onShowFriendsChanged:
-                                                          (value) => setState(
-                                                            () => _showFriends =
-                                                                value,
-                                                          ),
-                                                      showHeading:
-                                                          !desktopItems,
-                                                      key: ValueKey(
-                                                        studio.accountRevision,
-                                                      ),
-                                                      studio: studio,
-                                                    ),
-                                                  RoomDestination.profile =>
-                                                    ProfilePage(
-                                                      key: ValueKey(
-                                                        studio.accountRevision,
-                                                      ),
-                                                      studio: studio,
-                                                      embedded: true,
-                                                      showHeading:
-                                                          !desktopItems,
-                                                    ),
-                                                  _ => ListeningShelvesPage(
-                                                    key: ValueKey((
-                                                      _page,
-                                                      studio.accountRevision,
-                                                    )),
-                                                    destination: _page,
-                                                    showHeading: !desktopItems,
+                                                    : null,
+                                                search: ready
+                                                    ? () => _select(
+                                                        RoomDestination.search,
+                                                        focusSearch: true,
+                                                      )
+                                                    : null,
+                                                settings: () => _push(
+                                                  AppearancePage(
                                                     studio: studio,
-                                                    onPlaylist: _openList,
                                                   ),
-                                                },
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: softSwap(
+                                                  context,
+                                                  expand: true,
+                                                  page: true,
+                                                  child: !ready
+                                                      ? (_failed ||
+                                                                studio?.loadError !=
+                                                                    null
+                                                            ? Center(
+                                                                key:
+                                                                    const ValueKey(
+                                                                      true,
+                                                                    ),
+                                                                child: EmptyShelf(
+                                                                  icon: CupertinoIcons
+                                                                      .music_albums,
+                                                                  text:
+                                                                      studio
+                                                                          ?.loadError ??
+                                                                      '播放器暂不可用',
+                                                                  action: '重试',
+                                                                  onTap:
+                                                                      studio
+                                                                          ?.initialize ??
+                                                                      _start,
+                                                                ),
+                                                              )
+                                                            : const WorkspaceSkeleton(
+                                                                key: ValueKey(
+                                                                  false,
+                                                                ),
+                                                              ))
+                                                      : _collection != null
+                                                      ? SocialPlaylistPage(
+                                                          key: ValueKey(
+                                                            _collection!.id,
+                                                          ),
+                                                          studio: studio,
+                                                          playlist:
+                                                              _collection!,
+                                                          showHeading:
+                                                              !desktopItems,
+                                                          onBack: () =>
+                                                              _select(_page),
+                                                        )
+                                                      : switch (_page) {
+                                                          RoomDestination.recommend => RecommendationPage(
+                                                            key: ValueKey(
+                                                              studio
+                                                                  .accountRevision,
+                                                            ),
+                                                            studio: studio,
+                                                            revealSignal:
+                                                                _recommendReveal,
+                                                            onOpenFm: desktop
+                                                                ? () => _select(
+                                                                    RoomDestination
+                                                                        .fm,
+                                                                  )
+                                                                : () => _push(
+                                                                    FeatureFrame(
+                                                                      name: '个人心动',
+                                                                      player:
+                                                                          studio,
+                                                                      child: ListeningShelvesPage(
+                                                                        destination:
+                                                                            RoomDestination.fm,
+                                                                        studio:
+                                                                            studio,
+                                                                        onPlaylist:
+                                                                            _openList,
+                                                                        showHeading:
+                                                                            false,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                            showHeading:
+                                                                !desktopItems,
+                                                          ),
+                                                          RoomDestination
+                                                              .local =>
+                                                            LocalMusicPage(
+                                                              key: ValueKey(
+                                                                'local-${studio.accountRevision}',
+                                                              ),
+                                                              studio: studio,
+                                                              embedded: true,
+                                                              showHeading:
+                                                                  !desktopItems,
+                                                            ),
+                                                          RoomDestination
+                                                              .search =>
+                                                            SearchPage(
+                                                              studio: studio,
+                                                              showHeading:
+                                                                  !desktopItems,
+                                                              openSignal:
+                                                                  _focusSearch
+                                                                  ? _searchRequest
+                                                                  : 0,
+                                                            ),
+                                                          RoomDestination
+                                                              .inbox =>
+                                                            MessagesPage(
+                                                              showFriends:
+                                                                  _showFriends,
+                                                              onShowFriendsChanged:
+                                                                  (
+                                                                    value,
+                                                                  ) => setState(
+                                                                    () => _showFriends =
+                                                                        value,
+                                                                  ),
+                                                              showHeading:
+                                                                  !desktopItems,
+                                                              key: ValueKey(
+                                                                studio
+                                                                    .accountRevision,
+                                                              ),
+                                                              studio: studio,
+                                                            ),
+                                                          RoomDestination
+                                                              .profile =>
+                                                            ProfilePage(
+                                                              key: ValueKey(
+                                                                studio
+                                                                    .accountRevision,
+                                                              ),
+                                                              studio: studio,
+                                                              embedded: true,
+                                                              showHeading:
+                                                                  !desktopItems,
+                                                            ),
+                                                          _ =>
+                                                            ListeningShelvesPage(
+                                                              key: ValueKey((
+                                                                _page,
+                                                                studio
+                                                                    .accountRevision,
+                                                              )),
+                                                              destination:
+                                                                  _page,
+                                                              showHeading:
+                                                                  !desktopItems,
+                                                              studio: studio,
+                                                              onPlaylist:
+                                                                  _openList,
+                                                            ),
+                                                        },
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
+                                      if (ready && morph < 1)
+                                        Positioned(
+                                          bottom: 0,
+                                          left: 0,
+                                          right: 0,
+                                          height: studio.current == null
+                                              ? 116
+                                              : 192,
+                                          child: IgnorePointer(
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  begin: Alignment.topCenter,
+                                                  end: Alignment.bottomCenter,
+                                                  colors: [
+                                                    colors.paper.withValues(
+                                                      alpha: 0,
+                                                    ),
+                                                    colors.paper.withValues(
+                                                      alpha: .96 * (1 - morph),
+                                                    ),
+                                                    colors.paper.withValues(
+                                                      alpha: 1 - morph,
+                                                    ),
+                                                  ],
+                                                  stops: const [0, .40, 1],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          if (ready && morph > 0) ...[
-                            Positioned(
-                              top: 10 + brandSpace,
-                              bottom: 12,
-                              left: 12 - (1 - morph) * railWidth,
-                              width: railWidth,
-                              child: IgnorePointer(
-                                child: Opacity(
-                                  opacity: morph,
-                                  child: SidebarPlate(scene: _scene),
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              top: 17 + brandSpace,
-                              height: 50,
-                              left: 20 - (1 - morph) * railWidth,
-                              width: railWidth - 16,
-                              child: IgnorePointer(
-                                ignoring: morph < .94,
-                                child: Opacity(
-                                  opacity: morph,
-                                  child: SidebarAccount(
-                                    studio: studio,
-                                    selected:
-                                        _collection == null &&
-                                        _page == RoomDestination.profile,
-                                    onProfile: () =>
-                                        _select(RoomDestination.profile),
+                              if (ready && morph > 0) ...[
+                                Positioned(
+                                  top: 10 + brandSpace,
+                                  bottom: 12,
+                                  left: 12 - (1 - morph) * railWidth,
+                                  width: railWidth,
+                                  child: IgnorePointer(
+                                    child: Opacity(
+                                      opacity: morph,
+                                      child: SidebarPlate(scene: _scene),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            Positioned(
-                              key: const ValueKey('workspace-library'),
-                              left: 20 - (1 - morph) * railWidth,
-                              width: railWidth - 16,
-                              top: math.min(
-                                railTop + railHeight + 13,
-                                size.height - 12,
-                              ),
-                              bottom: 12,
-                              child: IgnorePointer(
-                                ignoring: morph < .94,
-                                child: Opacity(
-                                  opacity: morph,
-                                  child: PlaylistSidebar(
-                                    studio: studio,
-                                    scene: _scene,
-                                    active: _librarySelection
-                                        ? _collection?.id
-                                        : null,
-                                    onOpen: (list) =>
-                                        _openList(list, fromLibrary: true),
+                                Positioned(
+                                  top: 17 + brandSpace,
+                                  height: 50,
+                                  left: 20 - (1 - morph) * railWidth,
+                                  width: railWidth - 16,
+                                  child: IgnorePointer(
+                                    ignoring: morph < .94,
+                                    child: Opacity(
+                                      opacity: morph,
+                                      child: SidebarAccount(
+                                        studio: studio,
+                                        selected:
+                                            _collection == null &&
+                                            _page == RoomDestination.profile,
+                                        onProfile: () =>
+                                            _select(RoomDestination.profile),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ],
-                          Positioned(
-                            key: const ValueKey('workspace-miniplayer'),
-                            bottom: 98 - 84 * morph,
-                            left: 16 + contentLeft,
-                            right: 16,
-                            child: softSwap(
-                              context,
-                              child: !ready
-                                  ? const SizedBox.shrink()
-                                  : Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        DownloadProgressBanner(studio: studio),
-                                        reveal(
-                                          context,
-                                          _message == null
-                                              ? null
-                                              : Padding(
-                                                  key: ValueKey(_message),
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
-                                                  child: IgnorePointer(
-                                                    child: Semantics(
-                                                      liveRegion: true,
-                                                      child: FrostedSurface(
-                                                        child: Padding(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal: 18,
-                                                                vertical: 8,
+                                Positioned(
+                                  key: const ValueKey('workspace-library'),
+                                  left: 20 - (1 - morph) * railWidth,
+                                  width: railWidth - 16,
+                                  top: math.min(
+                                    railTop + railHeight + 13,
+                                    size.height - 12,
+                                  ),
+                                  bottom: 12,
+                                  child: IgnorePointer(
+                                    ignoring: morph < .94,
+                                    child: Opacity(
+                                      opacity: morph,
+                                      child: PlaylistSidebar(
+                                        studio: studio,
+                                        scene: _scene,
+                                        active: _librarySelection
+                                            ? _collection?.id
+                                            : null,
+                                        onOpen: (list) =>
+                                            _openList(list, fromLibrary: true),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              Positioned(
+                                key: const ValueKey('workspace-miniplayer'),
+                                bottom: 98 - 84 * morph,
+                                left: 16 + contentLeft,
+                                right: 16,
+                                child: softSwap(
+                                  context,
+                                  child: !ready
+                                      ? const SizedBox.shrink()
+                                      : Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            DownloadProgressBanner(
+                                              studio: studio,
+                                            ),
+                                            reveal(
+                                              context,
+                                              _message == null
+                                                  ? null
+                                                  : Padding(
+                                                      key: ValueKey(_message),
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            bottom: 8,
+                                                          ),
+                                                      child: IgnorePointer(
+                                                        child: Semantics(
+                                                          liveRegion: true,
+                                                          child: FrostedSurface(
+                                                            child: Padding(
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        18,
+                                                                    vertical: 8,
+                                                                  ),
+                                                              child: Text(
+                                                                _message!,
+                                                                style: type(14),
                                                               ),
-                                                          child: Text(
-                                                            _message!,
-                                                            style: type(14),
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
                                                     ),
-                                                  ),
-                                                ),
-                                        ),
-                                        softSwap(
-                                          context,
-                                          child: studio.current == null
-                                              ? const SizedBox.shrink()
-                                              : Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
-                                                  child: SizedBox(
-                                                    width:
-                                                        math.min(
-                                                              box.maxWidth -
-                                                                  32,
-                                                              MiniPlayer
-                                                                  .mobileMaxWidth,
-                                                            ) *
-                                                            (1 - morph) +
-                                                        (box.maxWidth -
-                                                                contentLeft -
-                                                                32) *
-                                                            morph,
-                                                    child: MiniPlayer(
-                                                      studio: studio,
-                                                      scene: _scene,
-                                                      onOpen: () =>
-                                                          openPlayer(
-                                                            context,
-                                                            studio,
-                                                            scene: _scene,
+                                            ),
+                                            softSwap(
+                                              context,
+                                              child: studio.current == null
+                                                  ? const SizedBox.shrink()
+                                                  : Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                            bottom: 8,
                                                           ),
+                                                      child: SizedBox(
+                                                        width:
+                                                            math.min(
+                                                                  box.maxWidth -
+                                                                      32,
+                                                                  MiniPlayer
+                                                                      .mobileMaxWidth,
+                                                                ) *
+                                                                (1 - morph) +
+                                                            (box.maxWidth -
+                                                                    contentLeft -
+                                                                    32) *
+                                                                morph,
+                                                        child: MiniPlayer(
+                                                          studio: studio,
+                                                          scene: _scene,
+                                                        ),
+                                                      ),
                                                     ),
-                                                  ),
-                                                ),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
-                            ),
-                          ),
-                          if (!brandInCaption && desktopItems)
-                            const Positioned(
-                              left: 18,
-                              top: 14,
-                              child: IgnorePointer(
-                                child: WindowBrand(compact: true),
-                              ),
-                            ),
-                          if (ready)
-                            Positioned.fromRect(
-                              key: const ValueKey('workspace-nav'),
-                              rect: navRect,
-                              child: GlassNav(
-                                index: math.max(navIndex, 0),
-                                desktopItems: desktopItems,
-                                showSelection:
-                                    navIndex >= 0 &&
-                                    (!desktopItems || !_librarySelection),
-                                onSelect: (slot) => _select(destinations[slot]),
-                                onReselect: () => _select(
-                                  destinations[math.max(navIndex, 0)],
                                 ),
-                                scene: _scene,
-                                side: morph,
                               ),
-                            ),
-                        ],
+                              if (!brandInCaption && desktopItems)
+                                const Positioned(
+                                  left: 18,
+                                  top: 14,
+                                  child: IgnorePointer(
+                                    child: WindowBrand(compact: true),
+                                  ),
+                                ),
+                              if (ready)
+                                Positioned.fromRect(
+                                  key: const ValueKey('workspace-nav'),
+                                  rect: navRect,
+                                  child: GlassNav(
+                                    index: math.max(navIndex, 0),
+                                    desktopItems: desktopItems,
+                                    showSelection:
+                                        navIndex >= 0 &&
+                                        (!desktopItems || !_librarySelection),
+                                    onSelect: (slot) =>
+                                        _select(destinations[slot]),
+                                    onReselect: () => _select(
+                                      destinations[math.max(navIndex, 0)],
+                                    ),
+                                    scene: _scene,
+                                    side: morph,
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       );
                     },
-                  );
-                },
+                  ),
+                ),
               ),
             ),
           ),
@@ -789,6 +968,7 @@ class _WorkspaceToolbar extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: RoundTool(
+                key: const ValueKey('workspace-playlist-back'),
                 label: '返回',
                 icon: CupertinoIcons.chevron_back,
                 onTap: back,
@@ -841,19 +1021,77 @@ class _WorkspaceToolbar extends StatelessWidget {
             onTap: settings,
           ),
           const SizedBox(width: 8),
-          RoundTool(
-            key: const ValueKey('search'),
-            label: '搜索',
-            icon: CupertinoIcons.search,
-            fill: page == RoomDestination.search
-                ? colors.accentWash
-                : colors.ink.withValues(alpha: .065),
-            color: page == RoomDestination.search
-                ? colors.lyricInk
-                : colors.ink,
-            onTap: search,
-          ),
+          if (desktop &&
+              MediaQuery.sizeOf(context).width >= 960 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 20 &&
+              page != RoomDestination.search)
+            _SearchEntry(onTap: search)
+          else
+            RoundTool(
+              key: const ValueKey('search'),
+              label: '搜索',
+              icon: CupertinoIcons.search,
+              fill: page == RoomDestination.search
+                  ? colors.accentWash
+                  : colors.ink.withValues(alpha: .065),
+              color: page == RoomDestination.search
+                  ? colors.lyricInk
+                  : colors.ink,
+              onTap: search,
+            ),
         ],
+      ),
+    );
+  }
+}
+
+class _SearchEntry extends StatelessWidget {
+  const _SearchEntry({required this.onTap});
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final shortcut = Platform.isMacOS ? '⌘ K' : 'F3';
+    return SpringTap(
+      key: const ValueKey('search'),
+      label: '搜索歌曲、歌手或用户，$shortcut',
+      hint: false,
+      onTap: onTap,
+      child: Container(
+        height: 39,
+        width: (MediaQuery.sizeOf(context).width * .22).clamp(208, 284),
+        padding: const EdgeInsets.only(left: 14, right: 9),
+        decoration: BoxDecoration(
+          color: colors.surface.withValues(alpha: .82),
+          borderRadius: BorderRadius.circular(21),
+          border: Border.all(color: colors.high ? colors.line : colors.rule),
+        ),
+        child: Row(
+          children: [
+            Icon(CupertinoIcons.search, size: 17, color: colors.muted),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                '歌曲、歌手或用户',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(13, color: colors.muted),
+              ),
+            ),
+            const SizedBox(width: 6),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.fill.withValues(alpha: .72),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                child: Text(shortcut, style: mono(11, color: colors.muted)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

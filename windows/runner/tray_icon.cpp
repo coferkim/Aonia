@@ -44,6 +44,17 @@ void TrayIcon::Quit() {
   PostMessageW(icon_.hWnd, WM_CLOSE, 0, 0);
 }
 
+void TrayIcon::Notify(const std::wstring& title, const std::wstring& body) {
+  if (!Add()) return;
+  NOTIFYICONDATAW info = icon_;
+  info.uFlags = NIF_INFO | NIF_REALTIME;
+  info.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+  info.hBalloonIcon = icon_.hIcon;
+  wcsncpy_s(info.szInfoTitle, title.c_str(), _TRUNCATE);
+  wcsncpy_s(info.szInfo, body.c_str(), _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &info);
+}
+
 void TrayIcon::Menu(POINT position) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
@@ -75,6 +86,7 @@ bool TrayIcon::Handle(UINT message, WPARAM wparam, LPARAM lparam) {
   switch (LOWORD(lparam)) {
     case NIN_SELECT:
     case NIN_KEYSELECT:
+    case NIN_BALLOONUSERCLICK:
       Restore();
       break;
     case WM_CONTEXTMENU: {

@@ -14,13 +14,18 @@ import 'appearance.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
 import 'artist_page.dart';
+import 'liquid_surface.dart';
 import 'lyric_view.dart';
+import 'lyric_artwork.dart';
 import 'mv_player.dart';
 import 'player_ambience.dart';
 import 'record_widgets.dart';
 import 'record_sleeve.dart';
 import 'sheets.dart';
 import 'window_chrome.dart';
+
+part 'focus_stage.dart';
+part 'stage_panel.dart';
 
 Future<void> openFullPlayer(
   BuildContext context,
@@ -42,30 +47,82 @@ Future<void> openFullPlayer(
     }
   }
 
-  final entering = fullscreen(true);
-  try {
-    await Navigator.of(context).push(
-      PageRouteBuilder<void>(
-        transitionDuration: motionTime(context, 300),
-        reverseTransitionDuration: motionTime(context, 240),
-        transitionsBuilder: (_, animation, secondary, child) => FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween(
-              begin: .965,
-              end: 1.0,
-            ).animate(animation.drive(CurveTween(curve: cleanEase))),
-            child: child,
+  final desktopFrame =
+      Platform.isWindows && defaultTargetPlatform == TargetPlatform.windows;
+  Size? stage;
+  final route = PageRouteBuilder<void>(
+    settings: const RouteSettings(name: 'aonia/full-player'),
+    allowSnapshotting: false,
+    transitionDuration: motionTime(context, 365),
+    reverseTransitionDuration: motionTime(context, 240),
+    transitionsBuilder: (context, animation, secondary, child) {
+      if (quiet(context)) return child;
+      return FadeTransition(
+        opacity: animation.drive(
+          CurveTween(
+            // Leave the player opaque for the first few frames of a Windows
+            // restore. The workspace is already laid out when it becomes visible.
+            curve: desktopFrame && animation.status == AnimationStatus.reverse
+                ? const Interval(0, .82, curve: Curves.easeInOutCubic)
+                : Curves.easeInOutCubic,
           ),
         ),
-        pageBuilder: (_, animation, secondary) => _FullPlayer(studio),
-      ),
-    );
+        child: child,
+      );
+    },
+    pageBuilder: (_, animation, secondary) {
+      final player = _FullPlayer(studio);
+      if (!desktopFrame) return player;
+      // Keep the same render tree and aspect ratio while Windows shrinks the
+      // view. Reflowing a landscape deck to portrait mid-fade flashes an
+      // entirely different layout. A live viewport also retains video/lyrics.
+      return LayoutBuilder(
+        builder: (context, box) {
+          if (box.biggest.isEmpty) return const SizedBox.shrink();
+          if (stage == null || animation.status != AnimationStatus.reverse) {
+            stage = box.biggest;
+          }
+          return FittedBox(
+            fit: BoxFit.cover,
+            clipBehavior: Clip.hardEdge,
+            child: SizedBox.fromSize(
+              size: stage,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(size: stage),
+                child: player,
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+  final entering = fullscreen(true);
+  try {
+    await Navigator.of(context).push(route);
+    if (!desktopFrame) await route.completed;
   } finally {
+    // Restore the HWND while the player still covers the workspace. Waiting
+    // until disposal would display the library at monitor size, then resize it.
     await entering;
     await fullscreen(false);
   }
+  if (desktopFrame) await route.completed;
 }
+
+Widget _stageChrome(BuildContext context, bool visible, Widget child) =>
+    ExcludeFocus(
+      excluding: !visible,
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: AnimatedOpacity(
+          duration: motionTime(context, visible ? 195 : 325),
+          curve: Curves.easeInOut,
+          opacity: visible ? 1 : 0,
+          child: child,
+        ),
+      ),
+    );
 
 class _FullPlayer extends StatefulWidget {
   const _FullPlayer(this.studio);
@@ -75,8 +132,63 @@ class _FullPlayer extends StatefulWidget {
 }
 
 class _FullPlayerState extends State<_FullPlayer> {
-  static const _idleDelay = Duration(milliseconds: 1500);
+  static const _idleDelay = Duration(milliseconds: 2600);
   bool chrome = true;
+  LyricScene? _localScene;
+  Brightness? _localTone;
+  LyricScene get scene =>
+      AppearanceScope.of(context)?.lyricScene ??
+      _localScene ??
+      LyricScene.classic;
+  bool get focusMode => scene != LyricScene.classic;
+  Brightness? get tone {
+    final look = AppearanceScope.of(context);
+    return look == null ? _localTone : look.lyricTone;
+  }
+
+  bool panel = false;
+  String? timingFor;
+  bool get timing =>
+      panel && timingFor != null && timingFor == widget.studio.current?.id;
+
+  void _toggleTiming() {
+    setState(() => timingFor = timing ? null : widget.studio.current?.id);
+    _wake();
+  }
+
+  void _nudge(int delta) {
+    final studio = widget.studio;
+    if (!timing || studio.switchingTrack) return;
+    studio.setLyricOffset(studio.lyricOffsetMs + delta);
+  }
+
+  void _close() {
+    if (ModalRoute.isCurrentOf(context) == true) Navigator.pop(context);
+  }
+
+  void _changeScene(LyricScene next) {
+    AppearanceScope.of(context)?.setLyricScene(next);
+    setState(() => _localScene = next);
+    _syncIdlePolicy();
+    _wake();
+  }
+
+  void _changeTone(Brightness? next) {
+    AppearanceScope.of(context)?.setLyricTone(next);
+    setState(() => _localTone = next);
+    _wake();
+  }
+
+  void _panel() {
+    setState(() {
+      panel = !panel;
+      timingFor = null;
+    });
+    _wake();
+  }
+
+  bool holdChrome = false;
+  final pointers = <int>{};
   Timer? _idle;
 
   bool get _mobile =>
@@ -84,19 +196,34 @@ class _FullPlayerState extends State<_FullPlayer> {
       defaultTargetPlatform == TargetPlatform.iOS;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncIdlePolicy();
+  }
+
+  void _syncIdlePolicy() {
+    final immersive = scene == LyricScene.orbit || scene == LyricScene.chat;
+    final keepVisible =
+        MediaQuery.accessibleNavigationOf(context) ||
+        (_mobile &&
+            !(defaultTargetPlatform == TargetPlatform.android && immersive));
+    // Theme, text metrics and the root media query can change during playback.
+    // Only input and actual accessibility changes restart the idle countdown.
+    if (holdChrome == keepVisible && _idle != null) return;
+    holdChrome = keepVisible;
+    if (holdChrome) chrome = true;
     _arm();
+  }
+
+  void _toggleFocus() {
+    _changeScene(focusMode ? LyricScene.classic : LyricScene.focus);
   }
 
   void _arm() {
     _idle?.cancel();
-    if (_mobile) {
-      if (!chrome && mounted) setState(() => chrome = true);
-      return;
-    }
+    if (panel || holdChrome || pointers.isNotEmpty) return;
     _idle = Timer(_idleDelay, () {
-      if (mounted && !_mobile && chrome) setState(() => chrome = false);
+      if (mounted && chrome) setState(() => chrome = false);
     });
   }
 
@@ -111,371 +238,533 @@ class _FullPlayerState extends State<_FullPlayer> {
     super.dispose();
   }
 
-  Widget _fade(BuildContext context, Widget child) {
-    final visible = _mobile || chrome;
-    return AnimatedOpacity(
-      opacity: visible ? 1 : 0,
-      duration: motionTime(context, 220),
-      curve: cleanEase,
-      child: IgnorePointer(ignoring: !visible, child: child),
-    );
-  }
+  Widget _fade(BuildContext context, Widget child) =>
+      _stageChrome(context, chrome, child);
 
   @override
   Widget build(BuildContext context) {
     final studio = widget.studio;
     return Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerHover: (_) => _wake(),
       onPointerMove: (_) => _wake(),
-      onPointerDown: (_) => _wake(),
+      onPointerDown: (event) {
+        pointers.add(event.pointer);
+        _wake();
+      },
+      onPointerUp: (event) {
+        pointers.remove(event.pointer);
+        _arm();
+      },
+      onPointerCancel: (event) {
+        pointers.remove(event.pointer);
+        _arm();
+      },
       onPointerSignal: (_) => _wake(),
       child: CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.maybePop(context),
-      },
-      child: Focus(
-        autofocus: true,
-        onKeyEvent: (node, event) {
-          if (event is KeyDownEvent) _wake();
-          return KeyEventResult.ignored;
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyL): _toggleFocus,
+          const SingleActivator(LogicalKeyboardKey.keyT): _panel,
+          if (timing) ...{
+            const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+                _nudge(-100),
+            const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+                _nudge(100),
+          },
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (timing) {
+              _toggleTiming();
+            } else if (panel) {
+              _panel();
+            } else {
+              _close();
+            }
+          },
         },
-        child: ListenableBuilder(
-        listenable: studio,
-        builder: (context, _) {
-          final track = studio.current, colors = palette(context);
-          if (track == null) return const SizedBox.shrink();
-          final mobile =
-              defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS;
-          final orientation = MediaQuery.orientationOf(context);
-          final screen = MediaQuery.sizeOf(context);
-          final landscape = orientation == Orientation.landscape;
-          final phoneLandscape =
-              mobile && landscape && screen.shortestSide < 600;
-          final fullStyle =
-              AppearanceScope.of(context)?.fullVinyl ?? FullVinylStyle.classic;
-          final vinylStage = fullStyle != FullVinylStyle.classic;
-          // Mobile only changes fullscreen layout in landscape orientation;
-          // portrait always stays on the standard portrait layout.
-          final vinylActive =
-              vinylStage &&
-              landscape &&
-              (mobile || (screen.width >= 650 && screen.height >= 410));
-          final topRightVinyl = fullStyle == FullVinylStyle.topRight;
-          final headingButtonFill = topRightVinyl && vinylActive
-              ? colors.surface.withValues(alpha: .56)
-              : null;
-          final compactChrome = phoneLandscape && vinylActive;
-          final heading = Row(
-            children: [
-              Icon(CupertinoIcons.waveform, color: colors.accent, size: 20),
-              const SizedBox(width: 10),
-              Text('正在播放', style: type(15, color: colors.muted)),
-              const Spacer(),
-              if (studio.hasLyricTranslation) ...[
-                LyricTranslateButton(
-                  key: const ValueKey('full-player-translate'),
-                  enabled: studio.lyricTranslation,
-                  size: compactChrome ? 38 : 44,
-                  fill: headingButtonFill,
-                  onTap: studio.toggleLyricTranslation,
-                ),
-                SizedBox(width: compactChrome ? 8 : 10),
-              ],
-              if (track.hasMv) ...[
-                RoundTool(
-                  key: const ValueKey('full-player-mv'),
-                  label: '观看 MV',
-                  icon: CupertinoIcons.play_rectangle,
-                  iconSize: compactChrome ? 20 : 22,
-                  size: compactChrome ? 38 : 44,
-                  fill: headingButtonFill,
-                  onTap: () => openSongMv(context, studio, track),
-                ),
-                SizedBox(width: compactChrome ? 8 : 10),
-              ],
-              RoundTool(
-                key: const ValueKey('exit-fullscreen'),
-                label: '退出全屏',
-                icon: CupertinoIcons.fullscreen_exit,
-                iconSize: compactChrome ? 22 : 26,
-                size: compactChrome ? 40 : 48,
-                fill: headingButtonFill,
-                onTap: () => Navigator.pop(context),
-              ),
-            ],
-          );
-          return GlassPage(
-            color: colors.paper,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                AlbumBackdrop(art: track.art),
-                PlayerAmbience(playing: studio.playing),
-                if (vinylActive)
-                  _VinylLayer(studio: studio, track: track, style: fullStyle),
-                SafeArea(
-                  child: Column(
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent) _wake();
+            return KeyEventResult.ignored;
+          },
+          child: CupertinoTheme(
+            data: CupertinoTheme.of(context).copyWith(
+              brightness: tone ?? CupertinoTheme.brightnessOf(context),
+            ),
+            child: ListenableBuilder(
+              listenable: studio,
+              builder: (context, _) {
+                final track = studio.current, colors = palette(context);
+                if (track == null) return const SizedBox.shrink();
+                final mobile = _mobile;
+                final orientation = MediaQuery.orientationOf(context);
+                final screen = MediaQuery.sizeOf(context);
+                final panelInset = panel && !mobile && screen.width >= 960
+                    ? _ThemePanel.width + 28
+                    : 0.0;
+                final landscape = orientation == Orientation.landscape;
+                final phoneLandscape =
+                    mobile && landscape && screen.shortestSide < 600;
+                final fullStyle =
+                    AppearanceScope.of(context)?.fullVinyl ??
+                    FullVinylStyle.classic;
+                final vinylStage = fullStyle != FullVinylStyle.classic;
+                // Mobile only changes fullscreen layout in landscape orientation;
+                // portrait always stays on the standard portrait layout.
+                final vinylActive =
+                    vinylStage &&
+                    landscape &&
+                    (mobile || (screen.width >= 650 && screen.height >= 410));
+                final topRightVinyl = fullStyle == FullVinylStyle.topRight;
+                final headingButtonFill = topRightVinyl && vinylActive
+                    ? colors.surface.withValues(alpha: .56)
+                    : null;
+                final compactChrome = phoneLandscape && vinylActive;
+                final heading = Row(
+                  children: [
+                    const Spacer(),
+                    if (studio.hasLyricTranslation) ...[
+                      LyricTranslateButton(
+                        key: const ValueKey('full-player-translate'),
+                        enabled: studio.lyricTranslation,
+                        size: compactChrome ? 38 : 44,
+                        fill: headingButtonFill,
+                        onTap: studio.toggleLyricTranslation,
+                      ),
+                      SizedBox(width: compactChrome ? 8 : 10),
+                    ],
+                    if (track.hasMv) ...[
+                      RoundTool(
+                        key: const ValueKey('full-player-mv'),
+                        label: '观看 MV',
+                        icon: CupertinoIcons.play_rectangle,
+                        iconSize: compactChrome ? 20 : 22,
+                        size: compactChrome ? 38 : 44,
+                        fill: headingButtonFill,
+                        onTap: () => openSongMv(context, studio, track),
+                      ),
+                      SizedBox(width: compactChrome ? 8 : 10),
+                    ],
+                    RoundTool(
+                      key: const ValueKey('exit-fullscreen'),
+                      label: '退出全屏',
+                      icon: CupertinoIcons.fullscreen_exit,
+                      iconSize: compactChrome ? 22 : 26,
+                      size: compactChrome ? 40 : 48,
+                      fill: headingButtonFill,
+                      onTap: _close,
+                    ),
+                  ],
+                );
+                return GlassPage(
+                  color: colors.paper,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      if (!phoneLandscape || vinylActive)
-                        Padding(
-                          padding: compactChrome
-                              ? const EdgeInsets.fromLTRB(16, 4, 16, 0)
-                              : const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                          child: _fade(context, heading),
+                      _StageBackdrop(
+                        studio: studio,
+                        track: track,
+                        focusMode: focusMode,
+                        background: scene.background,
+                      ),
+                      if (!focusMode) PlayerAmbience(playing: studio.playing),
+                      if (vinylActive && !focusMode)
+                        _VinylLayer(
+                          studio: studio,
+                          track: track,
+                          style: fullStyle,
                         ),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, box) {
-                            final wide =
-                                MediaQuery.orientationOf(context) ==
-                                    Orientation.landscape &&
-                                (mobile || box.maxWidth >= 650);
-                            final low =
-                                wide && (box.maxHeight < 410 || phoneLandscape);
-                            final cover = LayoutBuilder(
-                              builder: (context, area) {
-                                final size = math.max(
-                                  0.0,
-                                  math.min(
-                                    440.0,
-                                    math.min(
-                                      (area.maxWidth - 36) / 1.24,
-                                      area.maxHeight -
-                                          126 -
-                                          MediaQuery.textScalerOf(context)
-                                              .scale(49),
-                                    ),
-                                  ),
-                                );
-                                return Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                      SafeArea(
+                        child: softSwap(
+                          context,
+                          expand: true,
+                          millis: 240,
+                          lift: true,
+                          child: focusMode
+                              ? _FocusStage(
+                                  key: const ValueKey('focus-stage'),
+                                  panelInset: panelInset,
+                                  studio: studio,
+                                  track: track,
+                                  heading: heading,
+                                  scene: scene,
+                                  visible: chrome,
+                                )
+                              : Column(
+                                  key: const ValueKey('standard-stage'),
                                   children: [
-                                    if (size > 12)
-                                      TiltCover(
-                                        track: track,
-                                        studio: studio,
-                                        size: size,
-                                        vinyl: true,
+                                    if (!phoneLandscape || vinylActive)
+                                      Padding(
+                                        padding: compactChrome
+                                            ? const EdgeInsets.fromLTRB(
+                                                16,
+                                                4,
+                                                16,
+                                                0,
+                                              )
+                                            : const EdgeInsets.fromLTRB(
+                                                20,
+                                                8,
+                                                20,
+                                                0,
+                                              ),
+                                        child: _fade(context, heading),
                                       ),
-                                    SizedBox(height: size < 170 ? 5 : 17),
-                                    Text(
-                                      track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: type(23, weight: FontWeight.w700),
-                                    ),
-                                    ArtistByline(track, studio),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 480,
-                                      ),
-                                      child: PlayerProgress(
-                                        key: ValueKey(track.id),
-                                        studio: studio,
-                                        controlKey: 'full-progress',
-                                      ),
-                                    ),
-                                    TransportControls(
-                                      studio: studio,
-                                      fullscreen: true,
-                                    ),
-                                  ],
-                                );
-                              },
-                            );
-                            final lyrics = TrackLyrics(
-                              key: ValueKey(track.id),
-                              density: low
-                                  ? LyricDensity.landscape
-                                  : wide
-                                  ? LyricDensity.spacious
-                                  : LyricDensity.standard,
-                              centered: low && !vinylActive,
-                              studio: studio,
-                              track: track,
-                            );
-                            if (vinylActive) {
-                              return _VinylStage(
-                                studio: studio,
-                                track: track,
-                                lyrics: lyrics,
-                                chrome: mobile || chrome,
-                                style: fullStyle,
-                                compact: phoneLandscape,
-                              );
-                            }
-                            return Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                low
-                                    ? 18
-                                    : wide
-                                    ? 42
-                                    : 10,
-                                0,
-                                low
-                                    ? 16
-                                    : wide
-                                    ? 42
-                                    : 10,
-                                8,
-                              ),
-                              child: wide
-                                  ? Row(
-                                      children: [
-                                        Expanded(
-                                          flex: low ? 4 : 1,
-                                          child: low
-                                              ? _LandscapeDeck(
-                                                  studio,
-                                                  track,
-                                                  compact: phoneLandscape,
-                                                  showChrome: mobile || chrome,
-                                                )
-                                              : cover,
-                                        ),
-                                        SizedBox(width: low ? 16 : 38),
-                                        Expanded(
-                                          flex: low ? 6 : 1,
-                                          child: phoneLandscape
-                                              ? Column(
-                                                  children: [
-                                                    Padding(
-                                                      padding:
-                                                          const EdgeInsets.only(
-                                                            left: 14,
-                                                          ),
-                                                      child: _fade(
-                                                        context,
-                                                        heading,
-                                                      ),
-                                                    ),
-                                                    Expanded(child: lyrics),
-                                                  ],
-                                                )
-                                              : lyrics,
-                                        ),
-                                      ],
-                                    )
-                                  : Column(
-                                      children: [
-                                        _fade(
-                                          context,
-                                          Padding(
-                                            key: const ValueKey(
-                                              'portrait-song-header',
-                                            ),
-                                            padding: const EdgeInsets.fromLTRB(
-                                              12,
-                                              8,
-                                              8,
-                                              6,
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                CoverSwipe.forStudio(
-                                                  studio,
-                                                  child: RecordArt(
-                                                    track,
-                                                    backend: studio.backend,
-                                                    online: true,
-                                                    size: box.maxHeight >= 560
-                                                        ? 82
-                                                        : 64,
-                                                    radius: 18,
+                                    Expanded(
+                                      child: LayoutBuilder(
+                                        builder: (context, box) {
+                                          final wide =
+                                              MediaQuery.orientationOf(
+                                                    context,
+                                                  ) ==
+                                                  Orientation.landscape &&
+                                              (mobile || box.maxWidth >= 650);
+                                          final low =
+                                              wide &&
+                                              (box.maxHeight < 410 ||
+                                                  phoneLandscape);
+                                          final cover = LayoutBuilder(
+                                            builder: (context, area) {
+                                              final size = math.max(
+                                                0.0,
+                                                math.min(
+                                                  440.0,
+                                                  math.min(
+                                                    (area.maxWidth - 36) / 1.24,
+                                                    area.maxHeight -
+                                                        138 -
+                                                        MediaQuery.textScalerOf(
+                                                          context,
+                                                        ).scale(49),
                                                   ),
                                                 ),
-                                                const SizedBox(width: 16),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
+                                              );
+                                              return Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  if (size > 12)
+                                                    TiltCover(
+                                                      track: track,
+                                                      studio: studio,
+                                                      size: size,
+                                                      vinyl: true,
+                                                    ),
+                                                  SizedBox(
+                                                    height: size < 170 ? 5 : 17,
+                                                  ),
+                                                  Text(
+                                                    track.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    textAlign: TextAlign.center,
+                                                    style: type(
+                                                      26,
+                                                      weight: FontWeight.w700,
+                                                      height: 1.28,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  ArtistByline(
+                                                    track,
+                                                    studio,
+                                                    size: 15,
+                                                  ),
+                                                  _fade(
+                                                    context,
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            maxWidth: 480,
+                                                          ),
+                                                      child: PlayerProgress(
+                                                        key: ValueKey(track.id),
+                                                        studio: studio,
+                                                        controlKey:
+                                                            'full-progress',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  _fade(
+                                                    context,
+                                                    TransportControls(
+                                                      studio: studio,
+                                                      fullscreen: true,
+                                                    ),
+                                                  ),
+                                                ],
+                                              );
+                                            },
+                                          );
+                                          final lyrics = TrackLyrics(
+                                            key: ValueKey(track.id),
+                                            density: low
+                                                ? LyricDensity.landscape
+                                                : wide
+                                                ? LyricDensity.spacious
+                                                : LyricDensity.standard,
+                                            centered: low && !vinylActive,
+                                            studio: studio,
+                                            track: track,
+                                          );
+                                          if (vinylActive) {
+                                            return _VinylStage(
+                                              studio: studio,
+                                              track: track,
+                                              lyrics: lyrics,
+                                              chrome: chrome,
+                                              style: fullStyle,
+                                              compact: phoneLandscape,
+                                            );
+                                          }
+                                          return AnimatedPadding(
+                                            duration: motionTime(context, 310),
+                                            curve: cleanEase,
+                                            padding: EdgeInsets.fromLTRB(
+                                              low
+                                                  ? 18
+                                                  : wide
+                                                  ? 42
+                                                  : 10,
+                                              0,
+                                              (low
+                                                      ? 16.0
+                                                      : wide
+                                                      ? 42.0
+                                                      : 10.0) +
+                                                  (screen.width >= 1100
+                                                      ? panelInset
+                                                      : 0),
+                                              8,
+                                            ),
+                                            child: wide
+                                                ? Row(
                                                     children: [
-                                                      Text(
-                                                        track.title,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: type(
-                                                          23,
-                                                          weight:
-                                                              FontWeight.w700,
+                                                      Expanded(
+                                                        flex: low ? 4 : 1,
+                                                        child: low
+                                                            ? _LandscapeDeck(
+                                                                studio,
+                                                                track,
+                                                                compact:
+                                                                    phoneLandscape,
+                                                                showChrome:
+                                                                    chrome,
+                                                              )
+                                                            : cover,
+                                                      ),
+                                                      SizedBox(
+                                                        width: low ? 16 : 38,
+                                                      ),
+                                                      Expanded(
+                                                        flex: low ? 6 : 1,
+                                                        child: phoneLandscape
+                                                            ? Column(
+                                                                children: [
+                                                                  Padding(
+                                                                    padding:
+                                                                        const EdgeInsets.only(
+                                                                          left:
+                                                                              14,
+                                                                        ),
+                                                                    child: _fade(
+                                                                      context,
+                                                                      heading,
+                                                                    ),
+                                                                  ),
+                                                                  Expanded(
+                                                                    child:
+                                                                        lyrics,
+                                                                  ),
+                                                                ],
+                                                              )
+                                                            : lyrics,
+                                                      ),
+                                                    ],
+                                                  )
+                                                : Column(
+                                                    children: [
+                                                      _fade(
+                                                        context,
+                                                        Padding(
+                                                          key: const ValueKey(
+                                                            'portrait-song-header',
+                                                          ),
+                                                          padding:
+                                                              const EdgeInsets.fromLTRB(
+                                                                12,
+                                                                8,
+                                                                8,
+                                                                6,
+                                                              ),
+                                                          child: Row(
+                                                            children: [
+                                                              CoverSwipe.forStudio(
+                                                                studio,
+                                                                child: RecordArt(
+                                                                  track,
+                                                                  backend: studio
+                                                                      .backend,
+                                                                  online: true,
+                                                                  size:
+                                                                      box.maxHeight >=
+                                                                          560
+                                                                      ? 82
+                                                                      : 64,
+                                                                  radius: 18,
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 16,
+                                                              ),
+                                                              Expanded(
+                                                                child: Column(
+                                                                  crossAxisAlignment:
+                                                                      CrossAxisAlignment
+                                                                          .start,
+                                                                  children: [
+                                                                    Text(
+                                                                      track
+                                                                          .title,
+                                                                      maxLines:
+                                                                          1,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style: type(
+                                                                        23,
+                                                                        weight:
+                                                                            FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                    ArtistByline(
+                                                                      track,
+                                                                      studio,
+                                                                      size: 16,
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
                                                         ),
                                                       ),
-                                                      ArtistByline(
-                                                        track,
-                                                        studio,
-                                                        size: 16,
+                                                      Expanded(child: lyrics),
+                                                      _fade(
+                                                        context,
+                                                        Column(
+                                                          children: [
+                                                            PlayerProgress(
+                                                              key: ValueKey(
+                                                                track.id,
+                                                              ),
+                                                              studio: studio,
+                                                              controlKey: 'full-progress',
+                                                            ),
+                                                            TransportControls(
+                                                              studio: studio,
+                                                              fullscreen: true,
+                                                            ),
+                                                          ],
+                                                        ),
                                                       ),
                                                     ],
                                                   ),
-                                                ),
-                                              ],
-                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    if (phoneLandscape)
+                                      _fade(
+                                        context,
+                                        Padding(
+                                          key: const ValueKey(
+                                            'landscape-transport-rail',
                                           ),
-                                        ),
-                                        Expanded(child: lyrics),
-                                        _fade(
-                                          context,
-                                          Column(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            21,
+                                            0,
+                                            70,
+                                            5,
+                                          ),
+                                          child: Row(
                                             children: [
-                                              PlayerProgress(
-                                                key: ValueKey(track.id),
-                                                studio: studio,
-                                                controlKey: 'full-progress',
+                                              Expanded(
+                                                child: PlayerProgress(
+                                                  key: ValueKey(track.id),
+                                                  studio: studio,
+                                                  compact: true,
+                                                  controlKey: 'full-progress',
+                                                ),
                                               ),
+                                              const SizedBox(width: 8),
                                               TransportControls(
                                                 studio: studio,
                                                 fullscreen: true,
+                                                compact: true,
                                               ),
                                             ],
                                           ),
                                         ),
-                                      ],
-                                    ),
-                            );
-                          },
+                                      ),
+                                  ],
+                                ),
                         ),
                       ),
-                      if (phoneLandscape)
-                        _fade(
-                          context,
-                          Padding(
-                            key: const ValueKey('landscape-transport-rail'),
-                            padding: const EdgeInsets.fromLTRB(21, 0, 15, 5),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: PlayerProgress(
-                                    key: ValueKey(track.id),
-                                    studio: studio,
-                                    compact: true,
-                                    controlKey: 'full-progress',
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                TransportControls(
-                                  studio: studio,
-                                  fullscreen: true,
-                                  compact: true,
-                                ),
-                              ],
+                      Positioned(
+                        right: 12,
+                        bottom: screen.height < 460 ? 5 : 20,
+                        child: SafeArea(
+                          child: _fade(
+                            context,
+                            RoundTool(
+                              key: const ValueKey('theme-rail-button'),
+                              label: '歌词主题 (T)',
+                              icon: CupertinoIcons.slider_horizontal_3,
+                              fill: colors.paper.withValues(
+                                alpha: colors.high ? 1 : .76,
+                              ),
+                              onTap: _panel,
                             ),
                           ),
                         ),
+                      ),
+                      // The first touch after idle wakes controls. It must not
+                      // seek a chat lyric or activate the hidden transport.
+                      if (mobile && !chrome)
+                        const Positioned.fill(child: AbsorbPointer()),
+                      Positioned.fill(
+                        child: softSwap(
+                          context,
+                          expand: true,
+                          millis: 205,
+                          lift: true,
+                          child: panel
+                              ? _ThemePanel(
+                                  key: const ValueKey('lyric-theme-panel'),
+                                  timing: timing,
+                                  onTiming: _toggleTiming,
+                                  onNudge: _nudge,
+                                  studio: studio,
+                                  track: track,
+                                  scene: scene,
+                                  tone: tone,
+                                  onScene: _changeScene,
+                                  onTone: _changeTone,
+                                  onClose: _panel,
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
                     ],
                   ),
-                ),
-              ],
+                );
+              },
             ),
-          );
-        },
+          ),
+        ),
       ),
-    ),
-    ),
     );
   }
 }
@@ -491,12 +780,8 @@ class _LandscapeDeck extends StatelessWidget {
   final StudioTrack track;
   final bool compact, showChrome;
 
-  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
-    opacity: showChrome ? 1 : 0,
-    duration: motionTime(context, 220),
-    curve: cleanEase,
-    child: IgnorePointer(ignoring: !showChrome, child: child),
-  );
+  Widget _fade(BuildContext context, Widget child) =>
+      _stageChrome(context, showChrome, child);
 
   @override
   Widget build(BuildContext context) => Column(
@@ -549,10 +834,7 @@ class _LandscapeDeck extends StatelessWidget {
                     style: type(13, color: palette(context).muted),
                   ),
                 ),
-                Flexible(
-                  flex: 2,
-                  child: ArtistByline(track, studio, size: 13),
-                ),
+                Flexible(flex: 2, child: ArtistByline(track, studio, size: 13)),
               ],
             ],
           ),
@@ -659,12 +941,8 @@ class _VinylStage extends StatelessWidget {
   final FullVinylStyle style;
   final bool compact;
 
-  Widget _fade(BuildContext context, Widget child) => AnimatedOpacity(
-    opacity: chrome ? 1 : 0,
-    duration: motionTime(context, 220),
-    curve: cleanEase,
-    child: IgnorePointer(ignoring: !chrome, child: child),
-  );
+  Widget _fade(BuildContext context, Widget child) =>
+      _stageChrome(context, chrome, child);
 
   @override
   Widget build(BuildContext context) {

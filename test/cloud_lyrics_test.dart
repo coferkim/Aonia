@@ -30,6 +30,32 @@ Json reply(Json body, {int status = 200}) => {
 
 void main() {
   test(
+    'unavailable word-timed endpoint falls back to the original lyrics',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-fallback-');
+      addTearDown(() => root.delete(recursive: true));
+      final paths = <String>[];
+      final studio = NativeStudio(
+        root,
+        TestAudio(),
+        online: () => NeteaseMusic(
+          offline: false,
+          sender: (path, data, _) async {
+            paths.add(path);
+            return path.endsWith('/v1')
+                ? reply({}, status: 503)
+                : reply({
+                    'lrc': {'lyric': '[00:03]清晨'},
+                  });
+          },
+        ),
+      );
+      addTearDown(studio.close);
+      expect(await studio.lyrics(fixtureTracks.first), '[00:03]清晨');
+      expect(paths, ['/api/song/lyric/v1', '/api/song/lyric']);
+    },
+  );
+  test(
     'cloud shelves and saved queue keep the upload and catalogue IDs distinct',
     () async {
       final root = await Directory.systemTemp.createTemp('aonia-cloud-lyrics-');
@@ -94,7 +120,7 @@ void main() {
               'profile': {'userId': viewer, 'nickname': '听众'},
             }),
             '/api/cloud/lyric/get' => fromDrive,
-            '/api/song/lyric' => fromCatalog,
+            '/api/song/lyric/v1' => fromCatalog,
             _ => throw StateError('Unexpected $path'),
           };
         },
@@ -120,7 +146,7 @@ void main() {
     expect(calls, [
       ('/api/w/nuser/account/get', null, null),
       ('/api/cloud/lyric/get', '29', '62'),
-      ('/api/song/lyric', '18', null),
+      ('/api/song/lyric/v1', '18', null),
     ]);
     calls.clear();
 
@@ -139,7 +165,7 @@ void main() {
 
     final catalogueTrack = StudioTrack.fromCloud({'id': 33, 'name': '普通歌曲'})!;
     expect(await studio.lyrics(catalogueTrack), '[00:02]匹配歌曲歌词');
-    expect(calls, [('/api/song/lyric', '33', null)]);
+    expect(calls, [('/api/song/lyric/v1', '33', null)]);
     fromCatalog = reply({'nolyric': true});
     expect(await studio.lyrics(catalogueTrack), isEmpty);
   });
@@ -161,10 +187,10 @@ void main() {
             final id = ids is List ? ids.single : args['songId'] ?? args['id'];
             requests.add((path, id?.toString()));
             return switch (path) {
-              '/api/song/lyric' when args['id'] == '18' => reply({
+              '/api/song/lyric/v1' when args['id'] == '18' => reply({
                 'lrc': {'lyric': '[00:01]匹配歌曲歌词'},
               }),
-              '/api/song/lyric' => reply({
+              '/api/song/lyric/v1' => reply({
                 'uncollected': true,
                 'lrc': {'lyric': '[00:00]暂时没有歌词'},
               }),
@@ -185,18 +211,18 @@ void main() {
       final legacy = StudioTrack.fromCloud({'id': 29, 'name': '海岸'})!;
       expect(await studio.lyrics(legacy), '[00:01]匹配歌曲歌词');
       expect(requests, [
-        ('/api/song/lyric', '29'),
+        ('/api/song/lyric/v1', '29'),
         ('/api/v1/cloud/get/byids', '29'),
         ('/api/w/nuser/account/get', null),
         ('/api/cloud/lyric/get', '29'),
-        ('/api/song/lyric', '18'),
+        ('/api/song/lyric/v1', '18'),
       ]);
 
       requests.clear();
       final unrelated = StudioTrack.fromCloud({'id': 31, 'name': '其他歌曲'})!;
       expect(await studio.lyrics(unrelated), '[00:00]暂时没有歌词');
       expect(requests, [
-        ('/api/song/lyric', '31'),
+        ('/api/song/lyric/v1', '31'),
         ('/api/v1/cloud/get/byids', '31'),
       ]);
     },

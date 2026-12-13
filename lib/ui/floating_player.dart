@@ -157,7 +157,7 @@ class FloatingBridge {
                 index >= 0 &&
                 index < _lines.length &&
                 _lines[index].time != null) {
-              unawaited(studio.seek(_lines[index].time!));
+              unawaited(studio.seekLyric(_lines[index].time!));
             }
         }
     }
@@ -197,7 +197,10 @@ class FloatingBridge {
         unawaited(request.then(accept, onError: (Object _) => accept('')));
       }
     }
-    _lastIndex = activeLyric(_lines, studio.timeline.value.position);
+    _lastIndex = activeLyric(
+      _lines,
+      studio.timeline.value.position + studio.lyricShift,
+    );
     _cursorClock.reset();
     _send({
       'type': 'state',
@@ -215,6 +218,7 @@ class FloatingBridge {
       'rgb': appearance?.rgb,
       'fontId': appearance?.fontId,
       'fontScale': appearance?.fontScale,
+      'reduceMotion': appearance?.reduceMotion,
       'active': _lastIndex,
       'position': studio.timeline.value.position.inMilliseconds,
       'loaded': _loaded,
@@ -228,7 +232,7 @@ class FloatingBridge {
   void _tick() {
     if (studio.current?.id != _id) return;
     final position = studio.timeline.value.position;
-    final index = activeLyric(_lines, position);
+    final index = activeLyric(_lines, position + studio.lyricShift);
     if (index == _lastIndex &&
         (!studio.playing || _cursorClock.elapsedMilliseconds < 250)) {
       return;
@@ -331,6 +335,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
     if (identical(next, data)) return;
     if (message['type'] == 'state') {
       look.rgb = message['rgb'] as int?;
+      look.reduceMotion = message['reduceMotion'] == true;
       look.fontScale =
           (message['fontScale'] as num?)?.toDouble().clamp(.8, 1.5) ?? 1;
       final id = message['fontId'] as String?;
@@ -487,9 +492,9 @@ class FloatingStage extends StatelessWidget {
           : backgroundUrl != null
           ? NetworkImage(backgroundUrl, headers: cloudImageHeaders)
           : null;
-      final rimTop = white.withValues(alpha: colors.dark ? .34 : .66);
+      final rimTop = white.withValues(alpha: colors.dark ? .42 : .70);
       final rimBottom = colors.surface.withValues(
-        alpha: colors.dark ? .20 : .34,
+        alpha: colors.dark ? .13 : .22,
       );
       _syncPlayerEdge(rimTop, rimBottom, colors.dark);
       final previous = data.previous ? () => control('previous') : null;
@@ -512,7 +517,7 @@ class FloatingStage extends StatelessWidget {
                 children: [
                   if (!colors.high)
                     Opacity(
-                      opacity: colors.dark ? .08 : .06,
+                      opacity: colors.dark ? .20 : .17,
                       child: AlbumBackdrop(
                         art: data.art,
                         path: data.path,
@@ -523,10 +528,12 @@ class FloatingStage extends StatelessWidget {
                     radius: dynamicRadius,
                     panel: true,
                     windowFrame: true,
+                    // Only refract the album's broad palette. Fine cover details
+                    // such as type turn into stripes on a large curved edge.
                     windowArtwork: source == null
                         ? null
-                        : ResizeImage.resizeIfNeeded(144, null, source),
-                    density: colors.dark ? .22 : .16,
+                        : ResizeImage.resizeIfNeeded(5, null, source),
+                    density: colors.dark ? .22 : .18,
                     diffusion: 0,
                     child: Stack(
                       fit: StackFit.expand,
@@ -536,27 +543,37 @@ class FloatingStage extends StatelessWidget {
                             child: IgnorePointer(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      white.withValues(
-                                        alpha: colors.dark ? .12 : .24,
-                                      ),
-                                      white.withValues(alpha: 0),
-                                      white.withValues(alpha: 0),
-                                      colors.accent.withValues(
-                                        alpha: colors.dark ? .08 : .06,
-                                      ),
-                                    ],
-                                    stops: const [0, .28, .72, 1],
-                                  ),
+                                  // Restore contrast behind type while leaving the
+                                  // refractive perimeter clear on transparent HWNDs.
+                                  gradient: colors.dark
+                                      ? LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            colors.surface.withValues(
+                                              alpha: .38,
+                                            ),
+                                            colors.paper.withValues(alpha: .67),
+                                            colors.paper.withValues(alpha: .46),
+                                          ],
+                                        )
+                                      : RadialGradient(
+                                          center: const Alignment(.02, 0),
+                                          radius: .445,
+                                          transform: const _PaneLight(),
+                                          colors: [
+                                            colors.paper.withValues(alpha: .68),
+                                            colors.paper.withValues(alpha: .45),
+                                            colors.paper.withValues(alpha: 0),
+                                          ],
+                                          stops: const [0, .46, 1],
+                                        ),
                                 ),
                               ),
                             ),
                           ),
                         Opacity(
-                          opacity: colors.dark ? .34 : .26,
+                          opacity: colors.dark ? .22 : .16,
                           child: PlayerAmbience(
                             playing: data.playing && !moving,
                           ),
@@ -588,6 +605,7 @@ class FloatingStage extends StatelessWidget {
                                       compact: compact,
                                       amount: amount,
                                       idle: idle,
+                                      moving: moving,
                                       playing: data.playing,
                                       previous: previous,
                                       next: next,
@@ -605,8 +623,13 @@ class FloatingStage extends StatelessWidget {
                         ),
                         Positioned.fill(
                           child: IgnorePointer(
-                            child: CustomPaint(
-                              painter: _LiquidWindowRim(dynamicRadius, colors),
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _LiquidWindowRim(
+                                  dynamicRadius,
+                                  colors,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -623,6 +646,20 @@ class FloatingStage extends StatelessWidget {
   );
 }
 
+// Stretch the softly lit reading area to the current window aspect ratio.
+class _PaneLight extends GradientTransform {
+  const _PaneLight();
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) {
+    final center = bounds.center;
+    final unit = math.max(1.0, bounds.shortestSide);
+    return Matrix4.identity()
+      ..translateByDouble(center.dx, center.dy, 0, 1)
+      ..scaleByDouble(bounds.width / unit, bounds.height / unit, 1, 1)
+      ..translateByDouble(-center.dx, -center.dy, 0, 1);
+  }
+}
+
 class _LiquidWindowRim extends CustomPainter {
   const _LiquidWindowRim(this.radius, this.colors);
   final double radius;
@@ -633,18 +670,37 @@ class _LiquidWindowRim extends CustomPainter {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
     final clamped = radius.clamp(0.0, size.shortestSide / 2);
-    final outer = RRect.fromRectAndRadius(
-      rect.deflate(.8),
-      Radius.circular((clamped - .8).clamp(0.0, size.shortestSide / 2)),
+    final shape = RRect.fromRectAndRadius(rect, Radius.circular(clamped));
+    if (colors.high) {
+      canvas.drawRRect(
+        shape.deflate(.75),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = colors.ink,
+      );
+      return;
+    }
+    // A pair of glints in opposing corners gives the edge depth without a
+    // uniform line around the entire window or a second nested border.
+    final light = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        white.withValues(alpha: colors.dark ? .48 : .86),
+        white.withValues(alpha: .10),
+        white.withValues(alpha: .015),
+        colors.accent.withValues(alpha: .09),
+        white.withValues(alpha: colors.dark ? .33 : .56),
+      ],
+      stops: const [0, .32, .58, .76, 1],
     );
     canvas.drawRRect(
-      outer,
+      shape.deflate(.63),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = colors.high
-            ? colors.ink
-            : white.withValues(alpha: colors.dark ? .32 : .46),
+        ..strokeWidth = 1.2
+        ..shader = light.createShader(rect),
     );
   }
 
@@ -652,5 +708,6 @@ class _LiquidWindowRim extends CustomPainter {
   bool shouldRepaint(_LiquidWindowRim old) =>
       old.radius != radius ||
       old.colors.dark != colors.dark ||
+      old.colors.accent != colors.accent ||
       old.colors.high != colors.high;
 }

@@ -224,8 +224,8 @@ void main() {
       expect(await studio.searchCloud('空'), isEmpty);
       expect(paths, [
         '/api/cloudsearch/pc',
-        '/api/song/lyric',
-        '/api/song/lyric',
+        '/api/song/lyric/v1',
+        '/api/song/lyric/v1',
         '/api/cloudsearch/pc',
       ]);
       reply['status'] = 503;
@@ -288,6 +288,33 @@ void main() {
         await fileOnly.close();
       }
     });
+
+    test(
+      'trial lyrics use the original song timeline and reset on full playback',
+      () async {
+        final track = fixtureTracks.first;
+        final controller = StudioController(studio);
+        final entry = <String, dynamic>{
+          'url': 'https://m1.music.126.net/track',
+          'level': 'standard',
+          'freeTrialInfo': {'start': 40, 'end': 70},
+        };
+        reply['body'] = {
+          'code': 200,
+          'data': [entry],
+        };
+        await controller.play(track, [track]);
+        expect(controller.lyricShift, const Duration(seconds: 40));
+        controller.setLyricOffset(200);
+        await controller.seekLyric(const Duration(seconds: 45));
+        expect(controller.timeline.value.position.inMilliseconds, 4800);
+        entry.remove('freeTrialInfo');
+        await controller.play(fixtureTracks[1], fixtureTracks);
+        expect(controller.lyricShift, Duration.zero);
+        controller.dispose();
+        await Future<void>.delayed(Duration.zero);
+      },
+    );
 
     test('entitlement fallback never replaces an active stream during an explicit switch', () async {
       final track = fixtureTracks.first;

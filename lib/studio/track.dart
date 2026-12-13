@@ -137,6 +137,7 @@ class StudioTrack {
     this.art,
     this.mvId,
     this.cloudLyricSource,
+    this.isCloudDisk = false,
     this.hasLocalCover = false,
   });
   final String id, title, artist, album;
@@ -145,10 +146,14 @@ class StudioTrack {
 
   final String? art, mvId;
   final CloudLyricSource? cloudLyricSource;
+  final bool isCloudDisk;
   final bool hasLocalCover;
 
   bool get hasMv => mvId != null;
   bool get isLocal => id.startsWith('local:');
+  /// Whether this track belongs to NetEase's public online catalog and can be
+  /// synchronized across members in a Listen Together room.
+  bool get canSyncTogether => !isLocal && !isCloudDisk;
   String get credit => artist.isEmpty ? '未知艺术家' : artist;
   String get remoteId =>
       id.startsWith('cloud:') ? id.substring('cloud:'.length) : id;
@@ -165,6 +170,7 @@ class StudioTrack {
         : credits.map((item) => item.toRecord()).toList(),
     'al': {'name': album, 'picUrl': ?officialImage(art)},
     'mv': ?mvId,
+    if (isCloudDisk) 'cloudDisk': true,
     if (cloudLyricSource case final source?)
       'cloudLyricSource': {
         'upload': source.uploadId,
@@ -197,6 +203,7 @@ class StudioTrack {
           simple['album'] == null &&
           named(row['album']))
         'al': {'name': row['album']},
+      'cloudDisk': true,
       if (uploadId != null)
         'cloudLyricSource': {'upload': uploadId, 'catalog': ?catalogId},
     });
@@ -228,6 +235,14 @@ class StudioTrack {
     final upload = source is Map
         ? ArtistCredit.identifier(source['upload'])
         : null;
+    final hasCloudSource = upload != null && upload == rawId;
+    final cloudDisk =
+        !isLocal &&
+        (record['cloudDisk'] == true ||
+            record['pc'] is Map ||
+            record['t'] == 1 ||
+            record['t'] == '1' ||
+            hasCloudSource);
     return StudioTrack(
       id: isLocal ? rawId : 'cloud:$rawId',
       title: record['name'],
@@ -241,12 +256,13 @@ class StudioTrack {
           ? null
           : ArtistCredit.identifier(record['mv']) ??
                 ArtistCredit.identifier(record['mvid']),
-      cloudLyricSource: upload == null || upload != rawId
+      cloudLyricSource: !hasCloudSource
           ? null
           : (
               uploadId: upload,
               catalogId: ArtistCredit.identifier(source['catalog']),
             ),
+      isCloudDisk: cloudDisk,
       hasLocalCover: isLocal && record['hasCover'] == true,
     );
   }

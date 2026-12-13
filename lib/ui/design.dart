@@ -18,6 +18,9 @@ part 'skeleton.dart';
 
 const cleanEase = Cubic(.23, 1, .32, 1);
 const stateEase = Curves.easeInOutSine;
+const sheetEase = Cubic(.32, .72, 0, 1);
+const feedbackTime = 150;
+const pageTime = 245;
 const stateDuration = 220;
 const clear = Color(0x00000000), white = Color(0xffffffff);
 
@@ -28,6 +31,7 @@ String formatLikeCount(int count) {
   if (count < 10000) return '$count';
   return '${count ~/ 10000}w+';
 }
+
 const systemFallback = [
   'PingFang SC',
   'Microsoft YaHei',
@@ -53,16 +57,16 @@ class StudioPalette {
   final int? rgb;
   final StudioTint tint;
   final bool dark, high;
-  Color get paper => dark ? const Color(0xff151618) : const Color(0xfff6f6f7);
-  Color get surface => dark ? const Color(0xff242529) : white;
-  Color get ink => dark ? const Color(0xfff7f7f9) : const Color(0xff191b20);
+  Color get paper => dark ? const Color(0xff121419) : const Color(0xfff6f7fa);
+  Color get surface => dark ? const Color(0xff20232b) : white;
+  Color get ink => dark ? const Color(0xfff7f7f9) : const Color(0xff151821);
   Color get muted => high
       ? ink
       : dark
       ? const Color(0xffb6b7c0)
       : const Color(0xff5d616b);
   Color get line => dark ? const Color(0xff45474e) : const Color(0xffd8dbe0);
-  Color get fill => dark ? const Color(0xff303135) : const Color(0xffe9eaed);
+  Color get fill => dark ? const Color(0xff2b2e37) : const Color(0xffe8eaf0);
   Color get rule => high ? line : ink.withValues(alpha: dark ? .10 : .075);
   Color get accent =>
       rgb == null ? (dark ? tint.dark : tint.light) : Color(0xff000000 | rgb!);
@@ -86,12 +90,12 @@ class StudioPalette {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [
-      Color.lerp(paper, accent, dark ? .055 : .032)!,
-      Color.lerp(paper, surface, .34)!,
+      Color.lerp(paper, accent, dark ? .036 : .022)!,
+      Color.lerp(paper, surface, .48)!,
       Color.lerp(
         paper,
-        dark ? const Color(0xff6a7472) : const Color(0xffa7bbc2),
-        dark ? .085 : .19,
+        dark ? const Color(0xff46557d) : const Color(0xffb2c6e9),
+        dark ? .12 : .18,
       )!,
     ],
     stops: const [0, .52, 1],
@@ -137,7 +141,8 @@ double detailClearance(bool hasPlayer) => hasPlayer ? 116 : 32;
 
 ({int columns, double gap}) coverGridLayout(double width, TextScaler scale) {
   int fit(CoverTileLayout tile, double minimum, double gap) {
-    final titleWidth = scale.scale(tile.titleSize) * 6 + tile.padding.horizontal;
+    final titleWidth =
+        scale.scale(tile.titleSize) * 6 + tile.padding.horizontal;
     return ((width + gap) / (math.max(minimum, titleWidth) + gap)).floor();
   }
 
@@ -196,15 +201,17 @@ Widget softSwap(
   required Widget child,
   int millis = stateDuration,
   bool lift = false,
+  bool page = false,
   Axis? sizeAxis,
   bool expand = false,
   Alignment alignment = Alignment.center,
 }) {
+  final moving = !quiet(context);
   return AnimatedSwitcher(
-    duration: motionTime(context, millis),
-    reverseDuration: motionTime(context, millis),
-    switchInCurve: stateEase,
-    switchOutCurve: stateEase,
+    duration: motionTime(context, page ? pageTime : millis),
+    reverseDuration: motionTime(context, page ? 135 : millis),
+    switchInCurve: page ? cleanEase : stateEase,
+    switchOutCurve: page ? const Cubic(.5, 0, .85, .5) : stateEase,
     layoutBuilder: (current, previous) => Stack(
       fit: expand ? StackFit.expand : StackFit.loose,
       alignment: alignment,
@@ -230,7 +237,17 @@ Widget softSwap(
           child: fade,
         );
       }
-      return lift && !quiet(context)
+      if (page && moving) {
+        return AnimatedBuilder(
+          animation: animation,
+          child: fade,
+          builder: (_, content) => Transform.translate(
+            offset: Offset(0, 10 * (1 - animation.value)),
+            child: content,
+          ),
+        );
+      }
+      return lift && moving
           ? SlideTransition(
               position: Tween(
                 begin: const Offset(0, .035),
@@ -282,6 +299,7 @@ class SpringTap extends StatefulWidget {
     this.selected,
     this.hint = true,
     this.hoverTint = true,
+    this.pressedScale = .97,
     this.focusNode,
   });
   final String label;
@@ -292,6 +310,7 @@ class SpringTap extends StatefulWidget {
   final bool hint;
   final FocusNode? focusNode;
   final bool hoverTint;
+  final double pressedScale;
   @override
   State<SpringTap> createState() => _SpringTapState();
 }
@@ -314,7 +333,7 @@ class _SpringTapState extends State<SpringTap>
           bounce: down ? 0 : .18,
         ),
         _scale.value,
-        down ? .97 : 1,
+        down ? widget.pressedScale : 1,
         _scale.velocity,
         snapToEnd: true,
       ),
@@ -330,7 +349,19 @@ class _SpringTapState extends State<SpringTap>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (quiet(context) && _scale.value != 1) _scale.value = 1;
+    if (quiet(context) && (_scale.isAnimating || _scale.value != 1)) {
+      _scale.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(SpringTap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null && oldWidget.onTap != null) {
+      _pointer = null;
+      _scale.value = 1;
+      _hover = _focus = false;
+    }
   }
 
   @override
@@ -703,16 +734,14 @@ class _TooltipOverlayState extends State<_TooltipOverlay>
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xff0b0d14).withValues(
-                            alpha: colors.dark ? .38 : .18,
-                          ),
+                          color: const Color(0xff0b0d14)
+                              .withValues(alpha: colors.dark ? .38 : .18),
                           blurRadius: 16,
                           offset: const Offset(0, 6),
                         ),
                         BoxShadow(
-                          color: const Color(0xff0b0d14).withValues(
-                            alpha: colors.dark ? .18 : .08,
-                          ),
+                          color: const Color(0xff0b0d14)
+                              .withValues(alpha: colors.dark ? .18 : .08),
                           blurRadius: 4,
                           offset: const Offset(0, 1),
                         ),
@@ -979,6 +1008,7 @@ class RoundTool extends StatelessWidget {
         ),
         builder: (context, foreground, _) => softSwap(
           context,
+          millis: feedbackTime,
           child: Icon(
             icon,
             key: ValueKey(icon),

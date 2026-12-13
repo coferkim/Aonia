@@ -67,7 +67,15 @@ void main() {
       await launch(tester, backend);
       await tapKey(tester, 'nav-3');
       await tapKey(tester, 'app-settings');
-      await tapKey(tester, 'segment-深色');
+      // Both the app and the lyric theatre have a dark option.
+      final appMode = find.ancestor(
+        of: keyed('segment-系统'),
+        matching: find.byType(ModeSelector),
+      );
+      await tester.tap(
+        find.descendant(of: appMode, matching: keyed('segment-深色')),
+      );
+      await tester.pumpAndSettle();
       await tapKey(tester, 'tint-ocean');
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

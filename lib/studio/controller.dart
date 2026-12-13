@@ -29,6 +29,107 @@ typedef LyricRequestKey = (String, CloudLyricSource?, int);
 
 enum RoomPlaybackResult { synced, skipped, unavailable, transientError }
 
+/// Fill the short gaps between audio samples while a lyric view is attached.
+/// Never write estimated positions back to playback, history or the scrubber.
+class _LyricClock extends ValueNotifier<Timeline> {
+  _LyricClock(this.studio) : super(studio.timeline.value);
+  final StudioController studio;
+  Timer? _pulse;
+  Duration? _lastSample;
+  int _cadence = 0;
+  bool _attached = false;
+  late bool _playing;
+  late double _speed;
+  Duration _offset = Duration.zero;
+  String? _trackId;
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (!_attached) {
+      _attached = true;
+      studio.timeline.addListener(_sample);
+      studio.addListener(_status);
+      _reset();
+    }
+    super.addListener(listener);
+  }
+
+  void _status() {
+    if (_playing != studio.playing ||
+        _trackId != studio.current?.id ||
+        _offset != studio.lyricShift ||
+        _speed != studio.effectiveSpeed ||
+        studio.switchingTrack) {
+      _reset();
+    }
+  }
+
+  void _reset() {
+    _pulse?.cancel();
+    _playing = studio.playing;
+    _speed = studio.effectiveSpeed;
+    _offset = studio.lyricShift;
+    _trackId = studio.current?.id;
+    _lastSample = null;
+    _cadence = 0;
+    final tick = studio.timeline.value;
+    value = (position: tick.position + _offset, total: tick.total);
+  }
+
+  void _sample() {
+    _pulse?.cancel();
+    final tick = studio.timeline.value;
+    final prev = _lastSample;
+    _lastSample = tick.position;
+    value = (position: tick.position + _offset, total: tick.total);
+    if (!_playing || prev == null || studio.switchingTrack || !_attached) {
+      return;
+    }
+    final delta = ((tick.position - prev).inMilliseconds / _speed).round();
+    // A jump, backwards seek or a stall must re-anchor without extrapolation.
+    if (delta < 32 || delta > 410) {
+      _cadence = 0;
+      return;
+    }
+    final limit = (delta + 12).clamp(50, 365);
+    _cadence = _cadence == 0 ? limit : math.min(limit, _cadence + 30);
+    _pulse = Timer.periodic(const Duration(milliseconds: 20), (timer) {
+      final elapsed = timer.tick * 20;
+      if (elapsed >= _cadence || !_playing || !_attached) {
+        timer.cancel();
+        return;
+      }
+      final position =
+          tick.position + Duration(milliseconds: (elapsed * _speed).round());
+      if (tick.total > Duration.zero && position >= tick.total) {
+        timer.cancel();
+        return;
+      }
+      value = (position: position + _offset, total: tick.total);
+    });
+  }
+
+  void _detach() {
+    if (!_attached) return;
+    _attached = false;
+    _pulse?.cancel();
+    studio.timeline.removeListener(_sample);
+    studio.removeListener(_status);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) _detach();
+  }
+
+  @override
+  void dispose() {
+    _detach();
+    super.dispose();
+  }
+}
+
 class StudioController extends ChangeNotifier {
   StudioController(this.backend, {PlaybackMemory? memory})
     : memory = memory ?? (backend is NativeStudio ? backend.memory : null) {
@@ -74,6 +175,31 @@ class StudioController extends ChangeNotifier {
   }
 
   void toggleLyricTranslation() => setLyricTranslation(!lyricTranslation);
+
+  // Corrections belong to a recording, never a title or a playlist.
+  final _lyricOffsets = <String, int>{};
+  int get lyricOffsetMs => _lyricOffsets[current?.id] ?? 0;
+  Duration get lyricShift =>
+      Duration(milliseconds: lyricOffsetMs) +
+      (backend is NativeStudio
+          ? (backend as NativeStudio).trialStart
+          : Duration.zero);
+  Future<void> seekLyric(Duration time) => seek(time - lyricShift);
+
+  void setLyricOffset(int ms) {
+    final id = current?.id;
+    final next = ms.clamp(-15000, 15000);
+    if (id == null || lyricOffsetMs == next) return;
+    _lyricOffsets.remove(id);
+    if (next != 0) {
+      if (_lyricOffsets.length >= 500) {
+        _lyricOffsets.remove(_lyricOffsets.keys.first);
+      }
+      _lyricOffsets[id] = next;
+    }
+    _changed();
+    unawaited(flush());
+  }
 
   LyricRequestKey lyricKeyFor(StudioTrack track) => (
     track.id,
@@ -152,6 +278,7 @@ class StudioController extends ChangeNotifier {
         fxIntensity: fxIntensity,
         volume: volume.value,
         lyricTranslation: lyricTranslation,
+        lyricOffsets: _lyricOffsets,
         downloadDirectory: _downloadDirectory,
       );
     } on Exception {
@@ -310,16 +437,12 @@ class StudioController extends ChangeNotifier {
           await flush();
           _changed();
         } else {
-          final nextTrack =
-              remaining[oldIndex.clamp(0, remaining.length - 1)];
+          final nextTrack = remaining[oldIndex.clamp(0, remaining.length - 1)];
           queue = List.unmodifiable(remaining);
           current = nextTrack;
           _restored = true;
           phase = PlaybackPhase.paused;
-          timeline.value = (
-            position: Duration.zero,
-            total: nextTrack.duration,
-          );
+          timeline.value = (position: Duration.zero, total: nextTrack.duration);
           await flush();
           _changed();
         }
@@ -371,16 +494,12 @@ class StudioController extends ChangeNotifier {
           _restored = false;
           timeline.value = (position: Duration.zero, total: Duration.zero);
         } else {
-          final nextTrack =
-              remaining[oldIndex.clamp(0, remaining.length - 1)];
+          final nextTrack = remaining[oldIndex.clamp(0, remaining.length - 1)];
           queue = List.unmodifiable(remaining);
           current = nextTrack;
           _restored = true;
           phase = PlaybackPhase.paused;
-          timeline.value = (
-            position: Duration.zero,
-            total: nextTrack.duration,
-          );
+          timeline.value = (position: Duration.zero, total: nextTrack.duration);
         }
         await flush();
         _changed();
@@ -814,6 +933,8 @@ class StudioController extends ChangeNotifier {
     position: Duration.zero,
     total: Duration.zero,
   ));
+  late final _lyricClock = _LyricClock(this);
+  ValueNotifier<Timeline> get lyricTimeline => _lyricClock;
   final _events = <StreamSubscription<dynamic>>[];
   List<StudioTrack> queue = [];
   Set<String> cloudFavoriteIds = {};
@@ -837,9 +958,37 @@ class StudioController extends ChangeNotifier {
   Future<void> setSystemPlaying(bool wantPlay) =>
       _command(() => _setPlaying(wantPlay));
 
+  bool _blockUnsyncableInRoom(StudioTrack track, {bool nextOnly = false}) {
+    if (together.room == null || track.canSyncTogether) return false;
+    if (track.isCloudDisk) {
+      _say(
+        nextOnly
+            ? '一起听房间暂不支持将云盘歌曲添加到下一首，请先结束一起听或选择在线歌曲'
+            : '一起听房间暂不支持播放云盘歌曲，请先结束一起听或选择在线歌曲',
+      );
+    } else {
+      _say(
+        nextOnly
+            ? '一起听房间暂不支持将本地音乐添加到下一首，请先结束一起听或选择在线歌曲'
+            : '一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐',
+      );
+    }
+    return true;
+  }
+
+  Future<void> pauseForRoom() => _command(() async {
+    _roomPlayback = true;
+    try {
+      await _setPlaying(false);
+    } finally {
+      _roomPlayback = false;
+    }
+  });
+
   Future<void> _setPlaying(bool wantPlay) async {
     final track = current;
     if (track == null || wantPlay == playing) return;
+    if (wantPlay && !_roomPlayback && _blockUnsyncableInRoom(track)) return;
     if (wantPlay &&
         (_restored ||
             phase == PlaybackPhase.stopped ||
@@ -1003,6 +1152,7 @@ class StudioController extends ChangeNotifier {
       fxPreset = state.fx;
       fxIntensity = state.fxIntensity;
       lyricTranslation = state.lyricTranslation;
+      _lyricOffsets.addAll(state.lyricOffsets);
       _downloadDirectory = state.downloadDirectory;
       if (fxPreset != 0 && backend.output is AudioFxOutput) {
         (backend.output as AudioFxOutput).setAudioFx(fxPreset, fxIntensity);
@@ -1226,6 +1376,9 @@ class StudioController extends ChangeNotifier {
     bool Function() active, {
     bool forceSync = false,
   }) async {
+    if (!track.canSyncTogether) {
+      return RoomPlaybackResult.unavailable;
+    }
     var outcome = RoomPlaybackResult.skipped;
     await _command(() async {
       if (!active()) {
@@ -1296,9 +1449,7 @@ class StudioController extends ChangeNotifier {
           }
         }
         final position = target();
-        final toleranceMs = !playing
-            ? 0
-            : (forceSync || changing ? 450 : 1500);
+        final toleranceMs = !playing ? 0 : (forceSync || changing ? 450 : 1500);
         if (position != null &&
             (timeline.value.position - position).abs() >
                 Duration(milliseconds: toleranceMs)) {
@@ -1332,8 +1483,7 @@ class StudioController extends ChangeNotifier {
 
   /// Inserts [track] right after the currently playing track in [queue].
   Future<void> playNext(StudioTrack track) {
-    if (together.room != null && track.isLocal) {
-      _say('一起听房间暂不支持将本地音乐添加到下一首，请先结束一起听或选择在线歌曲');
+    if (_blockUnsyncableInRoom(track, nextOnly: true)) {
       return Future.value();
     }
     return _command(() async {
@@ -1361,8 +1511,7 @@ class StudioController extends ChangeNotifier {
   /// Inserts [track] right after the currently playing track and immediately
   /// switches playback to it, preserving the rest of the active queue.
   Future<void> playInsertedNext(StudioTrack track) {
-    if (together.room != null && track.isLocal) {
-      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+    if (_blockUnsyncableInRoom(track)) {
       return Future.value();
     }
     ++_source;
@@ -1429,8 +1578,7 @@ class StudioController extends ChangeNotifier {
     List<StudioTrack> context, {
     bool fm = false,
   }) {
-    if (together.room != null && track.isLocal) {
-      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+    if (_blockUnsyncableInRoom(track)) {
       return Future.value();
     }
     final sourceChange = !identical(context, queue) || fm;
@@ -1457,8 +1605,7 @@ class StudioController extends ChangeNotifier {
     List<StudioTrack> context, {
     bool fm = false,
   }) {
-    if (together.room != null && track.isLocal) {
-      _say('一起听房间仅支持同步在线歌曲，请先结束一起听后再播放本地音乐');
+    if (_blockUnsyncableInRoom(track)) {
       return Future.value();
     }
     final sourceChange = !identical(context, queue);
@@ -1617,6 +1764,21 @@ class StudioController extends ChangeNotifier {
           visited.add(target) &&
           generation == _source &&
           !_closed) {
+        if (together.room != null && !queue[target].canSyncTogether) {
+          if (visited.length >= queue.length) {
+            _say('一起听房间暂不支持播放云盘或本地歌曲，队列中暂无可同步的在线歌曲');
+            return;
+          }
+          if (mode == QueueMode.shuffle) {
+            if (_bag.isEmpty) return;
+            target = queue.indexWhere((item) => item.id == _bag.last);
+            _bag.removeLast();
+          } else {
+            target = (target + (direction < 0 ? -1 : 1)) % queue.length;
+            if (target < 0) target += queue.length;
+          }
+          continue;
+        }
         try {
           await _select(queue[target], queue);
           if (together.room != null && trial && !_roomPlayback) {
@@ -1680,7 +1842,11 @@ class StudioController extends ChangeNotifier {
         _cacheSeeking = false;
       }
     }
-    if (!_closed) timeline.value = (position: value, total: total);
+    if (!_closed) {
+      timeline.value = (position: value, total: total);
+      // A short replay may land on the last sample without notifying the clock.
+      if (_lyricClock._attached) _lyricClock._reset();
+    }
     if (report) together.playbackChanged(seek: true);
     await flush();
   }
@@ -1712,6 +1878,7 @@ class StudioController extends ChangeNotifier {
     unawaited(_shutdown);
     _downloadDismissTimer?.cancel();
     _activeDownloadCancel?.cancel();
+    lyricTimeline.dispose();
     timeline.dispose();
     downloadProgress.dispose();
     libraryRevision.dispose();

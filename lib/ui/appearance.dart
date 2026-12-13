@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
-import 'package:path_provider/path_provider.dart';
 
+import '../studio/support_directory.dart';
+import '../studio/still_artwork.dart';
 import '../studio/storage.dart';
 import 'refresh_rate.dart';
 
@@ -54,11 +56,54 @@ enum FullVinylStyle {
   final String label;
 }
 
+enum LyricScene {
+  classic('逐行'),
+  focus('单句'),
+  orbit('星轨'),
+  chat('对话');
+
+  const LyricScene(this.label);
+  final String label;
+
+  LyricArt? get background => switch (this) {
+    LyricScene.orbit => LyricArt.orbitBackground,
+    LyricScene.chat => LyricArt.chatBackground,
+    _ => null,
+  };
+}
+
+enum LyricArt {
+  orbitBackground('星轨背景', '歌曲封面'),
+  chatBackground('对话背景', '歌曲封面'),
+  leftAvatar('左侧头像', 'Aonia'),
+  rightAvatar('右侧头像', '歌曲封面');
+
+  const LyricArt(this.label, this.defaultLabel);
+  final String label, defaultLabel;
+  bool get avatar => this == leftAvatar || this == rightAvatar;
+}
+
+/// FileImage may keep a memory mapping alive on Windows. Decode our private
+/// copy from a short-lived read so editing it during playback stays possible.
+class _ArtworkFile extends FileImage {
+  const _ArtworkFile(super.file);
+
+  @override
+  ImageStreamCompleter loadImage(FileImage key, ImageDecoderCallback decode) {
+    Future<ui.Codec> load() async {
+      final data = await file.readAsBytes();
+      return decode(await ui.ImmutableBuffer.fromUint8List(data));
+    }
+
+    return MultiFrameImageStreamCompleter(codec: load(), scale: scale);
+  }
+}
+
 class Appearance extends ChangeNotifier {
   Appearance({this.directory});
   final Directory? directory;
   Future<Directory> get _support async =>
-      directory ?? await getApplicationSupportDirectory();
+      directory ?? await studioSupportDirectory();
   Brightness? brightness;
   StudioTint tint = StudioTint.rose;
   GlassFinish finish = GlassFinish.balanced;
@@ -67,6 +112,107 @@ class Appearance extends ChangeNotifier {
   FullVinylStyle fullVinyl = FullVinylStyle.classic;
   int refreshRate = 60;
   bool spatial = false;
+  bool reduceMotion = false;
+  LyricScene lyricScene = LyricScene.classic;
+  Brightness? lyricTone;
+  bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
+
+  void setOrbitEffects({bool? glow, bool? blur, bool? echo, bool? sweep}) {
+    orbitGlow = glow ?? orbitGlow;
+    orbitBlur = blur ?? orbitBlur;
+    orbitEcho = echo ?? orbitEcho;
+    orbitSweep = sweep ?? orbitSweep;
+    save();
+  }
+
+  final _lyricArt = <LyricArt, FileImage>{};
+  final _editingArt = <LyricArt>{};
+  FileImage? lyricArt(LyricArt slot) => _lyricArt[slot];
+
+  // One private, bounded PNG per slot. Its presence is the preference, so
+  // replacing or resetting an image can never leave a dangling JSON path.
+  File _artFile(Directory root, LyricArt slot) =>
+      File.fromUri(root.uri.resolve('lyric-artwork/${slot.name}.png'));
+
+  Future<void> _restoreArt() async {
+    try {
+      final root = await _support;
+      final found = <LyricArt, FileImage>{};
+      for (final slot in LyricArt.values) {
+        final file = _artFile(root, slot);
+        final size = (await file.stat()).size;
+        if (size > 0 && size <= maxArtworkBytes) {
+          found[slot] = _ArtworkFile(file);
+        }
+      }
+      if (_closed) return;
+      for (final slot in _editingArt) {
+        found.remove(slot);
+      }
+      if (found.isNotEmpty) {
+        _lyricArt.addAll(found);
+        notifyListeners();
+      }
+    } on FileSystemException {
+      // An unavailable image folder must not prevent preference restoration.
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  Future<void> importLyricArt(LyricArt slot, Uint8List bytes) =>
+      _writeArt(slot, bytes);
+
+  Future<void> resetLyricArt(LyricArt slot) => _writeArt(slot, null);
+
+  Future<void> _artWrites = Future.value();
+  Future<void> _writeArt(LyricArt slot, Uint8List? bytes) {
+    _editingArt.add(slot);
+    final next = _artWrites.then((_) async {
+      final png = bytes == null
+          ? null
+          : await encodeStillArtwork(bytes, maxEdge: slot.avatar ? 384 : 2048);
+      final file = _artFile(await _support, slot);
+      await AtomicStore(file).write(png);
+      final provider = _ArtworkFile(file);
+      await provider.evict();
+      if (_closed) return;
+      if (png == null) {
+        _lyricArt.remove(slot);
+      } else {
+        _lyricArt[slot] = provider;
+      }
+      notifyListeners();
+    });
+    _artWrites = next.catchError((Object _) {});
+    return next;
+  }
+
+  bool get focusLyrics => lyricScene != LyricScene.classic;
+  void setLyricScene(LyricScene next) {
+    if (next == lyricScene) return;
+    lyricScene = next;
+    save();
+  }
+
+  void setLyricTone(Brightness? next) {
+    if (next == lyricTone) return;
+    lyricTone = next;
+    save();
+  }
+
+  void setReduceMotion(bool value) {
+    if (reduceMotion == value) return;
+    reduceMotion = value;
+    save();
+  }
+
+  void setFocusLyrics(bool value) {
+    setLyricScene(value ? LyricScene.focus : LyricScene.classic);
+  }
+
   final spatialPlaylists = <String, String>{};
   String? fontId, fontName;
   static String? activeFont;
@@ -97,7 +243,7 @@ class Appearance extends ChangeNotifier {
     final family = 'Aonia-$id';
     if (!_loaded.contains(id)) {
       final file = File.fromUri(
-        (directory ?? await getApplicationSupportDirectory()).uri.resolve(
+        (directory ?? await studioSupportDirectory()).uri.resolve(
           'fonts/$id.font',
         ),
       );
@@ -173,10 +319,17 @@ class Appearance extends ChangeNotifier {
   int _revision = 0;
   bool _closed = false;
   Future<void> _writes = Future.value();
-  Future<void> get settled => _writes;
+  Future<void> get settled async {
+    await Future.wait([_writes, _artWrites]);
+  }
+
   Future<File> _file() async =>
       File.fromUri((await _support).uri.resolve('appearance.json'));
   Future<void> restore() async {
+    await Future.wait([_restoreArt(), _restoreSettings()]);
+  }
+
+  Future<void> _restoreSettings() async {
     try {
       final data = jsonDecode(await (await _file()).readAsString());
       if (_revision != 0 || _closed || data is! Map) return;
@@ -209,6 +362,19 @@ class Appearance extends ChangeNotifier {
           : 60;
       unawaited(DisplayRefresh.instance.apply(refreshRate));
       spatial = data['spatial'] == true;
+      reduceMotion = data['reduceMotion'] == true;
+      lyricScene =
+          LyricScene.values
+              .where((scene) => scene.name == data['lyricScene'])
+              .firstOrNull ??
+          (data['focusLyrics'] == true ? LyricScene.focus : LyricScene.classic);
+      orbitGlow = data['orbitGlow'] != false;
+      orbitBlur = data['orbitBlur'] != false;
+      orbitEcho = data['orbitEcho'] != false;
+      orbitSweep = data['orbitSweep'] != false;
+      lyricTone = Brightness.values
+          .where((tone) => tone.name == data['lyricTone'])
+          .firstOrNull;
       if (data['spatialPlaylists'] case final Map lists) {
         spatialPlaylists
           ..clear()
@@ -259,6 +425,14 @@ class Appearance extends ChangeNotifier {
       'fullVinyl': fullVinyl.name,
       'refreshRate': refreshRate,
       'spatial': spatial,
+      'reduceMotion': reduceMotion,
+      'focusLyrics': focusLyrics,
+      'lyricScene': lyricScene.name,
+      'lyricTone': lyricTone?.name,
+      'orbitGlow': orbitGlow,
+      'orbitBlur': orbitBlur,
+      'orbitEcho': orbitEcho,
+      'orbitSweep': orbitSweep,
       'spatialPlaylists': spatialPlaylists,
       'fontId': fontId,
       'fontName': fontName,
@@ -291,6 +465,7 @@ class ThemeTypography extends StatelessWidget {
     final query = MediaQuery.of(context);
     return MediaQuery(
       data: query.copyWith(
+        disableAnimations: query.disableAnimations || look.reduceMotion,
         textScaler: _FontScale(query.textScaler, look.fontScale),
       ),
       child: DefaultTextStyle.merge(

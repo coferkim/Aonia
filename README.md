@@ -14,68 +14,91 @@
 
 [下载](#下载) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [使用指南](docs/guide.md)
 
-<img src="docs/media/hero-nowplaying.png" width="860" alt="正在播放《蝶恋》（梶）：液态玻璃悬浮卡片、黑胶封套、同步歌词与柔和浪纹">
+<img src="docs/media/hero-nowplaying.png" width="860" alt="Aonia 正在播放《蝶恋》（梶），悬浮卡片中同时展示黑胶封套与同步歌词">
 
 </div>
 
-Aonia 使用 Flutter 与 Dart 编写，界面采用自研液态玻璃边缘折射着色器与原生动效绘制，无需浏览器套壳；Windows 端内置基于 MediaFoundation / WASAPI 的实时音效引擎与离线空间补算。客户端直接与网易云音乐服务通信，无需额外部署中转后端。
+Aonia 用 Flutter 和 Dart 构建，直接连接网易云音乐服务，无需自建后端。你可以在电脑和手机上听每日推荐、整理歌单、播放本地音乐，也可以在 Windows 上把歌词单独放在桌面一角。
 
-本项目与网易云音乐官方无关，歌曲、歌词和封面的版权归各自权利人所有。
+**1.7.0** 新增单句、星轨和对话三种全屏歌词主题，保留原有的逐行黑胶布局。点开歌单，封面移到详情页，歌曲从上到下依次展开。展开迷你播放栏时，封面、歌名和播放键会一起移入卡片。
+
+本项目与网易云音乐官方无关。歌曲、歌词和封面的版权归各自权利人所有，播放、下载和音质取决于曲目授权与账号权益。
 
 ## 界面一览
 
-### 全屏黑胶与沉浸歌词
+### 四种全屏歌词主题
 
-全屏播放页会根据专辑封面自动提取柔和氛围色，搭配上下动态浪纹、旋转黑胶唱片与逐行聚焦的同步歌词；点击任意歌词即可精准跳播，支持在设置中切换三种全屏黑胶样式。
+点击播放栏的全屏按钮，再点右下角的调节按钮，或按 <kbd>T</kbd> 打开歌词主题面板。也可以在「设置 → 显示与主题 → 全屏样式」里预先选好主题和深浅配色。
 
-<img src="docs/media/vinyl-fullscreen.png" alt="深色全屏黑胶播放页：右侧旋转黑胶与《蝶恋》（梶）同步歌词">
+**星轨** 把歌词放在三维空间里。镜头沿弯曲的路径向前移动，远处的歌词逐渐清晰，偶尔有一句从近处退回画面中央。歌曲带有逐字时间时，唱到的字会高亮，部分句子还会连续弹出几枚叠影。
 
-全屏视图提供「默认」「唱片居右」「唱片右上」三种构图样式，浅色与深色模式均保持清晰留白与歌词阅读体验。
+<img src="docs/media/lyrics-orbit.webp" width="860" alt="星轨主题中，当前歌词与远处的两句歌词沿三维路径排列">
 
-<img src="docs/media/vinyl-styles.png" alt="三种全屏黑胶样式：默认、唱片居右、唱片右上">
+星轨的发光、景深、叠字和流光可以分别开关。只有逐行时间的歌曲可以用流光带出整句歌词。
+
+**对话** 让歌词在两侧气泡间交替出现。起唱前，下一条消息的头像旁会跳动三个点。唱到这一句时，文字在同一个气泡里展开。左右顺序按歌词行编排，适合把一首歌读成一段对话。
+
+<img src="docs/media/lyrics-dialogue.webp" width="860" alt="对话主题以左右头像和渐变气泡展示歌词">
+
+星轨和对话可以分别设置本地背景图，对话还可以更换左右两侧的头像。支持 JPG、PNG 和 WebP，每张图片不超过 20 MB。
+
+**单句** 在前奏显示歌名与歌手，开唱后只保留当前一句。**逐行** 则能看到前后文，点击带有时间的歌词即可跳到对应位置。按 <kbd>L</kbd> 可从逐行切到单句，或从其他主题回到逐行。
+
+<img src="docs/media/vinyl-fullscreen.png" alt="逐行主题中的旋转黑胶与《蝶恋》（梶）同步歌词">
+
+在逐行主题下，横屏可选「默认」「唱片居右」「唱片右上」三种唱片位置。
+
+<img src="docs/media/vinyl-styles.png" alt="逐行主题下的三种黑胶布局">
+
+<details>
+<summary><b>歌词快了或慢了，怎么调？</b></summary>
+
+在全屏主题面板点「校准」。歌词出现太晚就点「提前」或按 <kbd>]</kbd>，出现太早就点「延后」或按 <kbd>[</kbd>。每次调整 0.1 秒，最多提前或延后 15 秒。Aonia 会按歌曲在本机记住调整值，也可以恢复原始时间。
+
+</details>
 
 ### 推荐首页与 3D 磁吸歌单
 
-左侧为半透明液态玻璃导航栏，点击头像直达个人主页，个人歌单可随时搜索、排序与新建；右侧依次排布扇形展开的私人 FM、支持一键刷新的每日推荐歌曲以及推荐歌单。
+首页可以刷新每日推荐，或从「个人心动」开启私人 FM。鼠标滑过封面时，当前卡片会抬起，周围的卡片跟着指针向内倾斜。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/discover-dark.png">
-  <img src="docs/media/discover-light.png" alt="FerKim 的推荐首页：液态玻璃侧栏、私人 FM、每日推荐与《蝶恋》（梶）迷你播放栏">
+  <img src="docs/media/discover-light.png" alt="推荐首页与底部迷你播放栏">
 </picture>
 
-推荐页与排行榜的方块歌单支持持续鼠标追踪的 3D 磁吸倾斜与扫光效果：鼠标悬停卡片浮起并亮起描边，周围卡片随指针自然向内倾斜。
+从推荐页、侧栏打开歌单，或切换到另一张歌单，首屏歌曲会自上而下逐行展开。直接滚动就能立即浏览后面的歌曲。悬停时封面微微抬起，正在播放的歌曲保留自己的标记。
 
-<img src="docs/media/discover-tilt.png" alt="推荐歌单封面墙：悬停卡片浮起微光扫过，周围卡片向内 3D 倾斜">
+<img src="docs/media/discover-tilt.png" alt="鼠标悬停在推荐歌单上，附近的封面跟随指针倾斜">
 
 ### 液态玻璃播放栏、队列与独立浮窗
 
-底部的半圆胶囊播放栏与顶部菜单、弹窗共用同一套液态玻璃折射材质；打开播放队列即可看到每首歌曲的专辑封面与行内歌手名，随时切歌或切换循环模式。
+点击迷你唱片展开播放卡片，旋转中的封面会沿当前角度回正。拖动进度条时，两端显示时间。打开队列即可查看封面和歌手、切换歌曲或调整播放方式。
 
-<img src="docs/media/glass-queue.png" alt="液态玻璃播放栏与队列弹窗：显示专辑封面、当前播放《蝶恋 · 梶》与歌手名">
+<img src="docs/media/glass-queue.png" alt="液态玻璃播放栏与队列弹窗">
 
-Windows 端支持将桌面播放卡片分离为置顶独立浮窗，自带抗锯齿圆角与三档自适应排版，鼠标移开后自动隐藏控件，专注歌词阅读，关闭浮窗也不会打断播放。
+在 Windows 上，点击卡片右上角的双窗口图标，可以把播放器分离成置顶浮窗。鼠标移开后，控件自动隐藏。关闭浮窗时音乐继续播放。
 
-<img src="docs/media/floating-player.png" alt="Windows 独立悬浮播放窗：浅色与深色模式播放《蝶恋》（梶）">
+<img src="docs/media/floating-player.png" alt="浅色与深色模式下的 Windows 独立浮窗">
 
 ### 个人主页与多账号管理
 
-个人主页展示自定义或头像氛围背景、会员与等级徽章、关注/粉丝、听歌档案以及本人歌单与动态笔记，普通用户还可直接进入「看广告领免费听歌时长」。
+点击头像即可查看听歌档案、歌单、关注和粉丝，也能为主页选择本地背景图。
 
-<img src="docs/media/profile-ferkim.png" alt="FerKim 个人主页：资料卡、听歌档案、账号管理入口与个人歌单">
+<img src="docs/media/profile-ferkim.png" alt="个人主页中的资料、听歌档案与歌单">
 
-登录页支持扁平化直出二维码扫码与手机号短信验证码登录；全新「账号管理」页面通过系统安全加密通道（Windows DPAPI / Android Keystore）保存多账号凭据，支持一键无缝切换、无损添加新账号与过期自动回滚。
+支持扫码与手机号短信验证码登录。进入「账号管理」可添加或切换账号。Windows 使用 DPAPI，Android 使用 Keystore 保护本机保存的登录状态。
 
-<img src="docs/media/account-manager.png" alt="多账号管理页：FerKim 当前使用与已保存账号一键切换">
+<img src="docs/media/account-manager.png" alt="账号管理页中的当前账号和已保存账号">
 
 ### 外观、高刷新率与移动适配
 
-设置页提供深浅色与系统跟随、10 种预设主题色（含纯黑与纯白）、自定义 RGB 配色、导入本地 TTF/OTF 字体、三档玻璃浓度以及**高刷新率设置**（默认 60Hz，最高支持当前屏幕最高刷新率如 120Hz / 144Hz / 165Hz / 240Hz）。
+在「显示与主题」中可以选择跟随系统、浅色或深色，从 18 种预设主题色中选择，也可以输入 RGB 色值。全屏歌词、星轨粒子和对话气泡沿用主题色。玻璃浓度有通透、均衡、浓郁三档，刷新率默认 60 Hz，可按屏幕能力调整。
 
-<img src="docs/media/settings.png" alt="设置页：显示模式、主题色、玻璃浓度、高刷新率（165Hz）、全屏样式与空间补算">
+<img src="docs/media/settings.png" alt="设置页中的显示模式、主题色、玻璃浓度与刷新率选项">
 
-窄屏与 Android 端自动切换为底部液态玻璃导航与触控小卡片，点封面翻看歌词、左右滑封面切歌，深浅色视觉体验保持一致。
+窄屏下侧栏会收到底部。左右滑动歌曲封面即可切歌。在桌面全屏或 Android 的星轨、对话主题下，闲置 2.6 秒后控件会淡出，移动鼠标或轻触屏幕即可唤回。想减少镜头移动与摇摆，可打开「设置 → 显示与主题 → 减少动态效果」。
 
-<img src="docs/media/mobile-preview.png" alt="移动端浅色推荐页与深色歌词卡片播放《蝶恋》（梶）">
+<img src="docs/media/mobile-preview.png" alt="移动端推荐页与歌词播放卡片">
 
 ## 功能
 
@@ -85,28 +108,25 @@ Windows 端支持将桌面播放卡片分离为置顶独立浮窗，自带抗锯
 
 **听歌与音效**
 
-- 三种全屏黑胶样式、逐行同步歌词与云盘自定义歌词
-- 桌面悬浮播放卡片与 Windows 独立置顶圆角浮窗
-- Windows 原生实时音效引擎：8 种音效预设与可调强度
-- 离线「空间补算」：支持针对当前队列或指定歌单进行空间音频渲染
-- 听歌识曲（Windows / Android）：采集系统正在播放的声音识别曲目
-- 支持标准至无损、Hi-Res 与超清母带音质，0.75×–2.0× 倍速调节
-- 未计费网络下自动缓存已完整收听的授权曲目，再次播放秒开
-- Android 后台播放不抢占游戏音频焦点，耳机断开自动暂停
+- 逐行、单句、星轨、对话四种全屏主题，支持歌词校准与翻译
+- 本地音乐、音乐云盘、云盘歌词匹配与自定义歌词
+- 支持无损、Hi-Res、超清母带等音质与 0.75× 至 2.0× 倍速播放
+- Windows 原生实时音效引擎，提供 8 种预设和强度调节
+- 可对队列或指定歌单进行离线「空间补算」
+- Windows 与 Android 支持设备播放识曲、麦克风识曲和哼唱识别
 
 </td>
 <td width="50%" valign="top">
 
 **发现与社交**
 
-- 每日推荐歌曲支持一键刷新（首页与完整列表双向同步）
-- 推荐歌单、官方排行榜、私人 FM 连续推荐、最近播放记录
-- 综合搜索单曲、歌手、专辑、歌单与用户，本地搜索历史支持批量管理
-- 音乐云盘列表、曲目上传与云盘歌词读取
-- 歌单内筛选、排序与批量编辑 / 下载
-- 个人主页、音乐人主页、听歌档案与自选本地主页背景
-- 朋友圈动态、私信聊天与歌曲分享、歌曲楼层评论与歌曲百科
-- 普通用户专属「看广告领取免费听歌时长」（仅普通用户展示，严格校验真实广告回调凭据）
+- 每日推荐、官方排行榜、私人 FM 和最近播放
+- 搜索歌曲、歌手、专辑、歌单与用户，批量管理搜索历史
+- 歌单内筛选、排序、批量编辑和下载
+- 个人主页、音乐人主页、听歌档案和动态笔记
+- 私信、歌曲分享、楼层评论与歌曲百科
+- 「一起听」房间同步播放（实验功能）
+- 符合条件的普通用户可看广告领取听歌时长
 
 </td>
 </tr>
@@ -115,85 +135,131 @@ Windows 端支持将桌面播放卡片分离为置顶独立浮窗，自带抗锯
 
 **界面与动效**
 
-- 自研液态玻璃边缘折射着色器，支持通透 / 均衡 / 浓郁三档浓度
-- 窄屏底部导航与宽屏侧边栏同一组件平滑变形
-- 推荐页与排行榜方块歌单持续鼠标追踪 3D 倾斜与微光扫光
-- 全应用骨架屏加载过渡与柔和淡入切换
-- 浅色 / 深色 / 跟随系统，10 种预设色（含纯黑纯白）+ 自定义 RGB + 本地 TTF/OTF 字体
-- 高刷新率设置：默认 60Hz，最高解锁至屏幕最高刷新率（165Hz/240Hz 等）
+- 液态玻璃边缘折射与三档玻璃浓度
+- 宽屏侧栏、窄屏底栏与触控播放卡片
+- 歌单封面跟随指针、详情页封面转场与逐行展开
+- 迷你播放栏、可拖动的播放卡片与 Windows 置顶浮窗
+- 自定义主题色、本地 TTF / OTF 字体、高刷新率与减少动态效果
 
 </td>
 <td valign="top">
 
 **账号与体验**
 
-- 扁平化扫码登录（打开即显示高对比二维码）+ 手机号短信验证码登录
-- 多账号管理系统：系统加密存储（DPAPI / Keystore）、一键切换、无损添加与过期回滚
-- 自动保存播放队列（最多 1,000 首）、播放进度与循环模式，重启断点续播
-- Windows 任务栏缩略图与媒体控制、系统托盘常驻、单实例唤起、空格与系统媒体键控制
-- 应用内版本检查与自动更新（支持 GitHub 直连与加速镜像，SHA-256 核验）
-- 实验功能「一起听」房间同步播放
+- 扫码登录、短信验证码登录与多账号切换
+- 保存队列（最多 1,000 首）、进度和播放方式，重启后可继续播放
+- 非计费网络下可自动缓存完整听过的授权曲目
+- Windows 系统托盘、任务栏缩略图和系统媒体键
+- Android 后台播放、通知栏控制与耳机断开自动暂停
+- 应用内检查更新，Windows 与 Android 支持下载安装和 SHA-256 校验
 
 </td>
 </tr>
 </table>
 
 <details>
-<summary><b>更多使用细节</b></summary>
+<summary><b>常用操作</b></summary>
 
-- 详细操作说明、隐私与缓存策略、Android 签名与发版说明请见 [docs/guide.md](docs/guide.md)。
-- 桌面端在封面左滑/右滑可切歌，窗口有焦点时按空格暂停或继续。
-- 退出主窗口默认最小化到 Windows 系统托盘，右键托盘选择「退出 Aonia」可彻底结束进程。
+- 窗口获得焦点时，按空格暂停或继续播放。
+- 全屏时按 <kbd>Esc</kbd> 可逐层返回，依次退出校准、主题面板和全屏。
+- Windows 关闭主窗口后默认收进系统托盘。右键托盘图标，选择「退出 Aonia」可彻底退出。
+- 更多操作与缓存、隐私说明见[使用指南](docs/guide.md)。
 
 </details>
 
 ## 下载
 
-前往 [GitHub Releases](https://github.com/coferkim/Aonia/releases/latest) 下载对应平台包，所有发行文件均附带 `SHA256SUMS.txt` 校验。
+前往 [GitHub Releases](https://github.com/coferkim/Aonia/releases/latest) 下载对应设备的文件。大多数 Intel 或 AMD 电脑选 **Windows x64**，不确定 Android 设备架构时选 **通用 APK**。每个平台只需下载一种格式。
 
-| 平台 | 文件 | 说明 |
-|---|---|---|
-| Windows x64 | `Aonia-Windows-x64.zip` | 解压后运行 `aonia.exe`，保留同目录 DLL 与 `data/` |
-| Windows ARM64 | `Aonia-Windows-arm64.zip` | 适用于 ARM64 Windows 设备 |
-| Android 7.0+ | `Aonia-Android-arm64-v8a.apk` / `Aonia-Android.apk` | 现代设备优先选 `arm64-v8a`，通用包可选 `Aonia-Android.apk` |
-| macOS | `Aonia-macOS-universal.zip` | 实验性 |
-| Linux | `Aonia-Linux-amd64.deb` / `.tar.gz` | 实验性（另提供 `arm64` 包） |
+| 平台 | 文件 |
+|---|---|
+| Windows x64 | `Aonia-Windows-x64-Setup.exe` · `Aonia-Windows-x64.msi` · `Aonia-Windows-x64.zip` |
+| Windows ARM64 | `Aonia-Windows-arm64-Setup.exe` · `Aonia-Windows-arm64.msi` · `Aonia-Windows-arm64.zip` |
+| Android 通用 | `Aonia-Android.apk` |
+| Android 64 位 ARM | `Aonia-Android-arm64-v8a.apk` |
+| Android 32 位 ARM | `Aonia-Android-armeabi-v7a.apk` |
+| macOS（Intel 与 Apple Silicon） | `Aonia-macOS-universal.zip` |
+| Linux AMD64 | `Aonia-Linux-amd64.deb` · `Aonia-Linux-amd64.tar.gz` |
+| Linux ARM64 | `Aonia-Linux-arm64.deb` · `Aonia-Linux-arm64.tar.gz` |
+
+- **Windows** 可选 EXE 安装向导、MSI 安装包或 ZIP 便携版。使用便携版时请完整解压，保留 DLL 和 `data/`，再运行 `aonia.exe`。
+- **Android** 首次安装时系统可能询问是否允许当前应用安装 APK。覆盖升级需要相同包名和签名。
+- **macOS** 解压后把 `aonia.app` 移到「应用程序」。此版本尚未经过 Apple 公证。
+- **Linux** 在 Ubuntu 22.04 或兼容系统上可以用 `sudo apt install ./Aonia-Linux-amd64.deb` 安装，ARM64 设备请换成对应文件名。使用压缩包时，解压后运行 `aonia/aonia`。需要 GTK 3、GStreamer 及音频解码插件。
+
+macOS 和 Linux 目前为实验性支持，应用内可以检查版本，更新包需要手动下载。
 
 <details>
-<summary><b>Windows</b>：运行提示「Windows 已保护你的电脑」怎么办</summary>
+<summary><b>如何核对下载文件？</b></summary>
 
-便携包未做商业代码签名，SmartScreen 可能拦截。点击「更多信息」，再选择「仍要运行」。后续可在应用内「设置 → 软件更新」一键更新。
+在同一版本的发布页下载 `SHA256SUMS.txt`，计算安装包的 SHA-256，再与清单中同名文件的值对照。在 Windows 的 PowerShell 中可运行以下命令。
+
+```powershell
+Get-FileHash .\Aonia-Windows-x64.zip -Algorithm SHA256
+```
+
+如果校验值不一致，请勿运行该文件，重新从项目发布页下载。
 
 </details>
 
-<details>
-<summary><b>Android</b>：安装 APK 提示需要未知来源权限</summary>
-
-首次安装时仅需向用于打开 APK 的文件管理器或浏览器授予「安装未知应用」权限即可。覆盖升级请使用同一发布渠道的包以保持签名一致。
-
-</details>
-
-遇到问题或有建议欢迎提交 [Issues](https://github.com/coferkim/Aonia/issues)。
+遇到问题或有建议，欢迎提交 [Issue](https://github.com/coferkim/Aonia/issues)。
 
 ## 构建
 
-需要 Flutter 3.50+ / Dart 3.14+（Windows 需要 Visual Studio C++ 桌面开发工作负载；Android 需要 JDK 21 与 Android SDK 36）。
+项目使用 Flutter 3.50.1 和 Dart 3.14。在项目根目录安装锁定的依赖并运行检查。
+
+```sh
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+```
+
+<details>
+<summary><b>Windows</b></summary>
+
+安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载。在 x64 环境下构建并打包便携版。
 
 ```powershell
-flutter pub get
-flutter analyze
-flutter test
-
-# Windows Release 构建与打包
 flutter build windows --release
-./tool/package_windows.ps1
-
-# Android Release APK 构建
-flutter build apk --release
-
-# 重拍本 README 使用的全部界面截图（输出至 docs/media/）
-flutter test tool/render_readme_media.dart
+./tool/package_windows.ps1 -Architecture x64
 ```
+
+在 Windows ARM64 设备上使用原生 ARM64 Flutter 工具链，将打包参数改为 `-Architecture arm64`。
+
+</details>
+
+<details>
+<summary><b>Android</b></summary>
+
+使用 JDK 21、Android SDK 36 和 Build Tools 36.0.0。发布构建需要签名。将环境变量 `AONIA_ANDROID_SIGNING` 指向仓库外的 Java properties 文件，或使用本地的 `android/key.properties`。配置中需要 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。请勿提交密钥库或签名配置。
+
+```sh
+flutter build apk --release --target-platform=android-arm,android-arm64
+flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64
+```
+
+</details>
+
+<details>
+<summary><b>Linux 与 macOS</b></summary>
+
+在 Linux 主机上构建应用、DEB 和压缩包。
+
+```sh
+flutter build linux --release
+bash tool/package_linux.sh
+```
+
+在安装了 Xcode 的 Mac 上构建通用应用。
+
+```sh
+flutter config --no-enable-macos-arm64-only
+flutter build macos --release
+```
+
+桌面构建环境与各平台检查步骤见 [GitHub Actions 工作流](.github/workflows/desktop-builds.yml)。
+
+</details>
 
 ## 贡献者
 
@@ -205,10 +271,10 @@ flutter test tool/render_readme_media.dart
 
 ## 致谢
 
-- [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)：网易云音乐协议与接口适配参考
-- [Flutter](https://flutter.dev) 与 [cupertino_ui](https://pub.dev/packages/cupertino_ui)：跨平台渲染与界面基础
-- [audioplayers](https://pub.dev/packages/audioplayers) 与 [audio_service](https://pub.dev/packages/audio_service)：音频播放与系统媒体会话支持
-- [nya-owo/cloudy](https://github.com/nya-owo/cloudy)：README 排版结构灵感参考
+- [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) · 网易云音乐协议与接口适配参考
+- [Flutter](https://flutter.dev) 与 [cupertino_ui](https://pub.dev/packages/cupertino_ui) · 跨平台渲染与界面基础
+- [audioplayers](https://pub.dev/packages/audioplayers) 与 [audio_service](https://pub.dev/packages/audio_service) · 音频播放与系统媒体会话支持
+- [nya-owo/cloudy](https://github.com/nya-owo/cloudy) · README 排版结构灵感参考
 
 ## 许可证
 

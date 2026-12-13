@@ -73,7 +73,7 @@ class _FloatingFrame {
         );
       } else {
         final metaH = math.min(space * .36, scale.scale(20.0));
-        final songGap = (space * .14).clamp(7.0, 12.0);
+        final songGap = (space * .17).clamp(9.0, 16.0);
         final lyricH = math.max(
           14.0,
           math.min(space - metaH - songGap, scale.scale(32.0)),
@@ -107,8 +107,12 @@ class _FloatingFrame {
         ? (width * .068).clamp(16.0, 28.0)
         : (width * .072).clamp(20.0, 36.0);
     final top = chrome && !idle
-        ? (spread ? 40.0 : 32.0)
-        : (spread ? 24.0 : 18.0);
+        ? (spread
+              ? 46.0
+              : ribbon
+              ? 38.0
+              : 32.0)
+        : (spread ? 30.0 : 18.0);
     final foot = chrome && !idle
         ? (spread ? 64.0 : 56.0)
         : (spread ? 24.0 : 18.0);
@@ -128,15 +132,15 @@ class _FloatingFrame {
 
     if (ribbon) {
       final edge = math.min(space * .90, (height * .58).clamp(72.0, 134.0));
-      final coverGap = (width * .048).clamp(20.0, 36.0);
+      final coverGap = (width * .058).clamp(24.0, 40.0);
       final left = margin + edge + coverGap;
       final right = math.max(left + 20.0, width - margin);
       cover = Rect.fromLTWH(margin, top + (space - edge) / 2, edge, edge);
-      final metaH = math.min(space * .25, scale.scale(24.0));
-      final songGap = (space * .13).clamp(13.0, 18.0);
+      final metaH = math.min(space * .23, scale.scale(21.0));
+      final songGap = (space * .15).clamp(13.0, 24.0);
       final lyricH = math.max(
         20.0,
-        math.min(space - metaH - songGap, scale.scale(64.0)),
+        math.min(space - metaH - songGap, scale.scale(82.0)),
       );
       final copyHeight = metaH + songGap + lyricH;
       final start = top + math.max(0.0, (space - copyHeight) / 2);
@@ -157,7 +161,8 @@ class _FloatingFrame {
         18.0,
         math.min(space - edge - rowGap, scale.scale(60.0)),
       );
-      final origin = top + math.max(0.0, (space - edge - rowGap - lyricHeight) / 2);
+      final origin =
+          top + math.max(0.0, (space - edge - rowGap - lyricHeight) / 2);
       cover = Rect.fromLTWH(margin, origin, edge, edge);
       metaBox = Rect.fromLTRB(
         cover.right + 16,
@@ -185,9 +190,9 @@ class _FloatingFrame {
         ? math.min(space * .10, scale.scale(18))
         : 0.0;
     final meta = titleH + bylineH + (bylineH > 0 ? 3.0 : 0.0);
-    final lyricH = spread ? 0.0 : math.min(space * .32, scale.scale(62));
+    final lyricH = spread ? 0.0 : math.min(space * .32, scale.scale(76));
     final gapCoverMeta = spread ? 18.0 : 14.0;
-    final gapMetaLyric = spread ? 0.0 : 14.0;
+    final gapMetaLyric = spread ? 0.0 : 19.0;
     final edge = math.max(
       1.0,
       math.min(
@@ -285,9 +290,9 @@ class FloatingLayout extends StatelessWidget {
           ).transform(amount.clamp(0.0, 1.0));
       final twoLines =
           lines.length > 1 &&
-          ((strip && frame.lyrics.height >= scale.scale(50)) ||
-              (sleeve && frame.lyrics.height >= scale.scale(46)) ||
-              (ribbon && frame.lyrics.height >= scale.scale(62)));
+          ((strip && frame.lyrics.height >= scale.scale(55)) ||
+              (sleeve && frame.lyrics.height >= scale.scale(56)) ||
+              (ribbon && frame.lyrics.height >= scale.scale(61)));
       final showSleeveArtist =
           sleeve && frame.metaBox.height >= scale.scale(34);
       final inlineMeta = micro || ribbon;
@@ -309,7 +314,7 @@ class FloatingLayout extends StatelessWidget {
       }) => AnimatedPositioned.fromRect(
         key: ValueKey(id),
         rect: rect,
-        duration: nativeMoving ? Duration.zero : motionTime(context, 260),
+        duration: nativeMoving ? Duration.zero : motionTime(context, 215),
         curve: stateEase,
         child: swapOnHover
             ? Opacity(opacity: textOpacity, child: child)
@@ -317,9 +322,13 @@ class FloatingLayout extends StatelessWidget {
       );
       final colors = palette(context);
       final display = active >= 0 && active < lines.length ? active : 0;
+      final intro = active < 0 && lines.isNotEmpty && lines.first.time != null;
       final current = lines.isEmpty
-          ? (loaded ? '暂无歌词' : '')
+          ? (loaded ? '暂无歌词' : '正在加载歌词')
+          : intro
+          ? '前奏'
           : lines[display].text;
+      final upcoming = intro ? 0 : display + 1;
       return Stack(
         clipBehavior: Clip.hardEdge,
         children: [
@@ -331,9 +340,12 @@ class FloatingLayout extends StatelessWidget {
               previous: _remote(previous),
               next: _remote(next),
               child: short
-                  ? ClipOval(
-                      key: const ValueKey('floating-cover'),
-                      child: cover,
+                  ? PlaybackScale(
+                      playing: playing,
+                      child: ClipOval(
+                        key: const ValueKey('floating-cover'),
+                        child: cover,
+                      ),
                     )
                   : RecordSleeve(
                       key: ValueKey(trackId),
@@ -359,9 +371,9 @@ class FloatingLayout extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: type(
-                            micro ? 13.5 : 16,
+                            micro ? 13.5 : 15.5,
                             color: colors.ink,
-                            weight: FontWeight.w700,
+                            weight: FontWeight.w600,
                           ),
                         ),
                       ),
@@ -448,7 +460,7 @@ class FloatingLayout extends StatelessWidget {
                       key: ValueKey('float-scroll-$trackId'),
                       lines: lines,
                       active: active,
-                      density: LyricDensity.compact,
+                      density: LyricDensity.floating,
                       centered: true,
                       playing: playing && !nativeMoving,
                       onSeek: onSeek,
@@ -485,8 +497,12 @@ class FloatingLayout extends StatelessWidget {
                                   style:
                                       type(
                                         lyricSize,
-                                        color: colors.lyricInk,
-                                        height: 1.26,
+                                        color: Color.lerp(
+                                          colors.lyricInk,
+                                          colors.ink,
+                                          .28,
+                                        ),
+                                        height: 1.32,
                                         weight: FontWeight.w700,
                                       ).copyWith(
                                         shadows: lyricHalo(
@@ -498,12 +514,12 @@ class FloatingLayout extends StatelessWidget {
                                 ),
                               ),
                               if (twoLines) ...[
-                                SizedBox(height: ribbon ? 7 : 6),
+                                SizedBox(height: ribbon ? 14 : 11),
                                 Flexible(
                                   flex: 4,
                                   child: Text(
-                                    display + 1 < lines.length
-                                        ? lines[display + 1].text
+                                    upcoming < lines.length
+                                        ? lines[upcoming].text
                                         : '',
                                     textAlign: leftAlignedLyric
                                         ? TextAlign.start
@@ -511,8 +527,12 @@ class FloatingLayout extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: type(
-                                      13.5,
-                                      color: colors.muted,
+                                      ribbon ? 15 : 14,
+                                      color: Color.lerp(
+                                        colors.muted,
+                                        colors.ink,
+                                        .28,
+                                      ),
                                       height: 1.3,
                                     ),
                                   ),
@@ -528,7 +548,12 @@ class FloatingLayout extends StatelessWidget {
           ),
           if (chrome && controls != null)
             Positioned.fill(
-              child: controls!(frame.transport, frame.cover.right, short, amount),
+              child: controls!(
+                frame.transport,
+                frame.cover.right,
+                short,
+                amount,
+              ),
             ),
         ],
       );

@@ -27,6 +27,66 @@ class _ScenePattern extends CustomPainter {
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets(
+      'opaque player keeps the same pixels over black and white in ${brightness.name}',
+      (tester) async {
+        final frame = GlobalKey();
+        const width = 340;
+        Future<ByteData> render(Color underlay) async {
+          await tester.pumpWidget(
+            CupertinoApp(
+              theme: CupertinoThemeData(brightness: brightness),
+              home: Center(
+                child: RepaintBoundary(
+                  key: frame,
+                  child: SizedBox(
+                    width: width.toDouble(),
+                    height: 72,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(color: underlay),
+                        const LiquidSurface.opaque(
+                          radius: 999,
+                          child: SizedBox.expand(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          return (await tester.runAsync(() async {
+            final boundary =
+                frame.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage();
+            try {
+              return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+            } finally {
+              image.dispose();
+            }
+          }))!;
+        }
+
+        final white = await render(const Color(0xffffffff));
+        final black = await render(const Color(0xff000000));
+        expect(white.getUint32(0), isNot(black.getUint32(0)));
+        for (final y in [2, 16, 36, 56, 69]) {
+          for (int x = 36; x < width - 36; x += 7) {
+            final offset = (y * width + x) * 4;
+            expect(white.getUint32(offset), black.getUint32(offset));
+          }
+        }
+        expect(
+          white.getUint8((36 * width + width ~/ 2) * 4),
+          brightness == Brightness.light ? greaterThan(220) : lessThan(65),
+        );
+      },
+    );
+
+    testWidgets(
       'native window paints up to its clip without an outline in ${brightness.name}',
       (tester) async {
         final frame = GlobalKey();
@@ -86,9 +146,10 @@ void main() {
       },
     );
   }
-  for (final panel in [false, true]) {
+  for (final style in ['compact', 'large', 'mini-player']) {
+    final panel = style == 'large';
     testWidgets(
-      'the ${panel ? "sheet" : "mini player"} bends live edges, diffuses the center and has no rectangular shadow',
+      'the $style glass surface bends live edges, diffuses the center and has no rectangular shadow',
       (tester) async {
         final frame = GlobalKey(), link = WaterSceneLink();
         final phase = ValueNotifier(0), enabled = ValueNotifier(false);
@@ -130,14 +191,20 @@ void main() {
                         height: height,
                         child: ValueListenableBuilder(
                           valueListenable: enabled,
-                          builder: (_, active, _) => LiquidSurface(
-                            scene: active ? link : null,
-                            radius: panel ? 40 : 34,
-                            panel: panel,
-                            diffusion: panel ? 32 : 11,
-                            density: panel ? .62 : .28,
-                            child: const SizedBox.expand(),
-                          ),
+                          builder: (_, active, _) => style == 'mini-player'
+                              ? LiquidSurface.player(
+                                  scene: active ? link : null,
+                                  radius: 999,
+                                  child: const SizedBox.expand(),
+                                )
+                              : LiquidSurface(
+                                  scene: active ? link : null,
+                                  radius: panel ? 40 : 34,
+                                  panel: panel,
+                                  diffusion: panel ? 32 : 11,
+                                  density: panel ? .62 : .28,
+                                  child: const SizedBox.expand(),
+                                ),
                         ),
                       ),
                     ],

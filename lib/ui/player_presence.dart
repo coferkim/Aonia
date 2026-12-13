@@ -25,12 +25,13 @@ class PlayerPresence extends StatefulWidget {
 class _PlayerPresenceState extends State<PlayerPresence> {
   Timer? timer;
   late bool idle = widget.initiallyIdle;
-  bool inside = false, keyboard = false, currentRoute = true;
+  bool inside = false, keyboard = false, currentRoute = true, assistive = false;
   final pointers = <int>{};
   void arm() {
     timer?.cancel();
     if (!widget.enabled ||
         widget.holdVisible ||
+        assistive ||
         inside ||
         keyboard ||
         pointers.isNotEmpty ||
@@ -51,7 +52,8 @@ class _PlayerPresenceState extends State<PlayerPresence> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final next = ModalRoute.isCurrentOf(context) ?? true;
-    if (!next) wake();
+    assistive = MediaQuery.accessibleNavigationOf(context);
+    if (!next || assistive) wake();
     currentRoute = next;
     arm();
   }

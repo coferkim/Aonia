@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../api/netease.dart';
 import '../features/service.dart';
@@ -181,6 +182,8 @@ class TogetherIncomingInvite {
 class Together extends ChangeNotifier {
   Together(this.studio);
   final StudioController studio;
+  static const _notificationChannel = MethodChannel('aonia/notifications');
+
   bool enabled = false, initialized = false, closed = false, _polling = false;
   bool _reconnecting = false, _forceNextSync = false;
   int epoch = 0,
@@ -190,7 +193,7 @@ class Together extends ChangeNotifier {
       _localRevision = 0;
   int _serverClockOffsetMs = 0;
   int _sessionFallbackStartMs = 0;
-  String? owner, error, _lastSong, _lastQueue, _remoteQueue;
+  String? owner, error, _lastSong, _lastQueue, _remoteQueue, _remoteSyncableQueue;
   bool? _playing;
   TogetherRoom? room;
   TogetherSummary? lastSummary;
@@ -198,6 +201,7 @@ class Together extends ChangeNotifier {
   final Map<String, ({int totalSeconds, int totalSongs})> _partnerStats = {};
   final Set<String> _sessionSongs = {};
   final Set<String> _dismissedInvites = {};
+  final Set<String> _notifiedInvites = {};
   final Set<String> _unplayableSongs = {};
   Future<void>? _inviteCheck;
   bool _skippingUnavailable = false;
@@ -334,7 +338,7 @@ class Together extends ChangeNotifier {
   void _syncInviteWatcher() {
     if (enabled && !closed && owner != null && room == null) {
       _inviteTimer ??= Timer.periodic(
-        const Duration(seconds: 8),
+        const Duration(seconds: 5),
         (_) => unawaited(checkIncomingInvites()),
       );
     } else {
@@ -446,6 +450,7 @@ class Together extends ChangeNotifier {
       ++_localRevision;
       _remember();
       _remoteQueue = null;
+      _remoteSyncableQueue = null;
       _lastRemote = null;
       _localChange = null;
       _playlistVersion = 0;
@@ -457,7 +462,18 @@ class Together extends ChangeNotifier {
           ? 0
           : DateTime.now().millisecondsSinceEpoch;
       if (next != null) {
-        _recordSessionSong(studio.current?.remoteId);
+        unawaited(_cancelInviteNotification(next.id));
+        final activeTrack = studio.current;
+        if (activeTrack != null && activeTrack.canSyncTogether) {
+          _recordSessionSong(activeTrack.remoteId);
+        } else if (activeTrack != null && studio.playing) {
+          unawaited(studio.pauseForRoom());
+          studio.notifyUser(
+            activeTrack.isCloudDisk
+                ? '已进入一起听房间，已暂停云盘歌曲，请选择在线歌曲播放'
+                : '已进入一起听房间，已暂停本地音乐，请选择在线歌曲播放',
+          );
+        }
       }
     }
     room = next;
@@ -597,6 +613,9 @@ class Together extends ChangeNotifier {
             (found != null && !found.sameAs(incomingInvite));
         if (changed) {
           incomingInvite = found;
+          if (found != null && _notifiedInvites.add(found.invite.roomId)) {
+            unawaited(_sendInviteNotification(found));
+          }
           _emit();
         }
       } catch (_) {
@@ -610,8 +629,30 @@ class Together extends ChangeNotifier {
     return _inviteCheck = pending;
   }
 
+  Future<void> _sendInviteNotification(TogetherIncomingInvite pending) async {
+    try {
+      await _notificationChannel.invokeMethod<void>('notifyTogetherInvite', {
+        'roomId': pending.invite.roomId,
+        'senderName': pending.sender.name,
+        'title': '收到一起听邀请',
+        'body': '${pending.sender.name} 邀请你一起听歌',
+      });
+    } catch (_) {
+      // Ignore on unsupported platforms or when no notification plugin is bound.
+    }
+  }
+
+  Future<void> _cancelInviteNotification(String roomId) async {
+    try {
+      await _notificationChannel.invokeMethod<void>('cancelTogetherInvite', {
+        'roomId': roomId,
+      });
+    } catch (_) {}
+  }
+
   void dismissIncomingInvite(String roomId) {
     _dismissedInvites.add(roomId);
+    unawaited(_cancelInviteNotification(roomId));
     if (incomingInvite?.invite.roomId == roomId) {
       incomingInvite = null;
       _emit();
@@ -620,6 +661,7 @@ class Together extends ChangeNotifier {
 
   Future<void> acceptIncomingInvite(TogetherIncomingInvite pending) async {
     _dismissedInvites.add(pending.invite.roomId);
+    unawaited(_cancelInviteNotification(pending.invite.roomId));
     if (incomingInvite?.invite.roomId == pending.invite.roomId) {
       incomingInvite = null;
       _emit();
@@ -655,7 +697,7 @@ class Together extends ChangeNotifier {
     final activeRoom = room;
     if (activeRoom == null) throw const FeatureFailure('未能创建一起听房间');
     final song = studio.current;
-    final songId = song != null && !song.isLocal ? song.remoteId : null;
+    final songId = song != null && song.canSyncTogether ? song.remoteId : null;
     final inviteUri = activeRoom.invite(uid, songId);
     await SocialApi(
       studio.backend.runFeature,
@@ -704,7 +746,7 @@ class Together extends ChangeNotifier {
 
   List<String> _cloudQueueIds() => [
     for (final track in studio.queue.take(1000))
-      if (!track.isLocal) track.remoteId,
+      if (track.canSyncTogether) track.remoteId,
   ];
 
   int _extractMaxVersion(dynamic playlist) {
@@ -739,7 +781,10 @@ class Together extends ChangeNotifier {
     final signature = valid.join(',');
     if (valid.isEmpty) return;
     final currentSig = _cloudQueueIds().join(',');
-    if (signature == _remoteQueue && signature == currentSig) return;
+    if (signature == _remoteQueue &&
+        (_remoteSyncableQueue == null || _remoteSyncableQueue == currentSig)) {
+      return;
+    }
     if (!active() || localQueueBefore != _lastQueue) return;
 
     final known = {
@@ -755,14 +800,19 @@ class Together extends ChangeNotifier {
       if (!active() || localQueueBefore != _lastQueue) return;
       known.addEntries(fetched.map((song) => MapEntry(song.remoteId, song)));
     }
-    final songs = [for (final key in valid) ?known[key]];
+    final songs = [
+      for (final key in valid)
+        if (known[key] case final song? when song.canSyncTogether) song,
+    ];
     if (songs.isEmpty) return;
+    final syncableSig = [for (final song in songs) song.remoteId].join(',');
     bool stillCurrent() => active() && localQueueBefore == _lastQueue;
-    if (signature != currentSig) {
+    if (syncableSig != currentSig) {
       await studio.adoptRoomQueue(songs, stillCurrent);
     }
     if (stillCurrent()) {
       _remoteQueue = signature;
+      _remoteSyncableQueue = syncableSig;
       _remember();
     }
   }
@@ -813,7 +863,7 @@ class Together extends ChangeNotifier {
   }
 
   void _remember() {
-    _lastSong = studio.current != null && !studio.current!.isLocal
+    _lastSong = studio.current != null && studio.current!.canSyncTogether
         ? studio.current!.remoteId
         : null;
     _playing = studio.playing;
@@ -823,7 +873,7 @@ class Together extends ChangeNotifier {
   void playbackChanged({bool seek = false, bool force = false}) {
     final id = room?.id,
         currentTrack = studio.current,
-        song = currentTrack != null && !currentTrack.isLocal
+        song = currentTrack != null && currentTrack.canSyncTogether
             ? currentTrack.remoteId
             : null,
         token = epoch,
@@ -914,7 +964,9 @@ class Together extends ChangeNotifier {
       await _commands;
       if (!_active(token) || room?.id != id) return;
       final track = studio.current;
-      final song = track != null && !track.isLocal ? track.remoteId : null;
+      final song = track != null && track.canSyncTogether
+          ? track.remoteId
+          : null;
       if (song != null) {
         final data = await _call(NeteaseEndpoint.listentogetherHeatbeat, {
           'roomId': id,
@@ -1167,7 +1219,7 @@ class Together extends ChangeNotifier {
           : studio.queue;
       final cloudTracks = [
         for (final track in source)
-          if (!track.isLocal) track,
+          if (track.canSyncTogether) track,
       ];
       if (cloudTracks.isEmpty) {
         studio.notifyUser('《${failed.title}》暂无完整播放权限，队列中暂无可播放歌曲');

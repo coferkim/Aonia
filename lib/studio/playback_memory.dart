@@ -34,6 +34,7 @@ class PlaybackMemory {
       double fxIntensity,
       double volume,
       bool lyricTranslation,
+      Map<String, int> lyricOffsets,
       String? downloadDirectory,
     })?
   >
@@ -80,10 +81,18 @@ class PlaybackMemory {
             ? (record['speed'] as num).toDouble()
             : 1.0,
         fx: (int.tryParse('${record['fx']}') ?? 0).clamp(0, 7),
-        fxIntensity: (double.tryParse('${record['fxIntensity']}') ?? 1)
-            .clamp(0.0, 1.0),
+        fxIntensity: (double.tryParse('${record['fxIntensity']}') ?? 1).clamp(
+          0.0,
+          1.0,
+        ),
         volume: (double.tryParse('${record['volume']}') ?? 1).clamp(0.0, 1.0),
         lyricTranslation: record['lyricTranslation'] != false,
+        lyricOffsets: {
+          if (record['lyricOffsets'] case final Map offsets)
+            for (final entry in offsets.entries.take(500))
+              if (entry.key is String && entry.value is int)
+                entry.key as String: (entry.value as int).clamp(-15000, 15000),
+        },
         downloadDirectory:
             record['downloadDirectory'] is String &&
                 (record['downloadDirectory'] as String).trim().isNotEmpty
@@ -109,6 +118,7 @@ class PlaybackMemory {
     double fxIntensity = 1,
     double volume = 1,
     bool lyricTranslation = true,
+    Map<String, int> lyricOffsets = const {},
     String? downloadDirectory,
   }) {
     final index = queue.indexWhere((track) => track.id == current?.id);
@@ -130,6 +140,7 @@ class PlaybackMemory {
           'fxIntensity': fxIntensity,
           'volume': volume.clamp(0.0, 1.0),
           'lyricTranslation': lyricTranslation,
+          if (lyricOffsets.isNotEmpty) 'lyricOffsets': lyricOffsets,
           if (downloadDirectory != null && downloadDirectory.trim().isNotEmpty)
             'downloadDirectory': downloadDirectory.trim(),
           'tracks': queue

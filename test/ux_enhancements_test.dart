@@ -16,6 +16,8 @@ import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/appearance_page.dart';
 import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/download_widgets.dart';
+import 'package:aonia/ui/floating_motion.dart';
+import 'package:aonia/ui/frosted.dart';
 import 'package:aonia/ui/local_music_page.dart';
 import 'package:aonia/ui/recognition_page.dart';
 import 'package:aonia/ui/record_widgets.dart' show TrackRow;
@@ -1237,7 +1239,7 @@ void main() {
               ],
             },
           }),
-          NeteaseEndpoint.lyric => ok({
+          NeteaseEndpoint.lyricNew => ok({
             'lrc': {'lyric': '[00:10.00]She lost her brother a month ago'},
             'tlyric': {'lyric': '[00:10.00]一个月前她失去了哥哥'},
           }),
@@ -1979,6 +1981,288 @@ void main() {
       expect(methods, isNot(contains('capture')));
       expect(studio.playing, isFalse);
       expect(keyed('track-cloud:101'), findsOneWidget);
+    },
+  );
+
+  test(
+    'Together blocks Cloud Disk tracks from playing, queueing next, or syncing and skips them automatically',
+    () async {
+      final uploaded = StudioTrack.fromCloudUpload({
+        'songId': 2737816255,
+        'songName': '最长的电影',
+        'artist': '周杰伦',
+        'simpleSong': {'id': 2737816255, 'name': '最长的电影', 't': 1, 'dt': 235000},
+      })!;
+      final playlistCloudDisk = StudioTrack.fromCloud({
+        'id': 2737706481,
+        'name': '最伟大的作品',
+        't': 1,
+        'pc': {'sn': '最伟大的作品', 'uid': 10},
+        'dt': 244000,
+      })!;
+      final roundtripped = StudioTrack.fromCloud(uploaded.toRecord())!;
+      expect(uploaded.isCloudDisk, isTrue);
+      expect(uploaded.canSyncTogether, isFalse);
+      expect(playlistCloudDisk.isCloudDisk, isTrue);
+      expect(playlistCloudDisk.canSyncTogether, isFalse);
+      expect(roundtripped.isCloudDisk, isTrue);
+      expect(fixtureTracks.first.isCloudDisk, isFalse);
+      expect(fixtureTracks.first.canSyncTogether, isTrue);
+
+      final syncedLists = <String>[];
+      final playedIds = <String>[];
+      final backend = _VipAndSlowTestStudio(
+        playHook: (track) async {
+          playedIds.add(track.remoteId);
+        },
+        handler: (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(viewer),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': {
+              'inRoom': true,
+              'status': 'CONNECTED',
+              'roomInfo': {
+                'roomId': 'room-cloud-guard',
+                'creatorId': 10,
+                'roomUsers': [
+                  {'user': viewer},
+                  {'user': peer},
+                ],
+              },
+            },
+          }),
+          NeteaseEndpoint.listentogetherSyncListCommand => () {
+            syncedLists.add('${args['displayList']}');
+            return ok({'data': {}});
+          }(),
+          NeteaseEndpoint.listentogetherPlayCommand => ok({'data': {}}),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({'data': {}}),
+          NeteaseEndpoint.listentogetherRoomCheck => ok({'data': {}}),
+          _ => ok({}),
+        },
+      );
+
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.initialize();
+
+      // Start playing a Cloud Disk song BEFORE joining Together -> joining pauses it!
+      await studio.play(uploaded, [uploaded, fixtureTracks[0], fixtureTracks[1]]);
+      expect(studio.playing, isTrue);
+      await studio.together.setEnabled(true);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(studio.together.room?.id, 'room-cloud-guard');
+      expect(studio.playing, isFalse);
+
+      // Trying to resume the Cloud Disk song or play/toggle/playNext another Cloud Disk song is blocked!
+      playedIds.clear();
+      await studio.togglePlayback();
+      expect(studio.playing, isFalse);
+      await studio.play(playlistCloudDisk, [playlistCloudDisk]);
+      expect(studio.notice, contains('云盘歌曲'));
+      await studio.toggle(playlistCloudDisk, [playlistCloudDisk]);
+      await studio.playNext(playlistCloudDisk);
+      expect(studio.notice, contains('云盘歌曲'));
+      await studio.playInsertedNext(playlistCloudDisk);
+      expect(playedIds, isEmpty);
+
+      // Playing a normal online track works and never syncs Cloud Disk IDs to the room queue.
+      await studio.play(fixtureTracks[0], [
+        fixtureTracks[0],
+        playlistCloudDisk,
+        fixtureTracks[2],
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(studio.current?.id, fixtureTracks[0].id);
+      expect(studio.playing, isTrue);
+      expect(syncedLists, isNotEmpty);
+      expect(syncedLists.last, isNot(contains(playlistCloudDisk.remoteId)));
+      expect(syncedLists.last, contains(fixtureTracks[0].remoteId));
+      expect(syncedLists.last, contains(fixtureTracks[2].remoteId));
+
+      // Skipping forward in a mixed queue jumps straight past the Cloud Disk song to fixtureTracks[2].
+      await studio.skip(1);
+      expect(studio.current?.id, fixtureTracks[2].id);
+      expect(playedIds, isNot(contains(playlistCloudDisk.remoteId)));
+
+      // Remote room command referencing a Cloud Disk track is rejected without playing it.
+      final res = await studio.applyRoomPlayback(
+        playlistCloudDisk,
+        true,
+        () => Duration.zero,
+        () => true,
+      );
+      expect(res, RoomPlaybackResult.unavailable);
+      expect(playedIds, isNot(contains(playlistCloudDisk.remoteId)));
+    },
+  );
+
+  testWidgets(
+    'Incoming Listen Together invite sends native notification and pops up global dialog on any screen',
+    (tester) async {
+      const notifChannel = MethodChannel('aonia/notifications');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final notifCalls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(notifChannel, (call) async {
+        notifCalls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(notifChannel, null));
+
+      var acceptedRoom = false;
+      var sendInviteInInbox = false;
+      final inviteTime = DateTime.now().millisecondsSinceEpoch;
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          NeteaseEndpoint.loginStatus => login(viewer),
+          NeteaseEndpoint.listentogetherStatus => ok({
+            'data': acceptedRoom
+                ? {
+                    'inRoom': true,
+                    'status': 'CONNECTED',
+                    'roomInfo': {
+                      'roomId': 'room_global_88',
+                      'creatorId': 21,
+                      'roomUsers': [
+                        {'user': viewer},
+                        {'user': peer},
+                      ],
+                    },
+                  }
+                : {'inRoom': false},
+          }),
+          NeteaseEndpoint.msgPrivate => ok({
+            'msgs': sendInviteInInbox
+                ? [
+                    {
+                      'fromUser': peer,
+                      'toUser': viewer,
+                      'lastMsgTime': inviteTime,
+                      'newMsgCount': 1,
+                      'lastMsg':
+                          '{"type":6,"msg":"邀请你一起听歌 https://st.music.163.com/listen-together/share/?roomId=room_global_88&inviterId=21"}',
+                    },
+                  ]
+                : [],
+            'more': false,
+          }),
+          NeteaseEndpoint.listentogetherRoomCheck => ok({
+            'data': {'joinable': true, 'status': 'AVAILABLE'},
+          }),
+          NeteaseEndpoint.listentogetherAccept => () {
+            acceptedRoom = true;
+            return ok({
+              'data': {
+                'inRoom': true,
+                'status': 'CONNECTED',
+                'roomInfo': {
+                  'roomId': 'room_global_88',
+                  'creatorId': 21,
+                  'roomUsers': [
+                    {'user': viewer},
+                    {'user': peer},
+                  ],
+                },
+              },
+            });
+          }(),
+          NeteaseEndpoint.listentogetherSyncPlaylistGet => ok({'data': {}}),
+          _ => fixtureDiscovery(endpoint, args),
+        };
+      await launch(
+        tester,
+        backend,
+        size: const Size(1200, 820),
+        isolateHome: false,
+      );
+      await tester.pumpAndSettle();
+
+      // Open Settings page (a pushed route!) and enable Listen Together.
+      await tapKey(tester, 'app-settings');
+      expect(find.byType(AppearancePage), findsOneWidget);
+      await tester.scrollUntilVisible(
+        keyed('settings-together'),
+        260,
+        scrollable: find
+            .descendant(
+              of: keyed('settings-scroll'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: keyed('settings-together'),
+          matching: find.byType(CupertinoSwitch),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Invite arrives from friend while user is still inside Settings!
+      sendInviteInInbox = true;
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // 1. OS notification channel fired with invite details.
+      final sentNotif = notifCalls.where(
+        (c) => c.method == 'notifyTogetherInvite',
+      );
+      expect(sentNotif, hasLength(1));
+      expect((sentNotif.first.arguments as Map)['roomId'], 'room_global_88');
+      expect((sentNotif.first.arguments as Map)['title'], '收到一起听邀请');
+
+      // 2. Global in-app modal dialog (confirmFeature / FrostedSurface) popped up over Settings!
+      expect(keyed('together-invite-dialog'), findsOneWidget);
+      expect(find.byType(FrostedSurface), findsWidgets);
+      expect(find.text('收到一起听邀请'), findsOneWidget);
+      expect(find.text('加入一起听'), findsOneWidget);
+
+      // 3. Accepting joins the room and cancels the OS notification.
+      await tapKey(tester, 'feature-confirm');
+      await tester.pumpAndSettle();
+      expect(acceptedRoom, isTrue);
+      expect(keyed('together-invite-dialog'), findsNothing);
+      expect(
+        notifCalls.any((c) => c.method == 'cancelTogetherInvite'),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'FloatingChrome skips BackdropFilter while native window is moving to avoid drag ghosting',
+    (tester) async {
+      Widget buildChrome(bool moving) => CupertinoApp(
+        home: SizedBox(
+          width: 520,
+          height: 220,
+          child: FloatingChrome(
+            idle: false,
+            moving: moving,
+            playing: true,
+            previous: () {},
+            toggle: () {},
+            next: () {},
+            dock: () {},
+            close: () {},
+            drag: () {},
+            resize: () {},
+            transport: const Rect.fromLTWH(160, 150, 162, 46),
+            coverRight: 120,
+            compact: false,
+            amount: 1,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildChrome(false));
+      expect(find.byType(BackdropFilter), findsOneWidget);
+
+      await tester.pumpWidget(buildChrome(true));
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(keyed('float-transport-glass'), findsOneWidget);
     },
   );
 }

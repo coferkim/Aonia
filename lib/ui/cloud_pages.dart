@@ -1,4 +1,5 @@
-import 'dart:ui' show PointerDeviceKind, lerpDouble;
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter, PointerDeviceKind, TileMode, lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -7,7 +8,9 @@ import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
 import 'cover_shelf.dart';
+import 'playlist_flight.dart';
 import 'feature_account.dart';
+import 'record_sleeve.dart';
 import 'record_widgets.dart';
 import 'social_profile.dart';
 import 'social_widgets.dart';
@@ -169,7 +172,8 @@ class _RecommendationPageState extends State<RecommendationPage> {
                   child: Text('推荐', style: type(28, weight: FontWeight.w700)),
                 ),
               ],
-              SizedBox(height: widget.showHeading ? 12 : 4),
+              // Reserve the top edge of the scroll viewport for the FM lift.
+              SizedBox(height: widget.showHeading ? 12 : 14),
               FutureBuilder(
                 future: songs,
                 builder: (context, result) => _PersonalMixCard(
@@ -202,24 +206,21 @@ class _RecommendationPageState extends State<RecommendationPage> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 6),
-                      child: SectionTitle(
+                      child: _RecommendationHeading(
                         title,
-                        trailing: daily || hasMore
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
+                        trailing: items.isNotEmpty
+                            ? Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 spacing: 4,
                                 children: [
+                                  _PlayCollection(studio: studio, songs: items),
                                   if (daily)
-                                    RoundTool(
-                                      key: const ValueKey('refresh-daily-songs'),
-                                      label: '刷新每日推荐',
-                                      icon: CupertinoIcons.refresh,
-                                      size: 34,
-                                      iconSize: 16,
-                                      color: palette(context).muted,
-                                      onTap: refreshingDailySongs
-                                          ? null
-                                          : refreshDailySongs,
+                                    _RefreshDaily(
+                                      key: const ValueKey(
+                                        'refresh-daily-songs',
+                                      ),
+                                      busy: refreshingDailySongs,
+                                      onRefresh: refreshDailySongs,
                                     ),
                                   if (hasMore)
                                     _ShelfAction(
@@ -268,7 +269,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
                       studio: studio,
                       songs: items,
                       count: items.length.clamp(0, preview),
-                      split: split,
+                      split: split && items.length > 1,
                     ),
                 ],
               );
@@ -279,7 +280,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(top: 20, bottom: 10),
-              child: SectionTitle(
+              child: _RecommendationHeading(
                 '推荐歌单',
                 trailing: _ShelfAction(
                   '更多歌单',
@@ -313,13 +314,16 @@ class _RecommendationPageState extends State<RecommendationPage> {
                 count: items.length,
                 item: (_, index) {
                   final list = items[index];
-                  return ShelfTile(
-                    key: ValueKey('recommended-list-${list.id}'),
-                    name: list.name,
-                    image: list.cover,
-                    onOpen: () => openSocial(
-                      context,
-                      SocialPlaylistPage(studio: studio, playlist: list),
+                  final tag = ('recommend', index, list.id);
+                  return Builder(
+                    builder: (tile) => ShelfTile(
+                      key: ValueKey('recommended-list-${list.id}'),
+                      name: list.name,
+                      image: list.cover,
+                      trackCount: list.count,
+                      wrapArtwork: (_, art) =>
+                          PlaylistRouteArt(tag: tag, child: art),
+                      onOpen: () => _openShelfPlaylist(tile, studio, list, tag),
                     ),
                   );
                 },
@@ -354,6 +358,7 @@ class _DailySongsPage extends StatefulWidget {
 }
 
 class _DailySongsPageState extends State<_DailySongsPage> {
+  final _entrance = TrackListEntrance();
   late final _api = SocialApi(widget.studio.backend.runFeature);
   late List<StudioTrack> _items = widget.initial;
   bool _refreshing = false;
@@ -379,28 +384,36 @@ class _DailySongsPageState extends State<_DailySongsPage> {
   Widget build(BuildContext context) => FeatureFrame(
     name: widget.title,
     player: widget.studio,
-    trailing: widget.daily
-        ? RoundTool(
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _PlayCollection(studio: widget.studio, songs: _items),
+        if (widget.daily)
+          _RefreshDaily(
             key: const ValueKey('refresh-daily-songs-full'),
-            label: '刷新每日推荐',
-            icon: CupertinoIcons.refresh,
-            size: 38,
-            iconSize: 18,
-            onTap: _refreshing ? null : _refresh,
-          )
-        : null,
+            busy: _refreshing,
+            onRefresh: _refresh,
+          ),
+      ],
+    ),
     child: ListenableBuilder(
       listenable: widget.studio,
-      builder: (_, _) => ListView.builder(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          detailClearance(widget.studio.current != null),
-        ),
-        itemCount: _items.length,
-        itemBuilder: (_, index) =>
-            _recommendationRow(widget.studio, _items, index),
+      builder: (_, _) => CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              detailClearance(widget.studio.current != null),
+            ),
+            sliver: _entrance.sliver(
+              itemCount: _items.length,
+              itemBuilder: (_, index) =>
+                  _recommendationRow(widget.studio, _items, index),
+            ),
+          ),
+        ],
       ),
     ),
   );
@@ -423,6 +436,31 @@ class CloudChartsPage extends StatelessWidget {
       _PlaylistShelf(studio: studio, charts: true, onOpen: onOpen);
 }
 
+Future<void> _openShelfPlaylist(
+  BuildContext tile,
+  StudioController studio,
+  SocialPlaylist list,
+  Object tag,
+) async {
+  final preview = PlaylistRouteArt.capture(tile);
+  try {
+    final route = featureRoute(
+      tile,
+      SocialPlaylistPage(
+        studio: studio,
+        playlist: list,
+        heroTag: tag,
+        preview: preview,
+      ),
+    );
+    await Navigator.of(tile).push(route);
+    // The push future resolves at the beginning of the reverse animation.
+    if (route is TransitionRoute<void>) await route.completed;
+  } finally {
+    preview?.dispose();
+  }
+}
+
 class _PlaylistShelf extends StatelessWidget {
   const _PlaylistShelf({
     required this.studio,
@@ -443,17 +481,26 @@ class _PlaylistShelf extends StatelessWidget {
             : dockClearance(studio.current != null),
         read: () => charts ? api.charts() : api.recommendations(),
         empty: charts ? '暂无排行榜' : '暂无推荐歌单',
-        tile: (list, index) => ShelfTile(
-          key: ValueKey('online-playlist-${list.id}'),
-          name: list.name,
-          image: list.cover,
-          caption: list.count > 0 ? '${list.count} 首' : '',
-          onOpen: onOpen != null
-              ? () => onOpen!(list)
-              : () => openSocial(
-                  context,
-                  SocialPlaylistPage(studio: studio, playlist: list),
-                ),
+        tile: (list, index) => Builder(
+          builder: (tile) => ShelfTile(
+            key: ValueKey('online-playlist-${list.id}'),
+            name: list.name,
+            image: list.cover,
+            trackCount: list.count,
+            wrapArtwork: onOpen != null
+                ? null
+                : (_, art) => PlaylistRouteArt(
+                    tag: ('shelf', index, list.id),
+                    child: art,
+                  ),
+            onOpen: onOpen != null
+                ? () => onOpen!(list)
+                : () => _openShelfPlaylist(tile, studio, list, (
+                    'shelf',
+                    index,
+                    list.id,
+                  )),
+          ),
         ),
       ),
     );
@@ -468,6 +515,7 @@ class CloudLikesPage extends StatefulWidget {
 }
 
 class _CloudLikesPageState extends State<CloudLikesPage> {
+  final _entrance = TrackListEntrance();
   List<StudioTrack> songs = [];
   Object? error;
   bool busy = true, guest = false;
@@ -507,7 +555,10 @@ class _CloudLikesPageState extends State<CloudLikesPage> {
       listenable: widget.studio,
       builder: (context, _) {
         final visible = songs.where(widget.studio.liked).toList();
-        final phase = busy
+        // Keep the scroll view and its controls mounted during a refresh.
+        // The initial load still needs a placeholder when no rows exist.
+        final loading = busy && songs.isEmpty;
+        final phase = loading
             ? 'loading'
             : error != null
             ? 'error'
@@ -534,9 +585,9 @@ class _CloudLikesPageState extends State<CloudLikesPage> {
                   20,
                   dockClearance(widget.studio.current != null),
                 ),
-                sliver: busy || guest || error != null || visible.isEmpty
+                sliver: loading || guest || error != null || visible.isEmpty
                     ? SliverToBoxAdapter(
-                        child: busy
+                        child: loading
                             ? const TrackListSkeleton(count: 8)
                             : error != null
                             ? SocialNotice(socialError(error), onAction: load)
@@ -558,7 +609,7 @@ class _CloudLikesPageState extends State<CloudLikesPage> {
                               )
                             : const SocialNotice('还没有喜欢的歌曲'),
                       )
-                    : SliverList.builder(
+                    : _entrance.sliver(
                         itemCount: visible.length,
                         itemBuilder: (context, index) => softSwap(
                           context,

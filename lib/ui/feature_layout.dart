@@ -8,7 +8,6 @@ import 'frosted.dart';
 import 'water_scene.dart';
 import '../studio/controller.dart';
 import 'record_widgets.dart' show MiniPlayer;
-import 'sheets.dart' show openPlayer;
 import 'workspace_geometry.dart' show desktopWorkspace;
 
 Route<void> featureRoute(BuildContext context, Widget view) => quiet(context)
@@ -154,12 +153,6 @@ class _FeatureFrameState extends State<FeatureFrame> {
                                   child: MiniPlayer(
                                     studio: controller,
                                     scene: scene,
-                                    onOpen: () => openPlayer(
-                                      context,
-                                      controller,
-                                      scene:
-                                          SceneScope.maybeOf(context) ?? scene,
-                                    ),
                                   ),
                                 ),
                         ),
@@ -200,7 +193,6 @@ class _DockedMiniPlayer extends StatelessWidget {
                 key: const ValueKey('detail-miniplayer'),
                 studio: studio,
                 docked: true,
-                onOpen: () => openPlayer(context, studio),
               ),
             ),
           ),
@@ -213,12 +205,15 @@ class _DockedMiniPlayer extends StatelessWidget {
 Future<bool> confirmFeature(
   BuildContext context,
   String name, {
+  String? title,
   String detail = '将使用当前会话向网易云提交。',
+  String cancel = '取消',
   String submit = '确认提交',
+  Key? dialogKey,
 }) async =>
     await Navigator.of(context).push(
       RawDialogRoute<bool>(
-        barrierLabel: '取消',
+        barrierLabel: cancel,
         barrierColor: const Color(0x690b1017),
         transitionDuration: motionTime(context),
         transitionBuilder: (_, animation, secondary, child) => FadeTransition(
@@ -238,6 +233,7 @@ Future<bool> confirmFeature(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
                 child: FrostedSurface(
+                  key: dialogKey,
                   strength: .89,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(24),
@@ -245,7 +241,7 @@ Future<bool> confirmFeature(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          '确认$name？',
+                          title ?? '确认$name？',
                           style: type(21, weight: FontWeight.w700),
                         ),
                         const SizedBox(height: 9),
@@ -261,7 +257,7 @@ Future<bool> confirmFeature(
                           alignment: WrapAlignment.center,
                           children: [
                             ActionPill(
-                              '取消',
+                              cancel,
                               onTap: () => Navigator.pop(context, false),
                             ),
                             ActionPill(

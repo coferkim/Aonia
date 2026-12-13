@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:aonia/studio/lyrics.dart';
@@ -7,7 +9,7 @@ import 'package:aonia/ui/floating_layout.dart';
 import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
 import 'package:aonia/ui/liquid_surface.dart';
-import 'package:aonia/ui/window_chrome.dart' show windowChannel;
+import 'package:aonia/ui/window_chrome.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -59,6 +61,130 @@ Future<void> showLayout(
 );
 
 void main() {
+  testWidgets(
+    'caption fades into a fixed slot without resizing the library per frame',
+    (tester) async {
+      final scrim = WindowScrim();
+      addTearDown(scrim.dispose);
+      var mode = 1;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        windowChannel,
+        (call) async => call.method == 'state' ? mode : null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(windowChannel, null),
+      );
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        CupertinoApp(
+          navigatorKey: navigator,
+          navigatorObservers: [scrim],
+          builder: (_, child) => WindowChrome(scrim: scrim, child: child!),
+          home: const SizedBox.expand(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      double top() => tester.getTopLeft(keyed('window-content')).dy;
+      double alpha() =>
+          tester.widget<Opacity>(keyed('window-caption-reveal')).opacity;
+      expect(top(), 36);
+      for (final restore in [0, 1]) {
+        mode = 2;
+        WindowChrome.syncState();
+        unawaited(
+          navigator.currentState!.push(
+            PageRouteBuilder<void>(
+              settings: const RouteSettings(name: 'aonia/full-player'),
+              pageBuilder: (_, _, _) => const SizedBox.expand(),
+              reverseTransitionDuration: const Duration(milliseconds: 240),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(top(), 0);
+        navigator.currentState!.pop();
+        await tester.pump();
+        expect(top(), 36);
+        expect(alpha(), 0);
+        if (restore == 1) {
+          mode = restore;
+          WindowChrome.syncState();
+        }
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(top(), 36);
+        expect(alpha(), inExclusiveRange(0, 1));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(top(), 36);
+        expect(alpha(), 1);
+        mode = restore;
+        WindowChrome.syncState();
+        await tester.pumpAndSettle();
+        expect(top(), 36);
+      }
+    },
+    skip: !Platform.isWindows,
+  );
+  testWidgets(
+    'floating captions separate the lead and following line without clipping',
+    (tester) async {
+      for (final size in [
+        const Size(520, 192),
+        const Size(700, 88),
+        const Size(416, 340),
+      ]) {
+        await showLayout(tester, size: size);
+        await tester.pumpAndSettle();
+        final lead = tester.getRect(find.text(words.first.text));
+        final next = tester.getRect(find.text(words[1].text));
+        expect(next.top - lead.bottom, greaterThanOrEqualTo(10));
+        expect(
+          next.bottom,
+          lessThanOrEqualTo(
+            tester.getRect(keyed('float-lyrics-cell')).bottom + .01,
+          ),
+        );
+      }
+    },
+  );
+
+  testWidgets('expanded floating window gives each lyric a clear baseline', (
+    tester,
+  ) async {
+    final lines = List.generate(
+      12,
+      (i) => LyricLine(Duration(seconds: i), '歌词 $i'),
+    );
+    await showLayout(
+      tester,
+      size: const Size(720, 360),
+      active: 4,
+      lines: lines,
+      onSeek: (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getCenter(keyed('lyric-5')).dy -
+          tester.getCenter(keyed('lyric-4')).dy,
+      greaterThan(53),
+    );
+  });
+
+  testWidgets(
+    'compact lead-in waits for the first line instead of singing it early',
+    (tester) async {
+      await showLayout(
+        tester,
+        size: const Size(260, 96),
+        active: -1,
+        lines: words.sublist(1),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('前奏'), findsOneWidget);
+      expect(find.text(words[1].text), findsNothing);
+    },
+  );
+
   for (final reduced in [false, true]) {
     testWidgets(
       'hover physically unfolds and retargets controls, reduced motion: $reduced',
@@ -517,100 +643,103 @@ void main() {
     },
   );
 
-  testWidgets('FloatingStage uses translucent liquid glass window frame and semicircle corners at min height', (
-    tester,
-  ) async {
-    Widget buildStage(Size size) => CupertinoApp(
-      home: Center(
-        child: SizedBox(
-          width: size.width,
-          height: size.height,
-          child: FloatingStage(
-            data: const FloatingState(
-              track: 'cloud:1',
-              title: '蝶恋',
-              artist: '梶',
-              lines: words,
-              active: 0,
-              loaded: true,
+  testWidgets(
+    'FloatingStage uses translucent liquid glass window frame and semicircle corners at min height',
+    (tester) async {
+      Widget buildStage(Size size) => CupertinoApp(
+        home: Center(
+          child: SizedBox(
+            width: size.width,
+            height: size.height,
+            child: FloatingStage(
+              data: const FloatingState(
+                track: 'cloud:1',
+                title: '蝶恋',
+                artist: '梶',
+                lines: words,
+                active: 0,
+                loaded: true,
+              ),
+              control: (action, [index]) {},
+              dock: () {},
+              close: () {},
             ),
-            control: (action, [index]) {},
-            dock: () {},
-            close: () {},
           ),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpWidget(buildStage(const Size(520, 192)));
-    await tester.pumpAndSettle();
-    final glass = tester.widget<LiquidSurface>(find.byType(LiquidSurface));
-    expect(glass.windowFrame, isTrue);
-    expect(glass.density, lessThanOrEqualTo(.22));
-    expect(glass.radius, 44);
-    expect(tester.takeException(), isNull);
+      await tester.pumpWidget(buildStage(const Size(520, 192)));
+      await tester.pumpAndSettle();
+      final glass = tester.widget<LiquidSurface>(find.byType(LiquidSurface));
+      expect(glass.windowFrame, isTrue);
+      expect(glass.density, lessThanOrEqualTo(.22));
+      expect(glass.radius, 44);
+      expect(tester.takeException(), isNull);
 
-    // At minimum height (88dip), radius equals height / 2 (44dip) forming exact semicircles.
-    await tester.pumpWidget(buildStage(const Size(236, 88)));
-    await tester.pumpAndSettle();
-    final clip = tester.widget<ClipRRect>(keyed('floating-glass-clip'));
-    expect(clip.borderRadius, BorderRadius.circular(44));
-    expect(tester.takeException(), isNull);
-  });
+      // At minimum height (88dip), radius equals height / 2 (44dip) forming exact semicircles.
+      await tester.pumpWidget(buildStage(const Size(236, 88)));
+      await tester.pumpAndSettle();
+      final clip = tester.widget<ClipRRect>(keyed('floating-glass-clip'));
+      expect(clip.borderRadius, BorderRadius.circular(44));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('FloatingPlayerApp root preserves per-pixel alpha outside capsule and translucent glass inside', (
-    tester,
-  ) async {
-    final boundaryKey = GlobalKey();
-    tester.view.physicalSize = const Size(520, 192);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'FloatingPlayerApp root preserves per-pixel alpha outside capsule and translucent glass inside',
+    (tester) async {
+      final boundaryKey = GlobalKey();
+      tester.view.physicalSize = const Size(520, 192);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: boundaryKey,
-        child: CupertinoApp(
-          debugShowCheckedModeBanner: false,
-          theme: const CupertinoThemeData(
-            brightness: Brightness.light,
-            scaffoldBackgroundColor: Color(0x00000000),
-          ),
-          builder: (context, _) => FloatingStage(
-            data: const FloatingState(
-              track: 'cloud:1',
-              title: '蝶恋',
-              artist: '梶',
-              lines: words,
-              active: 0,
-              loaded: true,
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: CupertinoApp(
+            debugShowCheckedModeBanner: false,
+            theme: const CupertinoThemeData(
+              brightness: Brightness.light,
+              scaffoldBackgroundColor: Color(0x00000000),
             ),
-            control: (action, [index]) {},
-            dock: () {},
-            close: () {},
+            builder: (context, _) => FloatingStage(
+              data: const FloatingState(
+                track: 'cloud:1',
+                title: '蝶恋',
+                artist: '梶',
+                lines: words,
+                active: 0,
+                loaded: true,
+              ),
+              control: (action, [index]) {},
+              dock: () {},
+              close: () {},
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    final boundary =
-        boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final bytes = await tester.runAsync(() async {
-      final image = await boundary.toImage(pixelRatio: 1.0);
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      return data!.buffer.asUint8List();
-    });
-    expect(bytes, isNotNull);
-    int alphaAt(int x, int y) => bytes![(y * 520 + x) * 4 + 3];
-    // Outside the 44px corner arc must be completely transparent (alpha == 0).
-    expect(alphaAt(2, 2), 0);
-    expect(alphaAt(517, 2), 0);
-    expect(alphaAt(2, 189), 0);
-    expect(alphaAt(517, 189), 0);
-    // Inside the glass panel (open background area) must stay genuinely translucent.
-    expect(alphaAt(450, 145), inInclusiveRange(12, 110));
-    // Cover art region must render visible opaque content.
-    expect(alphaAt(70, 96), greaterThan(200));
-  });
+      final boundary =
+          boundaryKey.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      final bytes = await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1.0);
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        image.dispose();
+        return data!.buffer.asUint8List();
+      });
+      expect(bytes, isNotNull);
+      int alphaAt(int x, int y) => bytes![(y * 520 + x) * 4 + 3];
+      // Outside the 44px corner arc must be completely transparent (alpha == 0).
+      expect(alphaAt(2, 2), 0);
+      expect(alphaAt(517, 2), 0);
+      expect(alphaAt(2, 189), 0);
+      expect(alphaAt(517, 189), 0);
+      // Inside the glass panel (open background area) must stay genuinely translucent.
+      expect(alphaAt(450, 145), inInclusiveRange(12, 110));
+      // Cover art region must render visible opaque content.
+      expect(alphaAt(70, 96), greaterThan(200));
+    },
+  );
 }

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'support_directory.dart';
 import '../api/netease.dart';
 import '../features/service.dart';
 import '../features/social.dart';
@@ -13,6 +13,7 @@ import '../library/local_player.dart';
 import '../library/native_audio.dart';
 import 'album_art_cache.dart';
 import 'lyrics.dart';
+import 'lyric_match.dart';
 import 'playback_memory.dart';
 import 'storage.dart';
 import 'media_cache.dart';
@@ -157,6 +158,8 @@ class NativeStudio
   @override
   bool trial = false;
   Duration? trialDuration;
+  Duration _trialStart = Duration.zero;
+  Duration get trialStart => trial ? _trialStart : Duration.zero;
   String get _cacheScope => _cloud.sessionCookies['MUSIC_U'] ?? '';
   String? _streamTrack, _streamScope;
   @override
@@ -231,6 +234,7 @@ class NativeStudio
     await (speaker as NetworkAudioOutput).playUrl(source.url);
     streamLevel = source.level;
     trial = source.preview;
+    _trialStart = source.trialStart;
     _streamTrack = track.id;
     _streamScope = scope;
     trialDuration = source.trialDuration;
@@ -270,7 +274,15 @@ class NativeStudio
     }
   }
 
-  Future<({Uri url, String? level, bool preview, Duration? trialDuration})>
+  Future<
+    ({
+      Uri url,
+      String? level,
+      bool preview,
+      Duration? trialDuration,
+      Duration trialStart,
+    })
+  >
   _playbackSource(StudioTrack track, String level) async {
     final entries = _body(
       await _cloud.playbackUrl(track.remoteId, level: level),
@@ -297,6 +309,9 @@ class NativeStudio
       url: Uri.parse(url),
       level: actual,
       preview: preview,
+      trialStart: start != null && start.isFinite && start > 0 && start < 86400
+          ? Duration(milliseconds: (start * 1000).round())
+          : Duration.zero,
       trialDuration:
           start != null &&
               end != null &&
@@ -325,6 +340,18 @@ class NativeStudio
         : [];
   }
 
+  // The v1 response includes both the original line track and YRC. Keep
+  // older servers and cached responses usable if the endpoint is unavailable.
+  Future<Json> _catalogLyrics(String id) async {
+    final generation = _cloud.sessionGeneration;
+    try {
+      return _body(await runFeature(NeteaseEndpoint.lyricNew, {'id': id}));
+    } on Exception {
+      if (_cloud.sessionGeneration != generation) return {};
+      return _body(await runFeature(NeteaseEndpoint.lyric, {'id': id}));
+    }
+  }
+
   @override
   Future<String> lyrics(StudioTrack track) async {
     if (track.isLocal) {
@@ -339,11 +366,50 @@ class NativeStudio
     }
     final cloud = _cloud;
     final session = cloud.sessionGeneration;
+    // A playlist may contain a private upload ID even if its row looks
+    // like an ordinary song. Never change the playback URL or queue ID.
+    Future<String> matchedAlbum(String fallback) async {
+      if (cloud.sessionGeneration != session) return '';
+      final match = await matchLyricAlbum(track, (endpoint, params) async {
+        if (cloud.sessionGeneration != session) return {};
+        return cloud.call(endpoint, params);
+      });
+      if (cloud.sessionGeneration != session) return '';
+      if (match == null || match.remoteId == track.remoteId) return fallback;
+      try {
+        final body = await _catalogLyrics(match.remoteId);
+        if (cloud.sessionGeneration != session) return '';
+        if (body['uncollected'] == true) return fallback;
+        final result = _lyricText(body);
+        final lines = parseLyrics(result);
+        if (lines.length < 2 ||
+            lines.first.time == null ||
+            lines.last.time! > track.duration + const Duration(seconds: 1)) {
+          return fallback;
+        }
+        return result;
+      } on Exception {
+        return cloud.sessionGeneration == session ? fallback : '';
+      }
+    }
+
     var source = track.cloudLyricSource;
     if (source == null) {
-      final body = _body(await cloud.lyrics(track.remoteId));
+      final body = await _catalogLyrics(track.remoteId);
       if (cloud.sessionGeneration != session) return '';
-      if (body['uncollected'] != true) return _lyricText(body);
+      if (body['uncollected'] != true) {
+        final text = _lyricText(body);
+        if (!track.isCloudDisk || parseLyrics(text).length > 1) return text;
+        return matchedAlbum(text);
+      }
+      // Playlist uploads often have no catalog reference. Resolve from the
+      // exact release before trusting a drive lyric for an unknown edition.
+      if (track.isCloudDisk) {
+        final verified = await matchedAlbum('');
+        if (verified.isNotEmpty || cloud.sessionGeneration != session) {
+          return verified;
+        }
+      }
 
       // Older saved queues stored the upload ID as an ordinary song ID.
       // The public endpoint marks those as uncollected, even on timed placeholders.
@@ -367,7 +433,7 @@ class NativeStudio
           .whereType<CloudLyricSource>()
           .where((item) => item.uploadId == track.remoteId)
           .firstOrNull;
-      if (source == null) return _lyricText(body);
+      if (source == null) return track.isCloudDisk ? '' : _lyricText(body);
     }
 
     String uploaded = '';
@@ -386,7 +452,12 @@ class NativeStudio
           uploaded = _lyricText(response.data);
           if (uploaded.isEmpty) uploaded = _lyricText(response.body);
           final lines = parseLyrics(uploaded);
-          if (lines.firstOrNull?.time != null) return uploaded;
+          if (lines.firstOrNull?.time != null &&
+              !(lines.length == 1 &&
+                  lines.first.time == Duration.zero &&
+                  track.duration.inSeconds > 30)) {
+            return uploaded;
+          }
           if (lines.isEmpty) uploaded = '';
         } else if (!{
           404,
@@ -397,17 +468,18 @@ class NativeStudio
       }
     } on Exception {
       if (cloud.sessionGeneration != session) return '';
-      if (source.catalogId == null) rethrow;
+      if (source.catalogId == null && track.album.isEmpty) rethrow;
     }
-    if (source.catalogId case final id?) {
-      final body = _body(await cloud.lyrics(id));
+    if (source.catalogId case final id? when id != source.uploadId) {
+      final body = await _catalogLyrics(id);
       if (cloud.sessionGeneration != session) return '';
       final catalog = body['uncollected'] == true ? '' : _lyricText(body);
-      if (parseLyrics(catalog).firstOrNull?.time != null || uploaded.isEmpty) {
-        return catalog;
-      }
+      if (parseLyrics(catalog).firstOrNull?.time != null) return catalog;
+      if (uploaded.isEmpty) uploaded = catalog;
     }
-    return uploaded;
+    return track.cloudLyricSource != null || !track.isCloudDisk
+        ? matchedAlbum(uploaded)
+        : uploaded;
   }
 
   String _lyricText(dynamic body) {
@@ -418,13 +490,21 @@ class NativeStudio
       _ => '',
     };
     final standard = text(body['lrc'] ?? body['lyric']);
-    final wordTimed = text(body['yrc'] ?? body['klyric']);
-    final primary = parseLyrics(standard).firstOrNull?.time != null
+    final yrc = text(body['yrc']);
+    final wordTimed = yrc.trim().isEmpty ? text(body['klyric']) : yrc;
+    final words = parseLyrics(wordTimed);
+    final useWords = words.any((line) => line.words.isNotEmpty);
+    final primary = useWords
+        ? wordTimed
+        : parseLyrics(standard).firstOrNull?.time != null
         ? standard
-        : parseLyrics(wordTimed).firstOrNull?.time != null
+        : words.firstOrNull?.time != null
         ? wordTimed
         : standard;
-    final translation = text(body['tlyric']);
+    final timedTranslation = useWords ? text(body['ytlrc']) : '';
+    final translation = timedTranslation.isNotEmpty
+        ? timedTranslation
+        : text(body['tlyric']);
     return encodeLyricSource(primary, translation);
   }
 
@@ -562,13 +642,8 @@ class NativeStudio
     String? matchedLyrics;
     if (needLyrics) {
       try {
-        final lyricReply = await runFeature(NeteaseEndpoint.lyric, {
-          'id': bestMatch.remoteId,
-        });
-        final lyricBody = lyricReply['body'];
-        if (lyricReply['status'] == 200 &&
-            lyricBody is Map &&
-            lyricBody['code'] == 200) {
+        final lyricBody = await _catalogLyrics(bestMatch.remoteId);
+        if (lyricBody['uncollected'] != true) {
           final raw = _lyricText(lyricBody);
           if (raw.trim().isNotEmpty) matchedLyrics = raw;
         }
@@ -657,17 +732,12 @@ class NativeStudio
     }
   }
 
-  static String _cleanSearchTerm(String text) => text
-      .replaceAll('_', ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  static String _cleanSearchTerm(String text) =>
+      text.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static String _normalizeMatchKey(String text) => text
       .toLowerCase()
-      .replaceAll(
-        RegExp(r'[\s_\-/\\()\[\]（）【】<>《》·,，.。!！?？:：;；"\x27]+'),
-        '',
-      )
+      .replaceAll(RegExp(r'[\s_\-/\\()\[\]（）【】<>《》·,，.。!！?？:：;；"\x27]+'), '')
       .trim();
 
   static int _scoreLocalMatch(
@@ -714,7 +784,8 @@ class NativeStudio
               .map(_normalizeMatchKey)
               .where((t) => t.length >= 2)
               .toList();
-          final matched = tokens.any(normCandArtist.contains) ||
+          final matched =
+              tokens.any(normCandArtist.contains) ||
               normArtist.contains(normCandArtist);
           score += matched ? 30 : -15;
         }
@@ -763,7 +834,7 @@ class UnavailableTrack extends StudioError {
 }
 
 Future<NativeStudio> openStudio({Directory? storage}) async {
-  final directory = storage ?? await getApplicationSupportDirectory();
+  final directory = storage ?? await studioSupportDirectory();
   // Windows 与 Android 优先走内嵌实时音效播放引擎，不可用时回退系统播放器
   final AudioOutput output =
       FfiAudioOutput.tryCreate() ??

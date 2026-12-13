@@ -7,6 +7,7 @@ import '../studio/track.dart';
 import 'design.dart';
 import 'search_control.dart';
 import 'cover_shelf.dart';
+import 'playlist_flight.dart';
 import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'nav_follower.dart';
@@ -723,7 +724,10 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                                     item.digests.length,
                                   ),
                                 ),
-                                cover: _localCover(colors.accent),
+                                cover: PlaylistAnchor(
+                                  id: item.id,
+                                  child: _localCover(colors.accent),
+                                ),
                                 layout: (art) => Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 9,
@@ -859,11 +863,14 @@ class _PlaylistSidebarState extends State<PlaylistSidebar> {
                               title: list.name,
                               selected: widget.active == list.id,
                               onOpen: open,
-                              cover: SocialImage(
-                                list.cover,
-                                size: 32,
-                                radius: 9,
-                                person: false,
+                              cover: PlaylistAnchor(
+                                id: list.id,
+                                child: SocialImage(
+                                  list.cover,
+                                  size: 32,
+                                  radius: 9,
+                                  person: false,
+                                ),
                               ),
                               layout: (art) => Padding(
                                 padding: const EdgeInsets.symmetric(

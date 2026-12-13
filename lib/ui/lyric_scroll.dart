@@ -183,7 +183,8 @@ class _ScorePosition extends ScrollPositionWithSingleContext {
   void glide(double target, {required bool animate, required bool wheel}) {
     final end = target.clamp(minScrollExtent, maxScrollExtent);
     final previous = activity;
-    if (!animate) {
+    // Seeking across many screens should not spin the entire lyric list.
+    if (!animate || (!wheel && (end - pixels).abs() > viewportDimension * 2)) {
       if ((pixels - end).abs() > .1 || previous is _ScoreGlide) jumpTo(end);
       return;
     }
@@ -202,7 +203,7 @@ class _ScorePosition extends ScrollPositionWithSingleContext {
         ? speed.clamp(-distance.abs() * 14, distance.abs() * 14)
         : 0.0;
     final spring = SpringDescription.withDurationAndBounce(
-      duration: Duration(milliseconds: wheel ? 185 : 425),
+      duration: Duration(milliseconds: wheel ? 185 : 345),
       bounce: 0,
     );
     beginActivity(

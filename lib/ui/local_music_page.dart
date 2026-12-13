@@ -15,6 +15,7 @@ import 'glass_popover.dart';
 import 'playlist_tools.dart';
 import 'record_widgets.dart';
 import 'search_control.dart';
+import 'social_widgets.dart' show TrackListEntrance, TrackSelection;
 import 'sort_menu.dart';
 
 /// 本机曲库页：文件导入、目录扫描、按专辑/歌手分组与离线播放。
@@ -51,6 +52,7 @@ enum _LocalSongOrder {
 }
 
 class _LocalMusicPageState extends State<LocalMusicPage> {
+  final _entrance = TrackListEntrance();
   static const _tabLabels = ['全部', '按专辑', '按歌手', '我喜欢'];
 
   final _search = TextEditingController();
@@ -233,9 +235,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     try {
       final matched = await widget.studio.enrichMissingLocalTracks(force: true);
       if (!mounted) return;
-      _message = matched > 0
-          ? '已为 $matched 首歌曲补全封面、作者与歌词'
-          : '未找到更多可匹配的歌曲信息';
+      _message = matched > 0 ? '已为 $matched 首歌曲补全封面、作者与歌词' : '未找到更多可匹配的歌曲信息';
     } catch (error) {
       if (mounted) _message = '匹配失败：$error';
     } finally {
@@ -549,32 +549,14 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
       numbered: true,
       removal: (label: '从本地音乐删除', run: () => _deleteTrack(song)),
     );
-    return KeyedSubtree(
+    return TrackSelection(
       key: ValueKey(song.id),
-      child: _editing
-          ? SpringTap(
-              key: ValueKey('local-select-${song.id}'),
-              label: '选择 ${song.title}',
-              selected: _selected.contains(song.id),
-              hint: false,
-              hoverTint: false,
-              onTap: _busy ? null : () => _toggleSelected(song.id),
-              child: Row(
-                children: [
-                  Icon(
-                    _selected.contains(song.id)
-                        ? CupertinoIcons.checkmark_circle_fill
-                        : CupertinoIcons.circle,
-                    color: palette(context).accent,
-                    size: 20,
-                  ),
-                  Expanded(
-                    child: ExcludeFocus(child: IgnorePointer(child: row)),
-                  ),
-                ],
-              ),
-            )
-          : row,
+      selectionKey: ValueKey('local-select-${song.id}'),
+      title: song.title,
+      editing: _editing,
+      checked: _selected.contains(song.id),
+      onSelect: _busy ? null : () => _toggleSelected(song.id),
+      child: row,
     );
   }
 
@@ -869,8 +851,8 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                             'local-batch-playlist',
                                           ),
                                           label: '批量添加到本地歌单',
-                                          icon: CupertinoIcons
-                                              .folder_badge_plus,
+                                          icon:
+                                              CupertinoIcons.folder_badge_plus,
                                           onTap: _busy || chosen.isEmpty
                                               ? null
                                               : () => _batchAddToLocalPlaylist(
@@ -1071,7 +1053,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                           );
                         },
                       )
-                    : SliverList.builder(
+                    : _entrance.sliver(
                         itemCount: visible.length,
                         itemBuilder: (context, index) => _selectableRow(
                           context,

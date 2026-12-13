@@ -18,6 +18,7 @@ import 'cache_settings.dart';
 import 'design.dart';
 import 'feature_center.dart' show FeatureCenter;
 import 'feature_layout.dart';
+import 'lyric_artwork.dart';
 import 'refresh_rate.dart';
 import 'release_settings.dart';
 import 'spatial_playlists_page.dart';
@@ -38,6 +39,7 @@ class AppearancePage extends StatelessWidget {
       maxWidth: 1152,
       child: LayoutBuilder(
         builder: (context, bounds) => ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(520),
           key: const ValueKey('settings-scroll'),
           padding: EdgeInsets.fromLTRB(
             bounds.maxWidth < 540 ? 16 : 26,
@@ -82,6 +84,45 @@ class AppearancePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 17),
                   _RefreshRateSetting(model),
+                  const SizedBox(height: 14),
+                  StudioRow(
+                    title: '减少动态效果',
+                    detail: model.reduceMotion ? '已减少位移、回弹和背景动画' : '跟随系统设置',
+                    leading: Icon(
+                      CupertinoIcons.circle_lefthalf_fill,
+                      color: palette(context).muted,
+                    ),
+                    trailing: CupertinoSwitch(
+                      key: const ValueKey('reduce-motion'),
+                      value: model.reduceMotion,
+                      activeTrackColor: palette(context).lyricInk,
+                      onChanged: model.setReduceMotion,
+                    ),
+                  ),
+                  const _SettingDivider(),
+                  const _SettingLabel('全屏样式'),
+                  AdaptiveLyricOptions(
+                    layout: ModeSelector(
+                      LyricScene.values.map((scene) => scene.label).toList(),
+                      model.lyricScene.index,
+                      (index) => model.setLyricScene(LyricScene.values[index]),
+                      key: const ValueKey('lyric-stage-mode'),
+                    ),
+                    tone: ModeSelector(
+                      const ['自动', '浅色', '深色'],
+                      model.lyricTone == null
+                          ? 0
+                          : model.lyricTone == Brightness.light
+                          ? 1
+                          : 2,
+                      (index) => model.setLyricTone(
+                        const [null, Brightness.light, Brightness.dark][index],
+                      ),
+                      key: const ValueKey('lyric-stage-tone'),
+                    ),
+                  ),
+                  LyricArtworkEditor(scene: model.lyricScene),
+                  StageOptions(scene: model.lyricScene),
                 ],
               ),
             ),
@@ -89,22 +130,6 @@ class AppearancePage extends StatelessWidget {
               _SettingsSection('自动缓存', child: CacheSettings(cache)),
             if (studio case final controller?)
               _SettingsSection('下载', child: _DownloadSection(controller)),
-            _SettingsSection(
-              '全屏样式',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (defaultTargetPlatform == TargetPlatform.android ||
-                      defaultTargetPlatform == TargetPlatform.iOS)
-                    const _SettingLabel('仅在手机横屏全屏播放时生效'),
-                  ModeSelector(
-                    FullVinylStyle.values.map((style) => style.label).toList(),
-                    model.fullVinyl.index,
-                    (index) => model.setFullVinyl(FullVinylStyle.values[index]),
-                  ),
-                ],
-              ),
-            ),
             if (studio case final controller?)
               _SettingsSection(
                 '音效',
@@ -161,10 +186,7 @@ class AppearancePage extends StatelessWidget {
               ),
             _CustomAppearance(model),
             if (studio case final controller?)
-              _SettingsSection(
-                '账号',
-                child: _AccountSection(controller),
-              ),
+              _SettingsSection('账号', child: _AccountSection(controller)),
             if (ReleaseScope.of(context) case final releases?)
               _SettingsSection(
                 '软件更新',
@@ -237,10 +259,7 @@ class AppearancePage extends StatelessWidget {
                   ],
                 ),
               ),
-            _SettingsSection(
-              '开源项目',
-              child: _GitHubProjectCard(studio: studio),
-            ),
+            _SettingsSection('开源项目', child: _GitHubProjectCard(studio: studio)),
           ],
         ),
       ),
@@ -390,10 +409,7 @@ class _AccountSectionState extends State<_AccountSection> {
                     key: const ValueKey('settings-account-manager'),
                     title: '账号管理',
                     detail: detail,
-                    leading: Icon(
-                      CupertinoIcons.person_2,
-                      color: colors.muted,
-                    ),
+                    leading: Icon(CupertinoIcons.person_2, color: colors.muted),
                     onTap: () async {
                       await Navigator.push(
                         context,
@@ -432,6 +448,42 @@ class _AccountSectionState extends State<_AccountSection> {
   }
 }
 
+class AdaptiveLyricOptions extends StatelessWidget {
+  const AdaptiveLyricOptions({
+    super.key,
+    required this.layout,
+    required this.tone,
+  });
+  final Widget layout, tone;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      Widget group(String name, Widget field) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [_SettingLabel(name), field],
+      );
+      final first = group('歌词布局', layout);
+      final second = group('全屏配色', tone);
+      if (box.maxWidth < 740 ||
+          MediaQuery.textScalerOf(context).scale(14) > 18) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [first, const SizedBox(height: 16), second],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 4, child: first),
+          const SizedBox(width: 24),
+          Expanded(flex: 3, child: second),
+        ],
+      );
+    },
+  );
+}
+
 class _SettingsSection extends StatelessWidget {
   const _SettingsSection(this.title, {required this.child});
   final String title;
@@ -444,17 +496,24 @@ class _SettingsSection extends StatelessWidget {
       child: Text(title, style: type(20, weight: FontWeight.w700)),
     );
     return Container(
+      margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: palette(context).rule)),
+        color: palette(context).surface
+            .withValues(alpha: palette(context).dark ? .72 : .78),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: palette(context).rule),
       ),
-      padding: const EdgeInsets.symmetric(vertical: 19),
+      padding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 540 ? 12 : 22,
+        vertical: 13,
+      ),
       child: LayoutBuilder(
         builder: (context, bounds) => bounds.maxWidth >= 900
             ? Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 280,
+                    width: 224,
                     child: Padding(
                       padding: const EdgeInsets.only(top: 5, right: 16),
                       child: heading,
@@ -993,11 +1052,7 @@ class _GitHubProjectCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(
-                    CupertinoIcons.doc_text,
-                    size: 14,
-                    color: colors.muted,
-                  ),
+                  Icon(CupertinoIcons.doc_text, size: 14, color: colors.muted),
                   const SizedBox(width: 6),
                   Text(
                     'README',
@@ -1081,11 +1136,7 @@ class _GitHubProjectCard extends StatelessWidget {
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                cards[0],
-                const SizedBox(height: 8),
-                cards[1],
-              ],
+              children: [cards[0], const SizedBox(height: 8), cards[1]],
             );
           },
         ),
@@ -1137,10 +1188,7 @@ class _ContributorCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: bgColor,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: borderColor,
-            width: isAuthor ? 1.35 : 1.0,
-          ),
+          border: Border.all(color: borderColor, width: isAuthor ? 1.35 : 1.0),
         ),
         child: Row(
           children: [
@@ -1240,11 +1288,7 @@ class _ContributorCard extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(
-              CupertinoIcons.chevron_right,
-              size: 14,
-              color: colors.muted,
-            ),
+            Icon(CupertinoIcons.chevron_right, size: 14, color: colors.muted),
           ],
         ),
       ),

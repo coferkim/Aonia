@@ -28,6 +28,7 @@ class RecentPlays extends StatefulWidget {
 }
 
 class _RecentPlaysState extends State<RecentPlays> {
+  final _entrance = TrackListEntrance();
   final selected = <String, HeardTrack>{};
   int revision = 0;
   bool editing = false, busy = false, counts = false, descending = true;
@@ -92,6 +93,7 @@ class _RecentPlaysState extends State<RecentPlays> {
       builder: (context, _) => SocialFeed<HeardTrack>(
         key: ValueKey((uid, revision)),
         bottom: widget.bottom,
+        trackEntrance: _entrance,
         load: (_, _) async => SocialPage(
           await studio.recentHistory.visible(
             uid,
@@ -101,17 +103,20 @@ class _RecentPlaysState extends State<RecentPlays> {
         identity: (row) => row.track.id,
         order: ordered,
         empty: widget.dates ? '暂无听歌足迹' : '还没有播放记录',
-        loading: const TrackListSkeleton(count: 8),
-        loadingMore: const TrackListSkeleton(count: 2),
+        loading: const TrackListSkeleton(count: 8, statistic: true),
+        loadingMore: const TrackListSkeleton(count: 2, statistic: true),
         header: Wrap(
           alignment: WrapAlignment.end,
-          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 2,
           runSpacing: 6,
           children: [
             Builder(
               builder: (button) => RoundTool(
                 key: const ValueKey('recent-sort'),
                 label: '最近播放排序',
+                color: palette(context).muted,
+                iconSize: 19,
                 icon: descending
                     ? CupertinoIcons.sort_down
                     : CupertinoIcons.sort_up,
@@ -134,13 +139,18 @@ class _RecentPlaysState extends State<RecentPlays> {
               ),
             ),
             if (editing)
-              ActionPill(
+              _HistoryTool(
                 '删除 (${selected.length})',
                 icon: CupertinoIcons.trash,
+                color: palette(context).error,
                 onTap: selected.isEmpty || busy ? null : remove,
               ),
-            ActionPill(
+            _HistoryTool(
               editing ? '取消' : '批量选择',
+              key: const ValueKey('recent-batch'),
+              color: editing
+                  ? palette(context).lyricInk
+                  : palette(context).muted,
               icon: editing
                   ? CupertinoIcons.xmark
                   : CupertinoIcons.checkmark_circle,
@@ -155,55 +165,40 @@ class _RecentPlaysState extends State<RecentPlays> {
         ),
         row: (row, rows) {
           final index = rows.indexOf(row), id = row.track.id;
-          Widget tile = TrackRow(
-            track: row.track,
-            order: index,
-            studio: studio,
-            playlist: [for (final item in rows) item.track],
-            onlineArt: true,
-            statistic: row.count != null
-                ? '${row.count} 次'
-                : row.deviceCount > 0
-                ? '本机 ${row.deviceCount} 次'
-                : '暂无次数',
-            removal: recentRemoval(
-              context,
-              studio,
-              uid,
-              row,
-              () => setState(() => revision++),
+          final checked = selected.containsKey(id);
+          final tile = TrackSelection(
+            editing: editing,
+            checked: checked,
+            title: row.track.title,
+            onSelect: busy
+                ? null
+                : () => setState(() {
+                    if (checked) {
+                      selected.remove(id);
+                    } else {
+                      selected[id] = row;
+                    }
+                  }),
+            child: TrackRow(
+              track: row.track,
+              order: index,
+              studio: studio,
+              playlist: [for (final item in rows) item.track],
+              onlineArt: true,
+              statistic: row.count != null
+                  ? '${row.count} 次'
+                  : row.deviceCount > 0
+                  ? '本机 ${row.deviceCount} 次'
+                  : '暂无次数',
+              removal: recentRemoval(
+                context,
+                studio,
+                uid,
+                row,
+                () => setState(() => revision++),
+              ),
             ),
           );
-          if (editing) {
-            final checked = selected.containsKey(id);
-            tile = SpringTap(
-              label: '选择 ${row.track.title}',
-              selected: checked,
-              hint: false,
-              onTap: busy
-                  ? null
-                  : () => setState(() {
-                      if (checked) {
-                        selected.remove(id);
-                      } else {
-                        selected[id] = row;
-                      }
-                    }),
-              child: Row(
-                children: [
-                  Icon(
-                    checked
-                        ? CupertinoIcons.checkmark_circle_fill
-                        : CupertinoIcons.circle,
-                    color: palette(context).accent,
-                  ),
-                  Expanded(
-                    child: ExcludeFocus(child: IgnorePointer(child: tile)),
-                  ),
-                ],
-              ),
-            );
-          }
           if (!widget.dates || counts) return tile;
           final date = socialDate(row.time);
           if (date.isEmpty ||
@@ -224,6 +219,63 @@ class _RecentPlaysState extends State<RecentPlays> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _HistoryTool extends StatelessWidget {
+  const _HistoryTool(
+    this.label, {
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = onTap == null
+        ? palette(context).muted.withValues(alpha: .6)
+        : color;
+    return SpringTap(
+      label: label,
+      onTap: onTap,
+      radius: 13,
+      hint: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              softSwap(
+                context,
+                millis: feedbackTime,
+                child: Icon(
+                  icon,
+                  key: ValueKey(icon),
+                  size: 17,
+                  color: foreground,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(13, color: foreground, weight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -47,8 +47,8 @@ class _FloatSpringState extends State<FloatSpring>
       motion.animateWith(
         SpringSimulation(
           SpringDescription.withDurationAndBounce(
-            duration: const Duration(milliseconds: 370),
-            bounce: .18,
+            duration: const Duration(milliseconds: 280),
+            bounce: .10,
           ),
           motion.value,
           widget.target,
@@ -89,8 +89,9 @@ class FloatingChrome extends StatelessWidget {
     required this.coverRight,
     required this.compact,
     required this.amount,
+    this.moving = false,
   });
-  final bool idle, playing, compact;
+  final bool idle, playing, compact, moving;
   final VoidCallback? previous, toggle, next;
   final VoidCallback dock, close, drag, resize;
   final Rect transport;
@@ -151,8 +152,8 @@ class FloatingChrome extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  right: compact ? 18 : 22,
-                  top: compact ? 7 : 10,
+                  right: 18,
+                  top: compact ? 7 : 8,
                   child: movement(
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -210,8 +211,8 @@ class FloatingChrome extends StatelessWidget {
                                 icon: playing
                                     ? CupertinoIcons.pause_fill
                                     : CupertinoIcons.play_fill,
-                                size: compact ? 32 : 36,
-                                iconSize: compact ? 15 : 16,
+                                size: compact ? 32 : 37,
+                                iconSize: compact ? 15 : 17,
                                 primary: true,
                                 onTap: toggle,
                               ),
@@ -233,46 +234,52 @@ class FloatingChrome extends StatelessWidget {
     );
   }
 
-  Widget _transportGlass(StudioPalette colors, double visible) => ClipRRect(
-    borderRadius: BorderRadius.circular(25),
-    child: BackdropFilter(
-      filter: colors.high
-          ? ui.ImageFilter.blur()
-          : ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-      child: Container(
-        key: const ValueKey('float-transport-glass'),
-        width: compact
-            ? 40 + (transport.width - 40) * amount.clamp(0.0, 1.0)
-            : 40 + 110 * amount.clamp(-.08, 1.08),
-        height: compact ? 22 + 16 * visible : 25 + 19 * visible,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(25),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              colors.surface.withValues(
-                alpha: colors.high ? 1 : (colors.dark ? .58 : .66),
-              ),
-              colors.surface.withValues(
-                alpha: colors.high ? 1 : (colors.dark ? .44 : .48),
-              ),
-            ],
-          ),
-          border: Border.all(
-            color: white.withValues(alpha: colors.dark ? .28 : .78),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xff161a21).withValues(alpha: .16 * visible),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
+  Widget _transportGlass(StudioPalette colors, double visible) {
+    final pill = Container(
+      key: const ValueKey('float-transport-glass'),
+      width: compact
+          ? 40 + (transport.width - 40) * amount.clamp(0.0, 1.0)
+          : 40 + 110 * amount.clamp(-.08, 1.08),
+      height: compact ? 22 + 16 * visible : 25 + 19 * visible,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(25),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            colors.surface.withValues(
+              alpha: colors.high ? 1 : (colors.dark ? .84 : .92),
+            ),
+            colors.surface.withValues(
+              alpha: colors.high ? 1 : (colors.dark ? .56 : .64),
             ),
           ],
         ),
+        border: Border.all(
+          color: colors.high
+              ? colors.ink
+              : white.withValues(alpha: colors.dark ? .16 : .68),
+          width: .75,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xff161a21).withValues(alpha: .11 * visible),
+            blurRadius: 9,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(25),
+      child: colors.high || moving
+          ? pill
+          : BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+              child: pill,
+            ),
+    );
+  }
 }
 
 class _HoverKey extends StatefulWidget {

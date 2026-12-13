@@ -3,6 +3,12 @@ import 'dart:async';
 import 'package:aonia/api/netease.dart';
 import 'package:aonia/features/service.dart';
 import 'package:aonia/features/social.dart';
+import 'package:aonia/studio/controller.dart';
+import 'package:aonia/ui/cloud_pages.dart';
+import 'package:aonia/ui/listening_shelves_page.dart';
+import 'package:aonia/ui/record_widgets.dart';
+import 'package:aonia/ui/playlist_page.dart';
+import 'package:aonia/ui/room_destination.dart';
 import 'package:aonia/ui/social_widgets.dart';
 import 'package:aonia/ui/design.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -307,6 +313,320 @@ void main() {
     expect(find.text('海风'), findsOneWidget);
     expect(flags, [true]);
   });
+
+  for (final dest in [RoomDestination.cloud, RoomDestination.recent]) {
+    for (final width in [390.0, 1440.0]) {
+      testWidgets('$dest at $width uses final row geometry on arrival', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 816);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final data = Completer<Json>();
+        final auth = Completer<Json>();
+        final backend = TestStudio()
+          ..featureCall = (endpoint, args) async => switch (endpoint) {
+            Endpoint.loginStatus => auth.future,
+            Endpoint.userCloud || Endpoint.recordRecentSong => data.future,
+            _ => throw StateError(endpoint.name),
+          };
+        final studio = StudioController(backend);
+        addTearDown(studio.dispose);
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: CupertinoPageScaffold(
+              child: ListeningShelvesPage(
+                studio: studio,
+                destination: dest,
+                onPlaylist: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        final bone = find.byType(SkeletonBone).first;
+        final initial = tester.getCenter(bone);
+        auth.complete(login(viewer));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getCenter(bone), initial);
+        final songs = [
+          for (var i = 1; i <= 12; i++) {'id': i, 'name': '歌曲 $i'},
+        ];
+        data.complete(
+          ok({
+            'data': dest == RoomDestination.cloud
+                ? [
+                    for (final song in songs)
+                      {'songId': song['id'], 'simpleSong': song},
+                  ]
+                : {
+                    'list': [
+                      for (final (i, song) in songs.indexed)
+                        {
+                          'playTime': 1700000000000 - i * 60000,
+                          'playCount': i + 1,
+                          'data': song,
+                        },
+                    ],
+                  },
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        List<Rect> rows() => [
+          for (var i = 0; i < 5; i++)
+            tester.getRect(find.byType(TrackRow).at(i)),
+        ];
+        final arrived = rows();
+        expect(arrived.first.center.dy, closeTo(initial.dy, 1));
+        if (dest == RoomDestination.recent) {
+          final sort = tester.getRect(keyed('recent-sort'));
+          final batch = tester.getRect(keyed('recent-batch'));
+          expect(batch.center.dy, sort.center.dy);
+          expect(batch.height, 44);
+          expect(
+            find.ancestor(
+              of: find.text('批量选择'),
+              matching: find.byType(ActionPill),
+            ),
+            findsNothing,
+          );
+        }
+        for (final ms in [16, 64, 78, 120]) {
+          await tester.pump(Duration(milliseconds: ms));
+          expect(rows(), arrived);
+          if (ms == 64) {
+            double opacity(int index) => tester
+                .widget<FadeTransition>(keyed('track-entrance-$index'))
+                .opacity
+                .value;
+            expect(opacity(0), greaterThan(opacity(2)));
+            expect(opacity(2), greaterThan(opacity(4)));
+          }
+          expect(find.byType(TrackListSkeleton), findsNothing);
+        }
+        if (dest == RoomDestination.recent) {
+          final cover = find.byType(RecordArt).first;
+          final artwork = tester.state(cover);
+          final firstTop = tester.getTopLeft(cover).dy;
+          for (var toggle = 0; toggle < 2; toggle++) {
+            await tester.tap(keyed('recent-batch'));
+            for (final ms in [0, 30, 90, 110]) {
+              await tester.pump(Duration(milliseconds: ms));
+              expect(tester.state(cover), same(artwork));
+              expect(tester.getTopLeft(cover).dy, firstTop);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets('scroll and remount never replay the first viewport', (
+    tester,
+  ) async {
+    final entrance = TrackListEntrance();
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Widget list() => CupertinoApp(
+      home: CustomScrollView(
+        controller: scroll,
+        slivers: [
+          entrance.sliver(
+            itemCount: 120,
+            itemBuilder: (_, index) =>
+                SizedBox(height: 68, child: Text('第 $index 行')),
+          ),
+        ],
+      ),
+    );
+    final first = keyed('track-entrance-0');
+    double opacity() => tester.widget<FadeTransition>(first).opacity.value;
+    await tester.pumpWidget(list());
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opacity(), inExclusiveRange(0, 1));
+    scroll.jumpTo(8);
+    await tester.pump();
+    expect(opacity(), 1);
+    scroll.jumpTo(1800);
+    await tester.pump();
+    expect(first, findsNothing);
+    scroll.jumpTo(0);
+    await tester.pump();
+    expect(opacity(), 1);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(list());
+    expect(find.text('第 0 行'), findsOneWidget);
+    expect(first, findsNothing);
+  });
+
+  testWidgets('reduced motion paints all rows immediately', (tester) async {
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: CustomScrollView(
+            slivers: [
+              TrackListEntrance().sliver(
+                itemCount: 10,
+                itemBuilder: (_, i) => SizedBox(height: 48, child: Text('$i')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('4'), findsOneWidget);
+    expect(keyed('track-entrance-0'), findsNothing);
+  });
+
+  testWidgets('playlist refresh preserves rows and completed entrance', (
+    tester,
+  ) async {
+    final refreshData = Completer<Json>();
+    var requests = 0;
+    final response = ok({
+      'playlist': {
+        'id': 86,
+        'name': '夜航',
+        'trackCount': fixtureRecords.length,
+        'creator': viewer,
+        'trackIds': [
+          for (final item in fixtureRecords) {'id': item['id']},
+        ],
+        'tracks': fixtureRecords,
+      },
+    });
+    final backend = TestStudio()
+      ..featureCall = (endpoint, _) async => switch (endpoint) {
+        Endpoint.loginStatus => login(viewer),
+        Endpoint.playlistDetail =>
+          requests++ == 0 ? response : refreshData.future,
+        _ => throw StateError(endpoint.name),
+      };
+    final studio = StudioController(backend);
+    addTearDown(studio.dispose);
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: SocialPlaylistPage(
+          studio: studio,
+          playlist: const SocialPlaylist('86', '夜航', null, 3),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final item = keyed('track-entrance-0');
+    final state = tester.element(item);
+    final bounds = tester.getRect(item);
+    final refresh = tester
+        .widget<GlassRefresh>(find.byType(GlassRefresh, skipOffstage: false))
+        .onRefresh();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 480));
+    expect(find.byType(TrackListSkeleton), findsNothing);
+    expect(tester.element(item), same(state));
+    expect(tester.getRect(item), bounds);
+    refreshData.complete(response);
+    await refresh;
+    await tester.pump();
+    expect(tester.element(item), same(state));
+    expect(tester.widget<FadeTransition>(item).opacity.value, 1);
+  });
+
+  for (final embedded in [false, true]) {
+    testWidgets('new page occupies only its rows with embedded=$embedded', (
+      tester,
+    ) async {
+      final page = Completer<SocialPage<String>>();
+      final feed = SocialFeed<String>(
+        sliver: embedded,
+        load: (offset, _) async =>
+            offset == 0 ? const SocialPage(['one'], next: 1) : page.future,
+        identity: (item) => item,
+        empty: '空',
+        loadingMore: const SizedBox(height: 192),
+        row: (item, _) => SizedBox(height: 44, child: Text(item)),
+      );
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: embedded ? CustomScrollView(slivers: [feed]) : feed,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加载更多'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      page.complete(const SocialPage(['one', 'two', 'three']));
+      await tester.pump();
+      await tester.pump();
+      for (final ms in [0, 80, 220]) {
+        await tester.pump(Duration(milliseconds: ms));
+        expect(
+          tester.getTopLeft(find.text('two')).dy,
+          tester.getBottomLeft(find.text('one')).dy,
+        );
+        expect(
+          tester.getTopLeft(find.text('three')).dy,
+          tester.getBottomLeft(find.text('two')).dy,
+        );
+      }
+    });
+  }
+
+  testWidgets(
+    'favorite refresh preserves the visible list during a delayed request',
+    (tester) async {
+      final data = Completer<Json>();
+      var requests = 0;
+      final backend = TestStudio()
+        ..featureCall = (endpoint, args) async => switch (endpoint) {
+          Endpoint.loginStatus => login(viewer),
+          Endpoint.likelist => ok({
+            'ids': [17],
+          }),
+          Endpoint.songDetail =>
+            requests++ == 0
+                ? ok({
+                    'songs': [
+                      {'id': 17, 'name': '旧名'},
+                    ],
+                  })
+                : data.future,
+          _ => throw StateError(endpoint.name),
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(child: CloudLikesPage(studio: studio)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final state = tester.element(find.byType(CustomScrollView));
+      final refresh = tester
+          .widget<GlassRefresh>(find.byType(GlassRefresh, skipOffstage: false))
+          .onRefresh();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.element(find.byType(CustomScrollView)), same(state));
+      expect(find.text('旧名'), findsOneWidget);
+      expect(find.byType(TrackListSkeleton), findsNothing);
+      data.complete(
+        ok({
+          'songs': [
+            {'id': 17, 'name': '新名'},
+          ],
+        }),
+      );
+      await refresh;
+      await tester.pumpAndSettle();
+      expect(find.text('新名'), findsOneWidget);
+    },
+  );
 
   testWidgets('retry after a failed refresh still works on an exhausted feed', (
     tester,

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -8,6 +7,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import '../features/social.dart';
 import 'design.dart';
 import 'social_widgets.dart';
+import 'tilt_surface.dart' show TiltSpring;
 
 class CoverLink extends StatefulWidget {
   const CoverLink({
@@ -31,7 +31,9 @@ class _CoverLinkState extends State<CoverLink> {
   bool hover = false;
   @override
   Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => hover = true),
+    onEnter: (event) {
+      if (event.kind == PointerDeviceKind.mouse) setState(() => hover = true);
+    },
     onExit: (_) => setState(() => hover = false),
     child: SpringTap(
       label: widget.title,
@@ -41,7 +43,7 @@ class _CoverLinkState extends State<CoverLink> {
       onTap: widget.onOpen,
       child: widget.layout(
         TweenAnimationBuilder<double>(
-          duration: motionTime(context, 220),
+          duration: motionTime(context, feedbackTime),
           curve: cleanEase,
           tween: Tween(end: hover && !quiet(context) ? 1 : 0),
           builder: (_, value, child) => Transform.rotate(
@@ -62,8 +64,12 @@ class ShelfTile extends StatefulWidget {
     required this.image,
     required this.onOpen,
     this.caption = '',
+    this.trackCount,
+    this.wrapArtwork,
   });
   final String name, caption;
+  final int? trackCount;
+  final Widget Function(BuildContext, Widget)? wrapArtwork;
   final String? image;
   final VoidCallback onOpen;
 
@@ -75,7 +81,7 @@ class _ShelfTileState extends State<ShelfTile>
     with SingleTickerProviderStateMixin {
   late final _sheen = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 680),
+    duration: const Duration(milliseconds: 390),
   );
   bool _hovered = false;
 
@@ -124,27 +130,31 @@ class _ShelfTileState extends State<ShelfTile>
           onEnter: (event) => _setHover(event, true),
           onExit: (event) => _setHover(event, false),
           child: SpringTap(
-            label: widget.name,
+            label: (widget.trackCount ?? 0) > 0
+                ? '${widget.name}，${widget.trackCount} 首'
+                : widget.name,
             hint: false,
             hoverTint: false,
             radius: radius,
             onTap: widget.onOpen,
             child: TweenAnimationBuilder<double>(
-              duration: motionTime(context, 220),
+              duration: motionTime(context, feedbackTime),
               curve: cleanEase,
               tween: Tween(end: _hovered && !reduced ? 1 : 0),
               builder: (_, lift, child) => Transform.scale(
-                scale: 1 + .042 * lift,
+                scale: 1 + .009 * lift,
                 transformHitTests: false,
                 child: child,
               ),
               child: AnimatedContainer(
                 key: const ValueKey('shelf-hover-card'),
-                duration: motionTime(context, 220),
+                duration: motionTime(context, feedbackTime),
                 curve: cleanEase,
                 decoration: BoxDecoration(
                   color: _hovered
-                      ? colors.surface.withValues(alpha: colors.dark ? .80 : .94)
+                      ? colors.surface.withValues(
+                          alpha: colors.dark ? .80 : .94,
+                        )
                       : colors.surface.withValues(alpha: 0),
                   borderRadius: cardRadius,
                   boxShadow: [
@@ -160,7 +170,7 @@ class _ShelfTileState extends State<ShelfTile>
                 foregroundDecoration: BoxDecoration(
                   borderRadius: cardRadius,
                   border: Border.all(
-                    width: 1.8,
+                    width: 1,
                     color: _hovered
                         ? borderColor
                         : borderColor.withValues(alpha: 0),
@@ -176,7 +186,7 @@ class _ShelfTileState extends State<ShelfTile>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             TweenAnimationBuilder<double>(
-                              duration: motionTime(context, 220),
+                              duration: motionTime(context, feedbackTime),
                               curve: cleanEase,
                               tween: Tween(end: _hovered && !reduced ? 1 : 0),
                               builder: (_, value, child) => Transform.scale(
@@ -184,11 +194,12 @@ class _ShelfTileState extends State<ShelfTile>
                                 transformHitTests: false,
                                 child: child,
                               ),
-                              child: SocialImage(
-                                widget.image,
-                                size: artEdge,
-                                person: false,
+                              child: _ShelfArtwork(
+                                image: widget.image,
+                                edge: artEdge,
                                 radius: tile.artRadius,
+                                trackCount: widget.trackCount,
+                                wrapArtwork: widget.wrapArtwork,
                               ),
                             ),
                             SizedBox(height: tile.titleGap),
@@ -220,7 +231,7 @@ class _ShelfTileState extends State<ShelfTile>
                             child: AnimatedOpacity(
                               key: const ValueKey('shelf-hover-sheen'),
                               opacity: showSheen ? 1 : 0,
-                              duration: motionTime(context, 160),
+                              duration: motionTime(context, feedbackTime),
                               curve: stateEase,
                               onEnd: () {
                                 if (!_hovered &&
@@ -240,8 +251,8 @@ class _ShelfTileState extends State<ShelfTile>
                                       progress,
                                     );
                                     final slide = -1.56 + sweep * 3.12;
-                                    final peak = colors.dark ? .26 : .54;
-                                    final edge = colors.dark ? .06 : .12;
+                                    final peak = colors.dark ? .16 : .27;
+                                    final edge = colors.dark ? .025 : .055;
                                     return DecoratedBox(
                                       key: const ValueKey(
                                         'shelf-hover-sheen-beam',
@@ -286,149 +297,203 @@ class _ShelfTileState extends State<ShelfTile>
   }
 }
 
-class _CoverGridCell extends StatefulWidget {
-  const _CoverGridCell({
-    super.key,
-    required this.pointer,
-    required this.child,
+class _ShelfArtwork extends StatelessWidget {
+  const _ShelfArtwork({
+    required this.image,
+    required this.edge,
+    required this.radius,
+    required this.trackCount,
+    required this.wrapArtwork,
   });
-  final ValueNotifier<Offset?> pointer;
+  final String? image;
+  final double edge, radius;
+  final int? trackCount;
+  final Widget Function(BuildContext, Widget)? wrapArtwork;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final count = trackCount ?? 0;
+    final artwork = SocialImage(
+      image,
+      size: edge,
+      person: false,
+      radius: radius,
+    );
+    final borderRadius = BorderRadius.circular(radius);
+    final step = edge < 140 ? 1.7 : 2.8;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (trackCount != null)
+          for (final i in [2, 1])
+            Positioned(
+              top: -i * step,
+              left: edge * .053 * i,
+              right: edge * .053 * i,
+              height: radius * 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: borderRadius,
+                  color: Color.lerp(
+                    colors.paper,
+                    colors.muted,
+                    i == 1 ? .34 : .18,
+                  ),
+                ),
+              ),
+            ),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: borderRadius,
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x130d111c),
+                blurRadius: 9,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: borderRadius,
+            border: Border.all(color: colors.rule, width: .75),
+          ),
+          child: wrapArtwork?.call(context, artwork) ?? artwork,
+        ),
+        if (count > 0 &&
+            edge >= 84 &&
+            edge >=
+                44 +
+                    MediaQuery.textScalerOf(context).scale(11) *
+                        count.toString().length)
+          Positioned(
+            bottom: 7,
+            right: 7,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: const Color(0xbe0b101a),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      CupertinoIcons.music_note_list,
+                      color: white,
+                      size: 12,
+                    ),
+                    const SizedBox(width: 4),
+                    Text('$count', style: mono(11, color: white), maxLines: 1),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CoverGridCell extends StatefulWidget {
+  const _CoverGridCell({super.key, required this.grid, required this.child});
+  final _CoverGridState grid;
   final Widget child;
 
   @override
   State<_CoverGridCell> createState() => _CoverGridCellState();
 }
 
-class _CoverGridCellState extends State<_CoverGridCell>
-    with SingleTickerProviderStateMixin {
+class _CoverGridCellState extends State<_CoverGridCell> {
   final _matrix = ValueNotifier<Matrix4>(Matrix4.identity());
-  Ticker? _ticker;
-  Duration _lastTick = Duration.zero;
-  double _rx = 0, _ry = 0, _sx = 0, _sy = 0;
-  double _targetRx = 0, _targetRy = 0, _targetSx = 0, _targetSy = 0;
+  final _x = TiltSpring(), _y = TiltSpring(), _lift = TiltSpring();
+  double _edge = 0;
+  bool _active = false;
 
   @override
   void initState() {
     super.initState();
-    widget.pointer.addListener(_updateTarget);
+    widget.grid._attach(this);
   }
 
   @override
   void didUpdateWidget(_CoverGridCell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pointer != widget.pointer) {
-      oldWidget.pointer.removeListener(_updateTarget);
-      widget.pointer.addListener(_updateTarget);
-      _updateTarget();
+    if (oldWidget.grid != widget.grid) {
+      oldWidget.grid._cells.remove(this);
+      widget.grid._attach(this);
     }
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _updateTarget();
+  void _reset() {
+    _active = false;
+    _x.reset();
+    _y.reset();
+    _lift.reset();
+    _matrix.value = Matrix4.identity();
   }
 
-  void _updateTarget() {
-    if (!mounted) return;
-    final reduced = quiet(context);
-    final cursor = reduced ? null : widget.pointer.value;
-    if (cursor == null) {
-      _targetRx = 0;
-      _targetRy = 0;
-      _targetSx = 0;
-      _targetSy = 0;
-    } else {
+  void _aim(Offset? cursor, double gap) {
+    double u = 0, v = 0, weight = 0;
+    if (cursor != null) {
+      // The outer box never moves. Use its layout coordinates for hit testing
+      // and force calculation so the transformed art cannot chase itself.
       final box = context.findRenderObject() as RenderBox?;
-      if (box != null && box.attached && box.hasSize) {
-        final center = box.localToGlobal(box.size.center(Offset.zero));
-        final radius = math.max(1.0, math.max(box.size.width, box.size.height) * .55);
-        final u = (cursor.dx - center.dx) / radius;
-        final v = (cursor.dy - center.dy) / radius;
+      if (box != null && box.attached && box.hasSize && !box.size.isEmpty) {
+        _edge = box.size.width;
+        final delta = cursor - box.localToGlobal(box.size.center(Offset.zero));
+        u = delta.dx / (box.size.width + gap);
+        v = delta.dy / (box.size.height + gap);
         final d2 = u * u + v * v;
-        if (d2 > 22) {
-          _targetRx = 0;
-          _targetRy = 0;
-          _targetSx = 0;
-          _targetSy = 0;
-        } else {
-          final falloff = math.exp(-.18 * d2);
-          final tx = u * falloff;
-          final ty = v * falloff;
-          _targetRy = -tx * .175;
-          _targetRx = ty * .175;
-          _targetSx = tx * 3.0;
-          _targetSy = ty * 3.0;
+        // Work in cell pitches so large titles and narrow grids have the same
+        // reach. The soft cutoff keeps even diagonal neighbors responsive.
+        if (d2 < 9) {
+          final rim = ((9 - d2) / 3).clamp(0.0, 1.0);
+          weight = math.exp(-.49 * d2) * rim * rim * (3 - 2 * rim);
         }
       }
     }
-    if (reduced) {
-      _stopTicking();
-      _rx = _ry = _sx = _sy = 0;
-      _publish();
-      return;
-    }
-    if ((_rx - _targetRx).abs() > .0004 ||
-        (_ry - _targetRy).abs() > .0004 ||
-        (_sx - _targetSx).abs() > .02 ||
-        (_sy - _targetSy).abs() > .02) {
-      _ensureTicking();
-    }
+    if (weight == 0 && !_active && _lift.value == 0) return;
+    _x.target = weight == 0 ? 0 : u * weight;
+    _y.target = weight == 0 ? 0 : v * weight;
+    _lift.target = weight;
+    _active = true;
   }
 
-  void _ensureTicking() {
-    _ticker ??= createTicker(_onTick);
-    if (!_ticker!.isActive) {
-      _lastTick = Duration.zero;
-      _ticker!.start();
+  bool _advance(double dt) {
+    if (!_active) return false;
+    final rate = 24 + _lift.target * 18;
+    final xMoving = _x.advance(dt, rate);
+    final yMoving = _y.advance(dt, rate);
+    final lifting = _lift.advance(dt, rate);
+    _active = xMoving || yMoving || lifting;
+    if (!_active && _lift.value == 0) {
+      _reset();
+      return false;
     }
-  }
-
-  void _stopTicking() {
-    if (_ticker?.isActive == true) _ticker!.stop();
-    _lastTick = Duration.zero;
-  }
-
-  void _publish() {
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, .0014)
-      ..translateByDouble(_sx, _sy, 0, 1)
-      ..rotateX(_rx)
-      ..rotateY(_ry);
-    _matrix.value = matrix;
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!mounted) {
-      _stopTicking();
-      return;
-    }
-    final dt = _lastTick == Duration.zero
-        ? 1 / 60
-        : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, .05);
-    _lastTick = elapsed;
-    final factor = 1 - math.exp(-dt * 18.0);
-    _rx += (_targetRx - _rx) * factor;
-    _ry += (_targetRy - _ry) * factor;
-    _sx += (_targetSx - _sx) * factor;
-    _sy += (_targetSy - _sy) * factor;
-    if ((_rx - _targetRx).abs() <= .0004 &&
-        (_ry - _targetRy).abs() <= .0004 &&
-        (_sx - _targetSx).abs() <= .02 &&
-        (_sy - _targetSy).abs() <= .02) {
-      _rx = _targetRx;
-      _ry = _targetRy;
-      _sx = _targetSx;
-      _sy = _targetSy;
-      _stopTicking();
-    }
-    _publish();
+    final x = _x.value, y = _y.value;
+    final lift = _lift.value;
+    final pull = math.min(12.0, _edge * .068);
+    final scale = 1 + lift * .033;
+    _matrix.value = Matrix4.identity()
+      ..translateByDouble(
+        x * pull,
+        y * pull * .86 - lift * math.min(10.0, _edge * .055),
+        0,
+        1,
+      )
+      ..setEntry(3, 2, .00155)
+      ..rotateX(y * .325)
+      ..rotateY(-x * .39)
+      ..rotateZ(x * .052)
+      ..scaleByDouble(scale, scale, 1, 1);
+    return _active;
   }
 
   @override
   void dispose() {
-    widget.pointer.removeListener(_updateTarget);
-    _ticker?.dispose();
+    widget.grid._cells.remove(this);
     _matrix.dispose();
     super.dispose();
   }
@@ -457,34 +522,77 @@ class CoverGrid extends StatefulWidget {
   State<CoverGrid> createState() => _CoverGridState();
 }
 
-class _CoverGridState extends State<CoverGrid> {
-  final _pointer = ValueNotifier<Offset?>(null);
-  int _activeRows = 0;
+class _CoverGridState extends State<CoverGrid>
+    with SingleTickerProviderStateMixin {
+  final _cells = <_CoverGridCellState>{};
+  late final Ticker _ticker = createTicker(_frame);
+  Duration? _lastTick;
+  Offset? _cursor;
+  bool _dirty = false, _reduced = false;
+  double _gap = 0;
+  int? _activeRow;
 
-  void _enterRow(PointerEvent event) {
-    if (event.kind != PointerDeviceKind.mouse) return;
-    _activeRows++;
-    _pointer.value = event.position;
+  void _attach(_CoverGridCellState cell) {
+    _cells.add(cell);
+    if (_cursor != null) _schedule();
   }
 
-  void _hoverRow(PointerEvent event) {
-    if (event.kind != PointerDeviceKind.mouse) return;
-    if (_activeRows == 0) _activeRows = 1;
-    _pointer.value = event.position;
-  }
-
-  void _exitRow() {
-    _activeRows = math.max(0, _activeRows - 1);
-    if (_activeRows == 0) {
-      scheduleMicrotask(() {
-        if (mounted && _activeRows == 0) _pointer.value = null;
-      });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = quiet(context);
+    if (_reduced) {
+      _ticker.stop();
+      _cursor = null;
+      _activeRow = null;
+      for (final cell in _cells) {
+        cell._reset();
+      }
     }
+  }
+
+  // Coalesce high-rate pointer samples and scroll notifications into one
+  // geometry pass per rendered frame. At rest there is no scheduled ticker.
+  void _schedule() {
+    _dirty = true;
+    if (!_ticker.isActive) {
+      _lastTick = null;
+      _ticker.start();
+    }
+  }
+
+  void _frame(Duration elapsed) {
+    final dt = _lastTick == null
+        ? 1 / 120
+        : (elapsed - _lastTick!).inMicroseconds / 1e6;
+    _lastTick = elapsed;
+    var moving = false;
+    for (final cell in _cells) {
+      if (_dirty) cell._aim(_cursor, _gap);
+      if (cell._advance(dt)) moving = true;
+    }
+    _dirty = false;
+    if (!moving) _ticker.stop();
+  }
+
+  void _follow(PointerEvent event, int row) {
+    if (_reduced || event.kind != PointerDeviceKind.mouse) return;
+    _activeRow = row;
+    if (_cursor == event.position) return;
+    _cursor = event.position;
+    _schedule();
+  }
+
+  void _exit(PointerEvent event, int row) {
+    if (event.kind != PointerDeviceKind.mouse || _activeRow != row) return;
+    _activeRow = null;
+    _cursor = null;
+    _schedule();
   }
 
   @override
   void dispose() {
-    _pointer.dispose();
+    _ticker.dispose();
     super.dispose();
   }
 
@@ -495,16 +603,16 @@ class _CoverGridState extends State<CoverGrid> {
         bounds.crossAxisExtent,
         MediaQuery.textScalerOf(context),
       );
+      _gap = gap;
+      if (_cursor != null) _schedule();
       return SliverList.builder(
         itemCount: (widget.count + columns - 1) ~/ columns,
         itemBuilder: (context, row) => MouseRegion(
           opaque: false,
           hitTestBehavior: HitTestBehavior.translucent,
-          onEnter: _enterRow,
-          onHover: _hoverRow,
-          onExit: (event) {
-            if (event.kind == PointerDeviceKind.mouse) _exitRow();
-          },
+          onEnter: (event) => _follow(event, row),
+          onHover: (event) => _follow(event, row),
+          onExit: (event) => _exit(event, row),
           child: Padding(
             padding: EdgeInsets.only(bottom: gap),
             child: Row(
@@ -516,7 +624,7 @@ class _CoverGridState extends State<CoverGrid> {
                     child: row * columns + column < widget.count
                         ? _CoverGridCell(
                             key: ValueKey('cover-cell-$row-$column'),
-                            pointer: _pointer,
+                            grid: this,
                             child: widget.item(context, row * columns + column),
                           )
                         : const SizedBox.shrink(),

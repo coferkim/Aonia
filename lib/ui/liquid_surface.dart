@@ -21,7 +21,45 @@ class LiquidSurface extends StatefulWidget {
     this.movement,
     this.windowFrame = false,
     this.windowArtwork,
-  });
+  }) : opaque = false,
+       expansion = null;
+
+  /// Compact player glass and its expansion into the solid record sleeve.
+  /// Only the stationary dock samples the route for refraction.
+  const LiquidSurface.player({
+    super.key,
+    required this.radius,
+    required this.child,
+    this.scene,
+    this.expansion = 0,
+  }) : opaque = false,
+       panel = false,
+       density = .59,
+       diffusion = 5,
+       elevation = 1,
+       windowFrame = false,
+       windowArtwork = null,
+       movement = null;
+
+  final double? expansion;
+
+  /// An opaque player never samples the list or inherits the glass setting.
+  const LiquidSurface.opaque({
+    super.key,
+    required this.child,
+    required this.radius,
+    this.panel = false,
+  }) : opaque = true,
+       expansion = null,
+       density = 1,
+       diffusion = 0,
+       scene = null,
+       elevation = 1,
+       windowFrame = false,
+       windowArtwork = null,
+       movement = null;
+
+  final bool opaque;
   final Widget child;
   final double radius, density, diffusion;
   final WaterSceneLink? scene;
@@ -30,6 +68,59 @@ class LiquidSurface extends StatefulWidget {
   final Listenable? movement;
   final bool windowFrame;
   final ImageProvider? windowArtwork;
+
+  /// Keep the base and its two shadows identical through the entire morph,
+  /// including the first and last frame when the sheet takes over painting.
+  static BoxDecoration playerFinish(
+    StudioPalette colors,
+    double radius,
+    double expansion,
+  ) {
+    final dark = colors.dark;
+    final base = colors.surface;
+    final tint = colors.accent;
+    final shade = dark ? const Color(0xff04050b) : const Color(0xff1d293e);
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      color: base,
+      gradient: colors.high
+          ? null
+          : LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.lerp(base, tint, dark ? .094 : .052)!,
+                Color.lerp(base, white, dark ? .035 : 0)!,
+                Color.lerp(base, colors.paper, dark ? .15 : .32)!,
+                Color.lerp(base, tint, dark ? .038 : .022)!,
+              ],
+              stops: const [0, .34, .68, 1],
+            ),
+      border: Border.all(
+        color: colors.high
+            ? colors.ink
+            : colors.ink.withValues(alpha: dark ? .145 : .09),
+        width: colors.high ? 1.5 : .85,
+      ),
+      boxShadow: colors.high
+          ? null
+          : [
+              BoxShadow(
+                color: shade.withValues(alpha: dark ? .39 : .135),
+                offset: Offset(0, 7 + 7 * expansion),
+                blurRadius: 24 + 18 * expansion,
+                spreadRadius: -4,
+              ),
+              BoxShadow(
+                color: shade.withValues(alpha: dark ? .22 : .075),
+                offset: const Offset(0, 2),
+                blurRadius: 6,
+                spreadRadius: -1,
+              ),
+            ],
+    );
+  }
+
   @override
   State<LiquidSurface> createState() => _LiquidSurfaceState();
 }
@@ -151,6 +242,122 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
   Widget build(BuildContext context) {
     final colors = palette(context),
         corners = BorderRadius.circular(widget.radius);
+    final opening = widget.expansion;
+    if (opening != null && !colors.high) {
+      final depth = AppearanceScope.of(context)?.finish.densityOffset ?? 0;
+      final density = (widget.density + depth + (colors.dark ? .06 : 0)).clamp(
+        .40,
+        .86,
+      );
+      final opacity = const Interval(
+        0,
+        .62,
+        curve: Curves.easeOut,
+      ).transform(opening);
+      final fill = colors.surface.withValues(alpha: density);
+      final glass = BoxDecoration(
+        borderRadius: corners,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(
+              white.withValues(alpha: colors.dark ? .14 : .46),
+              fill,
+            ),
+            Color.alphaBlend(colors.accent.withValues(alpha: .035), fill),
+            fill,
+            Color.alphaBlend(
+              colors.accent.withValues(alpha: colors.dark ? .08 : .055),
+              fill,
+            ),
+            Color.alphaBlend(
+              white.withValues(alpha: colors.dark ? .105 : .39),
+              fill,
+            ),
+          ],
+          stops: const [0, .14, .37, .84, 1],
+        ),
+      );
+      final finish = LiquidSurface.playerFinish(colors, widget.radius, opening);
+      return CustomPaint(
+        key: target,
+        // Match the panel shadow before its aperture opens, including
+        // spread, blur and vertical offset. The dock keeps the lighter cast.
+        painter: opacity == 1
+            ? null
+            : _CastShadow(
+                widget.radius,
+                colors.dark,
+                1 + .42 * opening,
+                1 - opacity,
+              ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: corners,
+            boxShadow: BoxShadow.lerpList(null, finish.boxShadow, opacity),
+          ),
+          child: ClipRRect(
+            borderRadius: corners,
+            child: Stack(
+              children: [
+                if (opacity < 1)
+                  Positioned.fill(
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(
+                        sigmaX: widget.diffusion,
+                        sigmaY: widget.diffusion,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                Positioned.fill(child: DecoratedBox(decoration: glass)),
+                if (opacity < 1)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _OpticalEdge(
+                          pixels,
+                          shader,
+                          widget.radius,
+                          colors,
+                          false,
+                          false,
+                        ),
+                        foregroundPainter: _PlayerBevel(
+                          colors.dark,
+                          widget.radius,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (opacity > 0)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: opacity,
+                      child: DecoratedBox(
+                        decoration: finish.copyWith(boxShadow: const []),
+                      ),
+                    ),
+                  ),
+                widget.child,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (widget.opaque || opening != null) {
+      return DecoratedBox(
+        decoration: LiquidSurface.playerFinish(
+          colors,
+          widget.radius,
+          opening ?? (widget.panel ? 1 : 0),
+        ),
+        child: ClipRRect(borderRadius: corners, child: widget.child),
+      );
+    }
     final offset = AppearanceScope.of(context)?.finish.densityOffset ?? 0;
     final fill = colors.surface.withValues(
       alpha: high
@@ -232,8 +439,8 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
 }
 
 class _CastShadow extends CustomPainter {
-  const _CastShadow(this.radius, this.dark, this.elevation);
-  final double radius, elevation;
+  const _CastShadow(this.radius, this.dark, this.elevation, [this.opacity = 1]);
+  final double radius, elevation, opacity;
   final bool dark;
   @override
   void paint(Canvas canvas, Size size) {
@@ -255,14 +462,14 @@ class _CastShadow extends CustomPainter {
       shape.shift(Offset(0, 4 * elevation)),
       Paint()
         ..color = const Color(0xff242734)
-            .withValues(alpha: (dark ? .30 : .14) * elevation)
+            .withValues(alpha: (dark ? .30 : .14) * elevation * opacity)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5 + 6 * elevation),
     );
     canvas.drawRRect(
       shape.shift(Offset(0, elevation)),
       Paint()
         ..color = const Color(0xff20252f)
-            .withValues(alpha: (dark ? .13 : .055) * elevation)
+            .withValues(alpha: (dark ? .13 : .055) * elevation * opacity)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
     );
     canvas.restore();
@@ -270,7 +477,10 @@ class _CastShadow extends CustomPainter {
 
   @override
   bool shouldRepaint(_CastShadow old) =>
-      old.radius != radius || dark != old.dark || old.elevation != elevation;
+      old.radius != radius ||
+      dark != old.dark ||
+      old.elevation != elevation ||
+      old.opacity != opacity;
 }
 
 class _OpticalEdge extends CustomPainter {
@@ -328,7 +538,15 @@ class _OpticalEdge extends CustomPainter {
       final band = Path()
         ..fillType = PathFillType.evenOdd
         ..addRRect(shape)
-        ..addRRect(shape.deflate(windowFrame ? 22 : panel ? 14 : 9));
+        ..addRRect(
+          shape.deflate(
+            windowFrame
+                ? 22
+                : panel
+                ? 14
+                : 9,
+          ),
+        );
       canvas.drawPath(band, Paint()..shader = program);
     }
     if (windowFrame) return;
@@ -362,4 +580,52 @@ class _OpticalEdge extends CustomPainter {
       old.colors.high != colors.high ||
       old.panel != panel ||
       old.windowFrame != windowFrame;
+}
+
+/// A fine double reflection follows the capsule rather than a flat border.
+/// Cover art is sampled separately by the optical edge below this layer.
+class _PlayerBevel extends CustomPainter {
+  const _PlayerBevel(this.dark, this.radius);
+  final double radius;
+  final bool dark;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide < 8) return;
+    final rect = Offset.zero & size;
+    final lens = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(math.min(radius, size.shortestSide / 2)),
+    );
+    final light = white.withValues(alpha: dark ? .36 : .88);
+    final glint = white.withValues(alpha: dark ? .07 : .23);
+    final shade = const Color(0xff132135).withValues(alpha: dark ? .19 : .12);
+    canvas.drawRRect(
+      lens.deflate(1.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.15
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [light, glint, shade, glint, light],
+          stops: const [0, .26, .56, .73, 1],
+        ).createShader(rect),
+    );
+    canvas.drawRRect(
+      lens.deflate(3.4),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.8
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [glint, clear, clear, glint],
+          stops: const [0, .16, .8, 1],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PlayerBevel oldDelegate) =>
+      oldDelegate.dark != dark || oldDelegate.radius != radius;
 }

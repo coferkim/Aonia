@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:typed_data';
+import 'dart:ui' show ImageFilter, PointMode;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart'
     show
         PaintingContext,
@@ -14,16 +16,27 @@ import 'package:flutter/rendering.dart'
 
 import '../studio/controller.dart';
 import '../studio/lyrics.dart';
+import '../studio/track.dart' show clockText;
+import 'appearance.dart';
 import 'design.dart';
+import 'lyric_artwork.dart';
 import 'player_ambience.dart';
+import 'record_widgets.dart';
 
 part 'lyric_scroll.dart';
+part 'focus_lyrics.dart';
+part 'kinetic_lyrics.dart';
+part 'orbit_mesh.dart';
 
 enum LyricDensity {
   standard(28, 1.4, 10),
   compact(23, 1.22, 6),
+  floating(22, 1.42, 12),
   landscape(26, 1.3, 10.5),
-  spacious(35, 1.4, 20);
+  spacious(36, 1.36, 16),
+  focus(52, 1.32, 0),
+  orbit(48, 1.3, 0),
+  chat(24, 1.3, 0);
 
   const LyricDensity(this.fontSize, this.leading, this.padding);
   final double fontSize, leading, padding;
@@ -171,9 +184,12 @@ class _LyricViewState extends State<LyricView> {
   @override
   void initState() {
     super.initState();
-    widget.studio.timeline.addListener(sync);
+    widget.studio.lyricTimeline.addListener(sync);
     widget.studio.addListener(sync);
-    active = activeLyric(widget.lines, widget.studio.timeline.value.position);
+    active = activeLyric(
+      widget.lines,
+      widget.studio.lyricTimeline.value.position,
+    );
     playing = widget.studio.playing;
     showTranslation = widget.studio.lyricTranslation;
   }
@@ -181,7 +197,7 @@ class _LyricViewState extends State<LyricView> {
   void sync() {
     final next = activeLyric(
       widget.lines,
-      widget.studio.timeline.value.position,
+      widget.studio.lyricTimeline.value.position,
     );
     final nowPlaying = widget.studio.playing;
     final nowTranslate = widget.studio.lyricTranslation;
@@ -200,34 +216,106 @@ class _LyricViewState extends State<LyricView> {
   void didUpdateWidget(LyricView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.studio != oldWidget.studio) {
-      oldWidget.studio.timeline.removeListener(sync);
+      oldWidget.studio.lyricTimeline.removeListener(sync);
       oldWidget.studio.removeListener(sync);
-      widget.studio.timeline.addListener(sync);
+      widget.studio.lyricTimeline.addListener(sync);
       widget.studio.addListener(sync);
     }
-    active = activeLyric(widget.lines, widget.studio.timeline.value.position);
+    active = activeLyric(
+      widget.lines,
+      widget.studio.lyricTimeline.value.position,
+    );
     playing = widget.studio.playing;
     showTranslation = widget.studio.lyricTranslation;
   }
 
   @override
   void dispose() {
-    widget.studio.timeline.removeListener(sync);
+    widget.studio.lyricTimeline.removeListener(sync);
     widget.studio.removeListener(sync);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SyncedLyrics(
-    lines: widget.lines,
-    active: active,
-    textHitOnly: widget.textHitOnly,
-    density: widget.density,
-    centered: widget.centered,
-    playing: playing,
-    showTranslation: showTranslation,
-    onSeek: (index) => widget.studio.seek(widget.lines[index].time!),
-  );
+  Widget build(BuildContext context) {
+    final theatre =
+        widget.density == LyricDensity.chat ||
+        widget.density == LyricDensity.orbit;
+    if ((theatre || widget.density == LyricDensity.focus) &&
+        widget.lines.isNotEmpty &&
+        widget.lines.first.time != null) {
+      final index = active;
+      final track = widget.studio.current;
+      final c = palette(context);
+      final Widget content;
+      if (index < 0 && !theatre) {
+        content = Center(
+          key: const ValueKey('lyric-intro'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    track?.title ?? '前奏',
+                    style: type(48, weight: FontWeight.w600, color: c.ink),
+                  ),
+                  if (track != null) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      track.credit,
+                      style: type(
+                        19,
+                        color: c.ink.withValues(alpha: c.high ? 1 : .72),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      } else if (theatre) {
+        content = _KineticLyrics(
+          studio: widget.studio,
+          lines: widget.lines,
+          index: math.max(index, 0),
+          intro: index < 0,
+          chat: widget.density == LyricDensity.chat,
+          showTranslation: showTranslation,
+        );
+      } else {
+        content = _FocusLyrics(
+          line: widget.lines[index],
+          index: index,
+          studio: widget.studio,
+          showTranslation: showTranslation,
+        );
+      }
+      return softSwap(
+        context,
+        child: content,
+        millis: 235,
+        expand: true,
+        lift: true,
+      );
+    }
+    return SyncedLyrics(
+      studio: widget.studio,
+      lines: widget.lines,
+      active: active,
+      textHitOnly: widget.textHitOnly,
+      density: theatre || widget.density == LyricDensity.focus
+          ? LyricDensity.standard
+          : widget.density,
+      centered: widget.centered,
+      playing: playing,
+      showTranslation: showTranslation,
+      onSeek: (index) => widget.studio.seekLyric(widget.lines[index].time!),
+    );
+  }
 }
 
 class SyncedLyrics extends StatefulWidget {
@@ -236,6 +324,7 @@ class SyncedLyrics extends StatefulWidget {
     required this.lines,
     required this.active,
     this.onSeek,
+    this.studio,
     this.density = LyricDensity.standard,
     this.textHitOnly = false,
     this.centered = false,
@@ -245,6 +334,7 @@ class SyncedLyrics extends StatefulWidget {
   final List<LyricLine> lines;
   final int active;
   final ValueChanged<int>? onSeek;
+  final StudioController? studio;
   final LyricDensity density;
   final bool textHitOnly, centered, playing, showTranslation;
   @override
@@ -324,7 +414,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
   Widget build(BuildContext context) {
     final colors = palette(context);
     final density = widget.density;
-    final compact = density == LyricDensity.compact;
+    final compact =
+        density == LyricDensity.compact || density == LyricDensity.floating;
     final bilingual =
         widget.showTranslation && hasChineseTranslation(widget.lines);
     final emphasisInk = Color.lerp(
@@ -360,16 +451,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
         .merge(boldText ? const TextStyle(fontWeight: FontWeight.bold) : null);
     final translationFontSize = (density.fontSize * 0.62).roundToDouble();
     final translationStyle = defaults.style
-        .merge(
-          type(
-            translationFontSize,
-            height: 1.35,
-            weight: FontWeight.w500,
-          ),
-        )
-        .merge(
-          boldText ? const TextStyle(fontWeight: FontWeight.w600) : null,
-        );
+        .merge(type(translationFontSize, height: 1.35, weight: FontWeight.w500))
+        .merge(boldText ? const TextStyle(fontWeight: FontWeight.w600) : null);
     final translationGap = compact
         ? 3.5
         : density == LyricDensity.spacious
@@ -383,7 +466,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     final textHeightBehavior =
         defaults.textHeightBehavior ??
         DefaultTextHeightBehavior.maybeOf(context);
-    scroll.reduceMotion = quiet(context);
+    final reduced = quiet(context);
+    scroll.reduceMotion = reduced;
     return LayoutBuilder(
       builder: (context, box) {
         final width = math.max(1.0, box.maxWidth - 2 * (inset + textInset));
@@ -430,7 +514,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
           childrenDelegate: _ScoreRows(map, (context, index) {
             final line = widget.lines[index];
             final selected = widget.active == index;
-            final distance = colors.high || browsing || widget.active < 0
+            final distance =
+                colors.high || reduced || browsing || widget.active < 0
                 ? 0.0
                 : (widget.active - index).abs().clamp(0, 5).toDouble();
             final canSeek = line.time != null && widget.onSeek != null;
@@ -439,27 +524,30 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
             }
 
             final translation = bilingual ? line.translation : null;
-            final align =
-                widget.centered ? TextAlign.center : TextAlign.start;
-            final lineBlock = translation == null || translation.isEmpty
-                ? Text(
+            final align = widget.centered ? TextAlign.center : TextAlign.start;
+            final title =
+                selected &&
+                    !browsing &&
+                    line.words.isNotEmpty &&
+                    widget.studio != null &&
+                    !colors.high &&
+                    !reduced
+                ? _TimedWords(line: line, studio: widget.studio!, align: align)
+                : Text(
                     line.text,
                     maxLines: null,
                     softWrap: true,
                     textAlign: align,
-                  )
+                  );
+            final lineBlock = translation == null || translation.isEmpty
+                ? title
                 : Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: widget.centered
                         ? CrossAxisAlignment.center
                         : CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        line.text,
-                        maxLines: null,
-                        softWrap: true,
-                        textAlign: align,
-                      ),
+                      title,
                       SizedBox(height: translationGap),
                       AnimatedDefaultTextStyle(
                         duration: motionTime(context, 220),
@@ -487,12 +575,12 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
             final words = TweenAnimationBuilder<double>(
               tween: Tween(end: distance),
               curve: cleanEase,
-              duration: motionTime(context, 350),
+              duration: motionTime(context, 275),
               builder: (_, depth, child) {
-                final defocus = math.max(0.0, depth - .70);
-                final sigma = defocus * defocus * (compact ? .23 : .33);
+                final defocus = math.max(0.0, depth - 1.75);
+                final sigma = defocus * defocus * (compact ? .11 : .16);
                 return Opacity(
-                  opacity: 1 - .93 * (depth / 5),
+                  opacity: 1 - .93 * math.pow(depth / 5, 1.45),
                   child: ImageFiltered(
                     enabled: sigma > .01,
                     imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
@@ -513,16 +601,16 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                 tween: Tween(end: selected ? 1 : 0),
                 builder: (context, emphasis, child) => Transform.translate(
                   offset: Offset(
-                    (widget.centered
+                    (widget.centered || reduced
                             ? 0
                             : compact
                             ? 4
-                            : 11) *
+                            : 8) *
                         (1 - emphasis),
                     0,
                   ),
                   child: Transform.scale(
-                    scale: .82 + .18 * emphasis,
+                    scale: reduced ? 1 : .89 + .11 * emphasis,
                     alignment: widget.centered
                         ? Alignment.center
                         : Alignment.centerLeft,

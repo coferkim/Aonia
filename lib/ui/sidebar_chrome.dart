@@ -15,11 +15,25 @@ class SidebarPlate extends StatelessWidget {
     final colors = palette(context);
     return LiquidSurface(
       scene: scene,
-      radius: 28,
+      radius: 23,
       diffusion: 10,
-      density: colors.dark ? .52 : .29,
-      elevation: .55,
-      child: const SizedBox.expand(),
+      density: colors.dark ? .55 : .54,
+      elevation: .26,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              colors.accent.withValues(alpha: colors.high ? 0 : .054),
+              clear,
+              colors.ink.withValues(alpha: colors.high ? 0 : .014),
+            ],
+            stops: const [0, .41, 1],
+          ),
+        ),
+        child: const SizedBox.expand(),
+      ),
     );
   }
 }
@@ -89,7 +103,7 @@ class SidebarAccount extends StatelessWidget {
                         name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: type(14, weight: FontWeight.w700),
+                        style: type(15, weight: FontWeight.w700),
                       ),
                       Text(
                         user == null ? '点击登录' : '个人主页',

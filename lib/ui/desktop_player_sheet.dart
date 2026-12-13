@@ -29,7 +29,9 @@ class _DesktopPlayerSheet extends StatelessWidget {
       final headerHeight = height < 330 ? 64.0 : 75.0;
       final railHeight = 112 + MediaQuery.textScalerOf(context).scale(14);
       final scaler = MediaQuery.textScalerOf(context);
-      final titleHeight = scaler.scale(22) * 1.25;
+      // RenderParagraph rounds its single-line metrics up to whole pixels.
+      // Even a half-pixel shortfall makes TextOverflow.fade mask the baseline.
+      final titleHeight = (scaler.scale(22) * 1.25).ceilToDouble() + 1;
       final bylineHeight = math.max(
         scaler.scale(13) * 1.25 + 8,
         idle ? 28.0 : 44.0,

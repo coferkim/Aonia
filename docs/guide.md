@@ -1,6 +1,6 @@
 # Aonia 使用与构建指南
 
-Aonia 是一个适用于 Android、Windows、Linux 和 macOS 的第三方网易云音乐客户端。打开即显示在线推荐；没有本地曲库、导入入口或内置试听曲。窄屏用底部液态玻璃导航，宽屏时同一条导航向左上变形成侧栏，主内容随之右移。两种布局都支持拖动、悬浮、键盘和减少动态效果。
+Aonia 是一个适用于 Android、Windows、Linux 和 macOS 的第三方网易云音乐客户端。打开即可浏览在线推荐，也可在「本地音乐」中导入歌曲、整理曲库，并批量补全封面与歌词。窄屏用底部液态玻璃导航，宽屏时同一条导航向左上变形成侧栏，主内容随之右移。两种布局都支持拖动、悬浮、键盘和减少动态效果。
 
 ## 安装
 
@@ -9,7 +9,7 @@ Aonia 是一个适用于 Android、Windows、Linux 和 macOS 的第三方网易�
 | 平台 | 文件 | 使用方式 |
 | --- | --- | --- |
 | Android | `Aonia-Android.apk`（通用）、`Aonia-Android-arm64-v8a.apk`（ARM64 / 64 位 ARMv8）、`Aonia-Android-armeabi-v7a.apk`（32 位 ARMv7） | 不确定架构时选通用包。若系统询问，只给用于打开这个文件的应用「安装未知应用」权限。 |
-| Windows | `Aonia-Windows-x64.zip`（AMD64）、`Aonia-Windows-arm64.zip` | 解压整个目录后运行 `aonia.exe`，请保留同目录的 DLL 和 `data/`。 |
+| Windows | `Aonia-Windows-x64.zip`（AMD64）、`Aonia-Windows-arm64.zip` | 也可选择相同架构的 Setup.exe 或 MSI 安装包。使用 ZIP 时，解压整个目录后运行 `aonia.exe`，请保留同目录的 DLL 和 `data/`。 |
 | Linux | `Aonia-Linux-{amd64,arm64}.deb`、`Aonia-Linux-{amd64,arm64}.tar.gz` | Ubuntu 22.04 及兼容的 Debian 系发行版可用 `sudo apt install ./下载的文件.deb`。其他发行版解压后运行 `aonia/aonia`，需要兼容的 glibc、GTK 3 和 GStreamer 运行时及音频解码插件。 |
 | macOS | `Aonia-macOS-universal.zip` | 解压后将 `aonia.app` 移到「应用程序」。同时支持 Intel 和 Apple Silicon；未获 Apple 公证，首次打开可能被 Gatekeeper 拦截。 |
 
@@ -23,7 +23,7 @@ Linux 和 macOS 的内置更新目前仅检查版本，下载安装需手动完�
 - **听歌时长**：本人主页请求上游的 [`/listen/data/total`](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/blob/main/module/listen_data_total.js)，将 `data.totalDuration` 的秒数换算为小时，例如 5,400 秒显示为 1.5 小时。接口可能要求会员或额外权限；没有统计或请求被拒时不会把它算成零，也不使用歌曲数估算。
 - **私信**：聊天框的音符按钮可附上歌曲；右键歌曲或打开播放器的「更多」，也可以分享给最近的私信联系人或关注的人。聊天里的歌曲点一下即可播放。
 - **一起听（实验）**：默认关闭。点私信旁的耳机按钮或在设置中开启后，可创建房间或用邀请链接加入。房间同步曲目、播放／暂停和进度，并固定为 1 倍速；效果仍受网络和双方曲目权限影响。房间不收发消息。
-- **听歌识曲**：在搜索页打开，最多采集 15 秒设备正在播放的音乐，提前匹配成功即停止采集。不会使用麦克风或保存录音。Windows 使用默认播放设备，需要 Edge WebView2。Android 10 及以上需要系统播放捕获授权；不会录屏，禁止捕获的应用不能识别。
+- **听歌识曲**：可选择「设备播放」或「麦克风·哼唱」。设备播放模式采集系统音频，麦克风模式需授权使用麦克风。Windows 使用默认播放设备，需要 Edge WebView2。Android 10 及以上使用设备播放模式需要系统播放捕获授权；不会录屏，禁止捕获的应用不能识别。
 - **歌词**：滑动时歌词逐渐变清晰，播放换句不会打断浏览。松手且滚动停下两秒后，自动回到当下唱的那一句；也可以点定位按钮立即返回。
 - **桌面侧栏**：点头像进入主页。侧栏依次是推荐、个人心动、排行榜、最近播放、我的音乐云盘。搜索、私信与朋友圈在顶部工具区。
 - **歌单**：在侧栏或个人主页搜索、排序歌单。打开歌单可按歌名、歌手或专辑筛选曲目。点封面旁的播放键播放整张歌单，点「更多 → 批量编辑」下载所选曲目；自己的歌单还可批量移除曲目。删除整张歌单需要确认，收藏和系统歌单不可删除。
@@ -36,7 +36,7 @@ Linux 和 macOS 的内置更新目前仅检查版本，下载安装需手动完�
 - **桌面小卡片**：点迷你唱片，卡片在窗口中央打开；拖顶部短横线移动，拖左下弧线缩放。点右上双窗口图标可分离为 Windows 置顶窗。独立浮窗采用随显示器缩放的 36 逻辑像素圆角，关闭不会停歌。Android 保留触屏播放器，不启动桌面浮窗。
 - **桌面阅读与浮窗**：鼠标移开卡片两秒后，工具栏收起，封面、署名与歌词平滑移到阅读位置。独立浮窗默认横排，封面在左，右侧是歌曲信息和当前歌词；拉高可滚动浏览歌词，缩窄则上下排列。长短句切换不会挪动封面，系统「减少动态效果」可停用位移动画。
 - **队列与私人 FM**：在队列中点播放方式图标，选择顺序、单曲循环、歌单循环或随机。私人 FM 会在歌曲自然结束后为当前队列补一首不同的推荐；切到普通歌单就停止补歌。推荐暂不可用时可以手动重试。
-- **音乐人、全屏与歌词**：点作者可查看音乐人的公开粉丝量、热门作品和专辑，合作曲可按头像和姓名选择成员。音乐人绑定了个人账号时，人像图标通往个人页。全屏视图可点歌词跳播；手机横屏将播放进度和三个播放键合在底部一行。播放器的「更多 → 歌曲百科」展示网易云收录的曲风、语种、BPM 等资料，具体条目因曲而异。
+- **音乐人、全屏与歌词**：点作者可查看音乐人的公开粉丝量、热门作品和专辑，合作曲可按头像和姓名选择成员。音乐人绑定了个人账号时，人像图标通往个人页。全屏时点右下角的调节按钮或按 T，可在逐行、单句、星轨、对话四种主题中切换。逐行模式可以点歌词跳播。点「校准」可为当前歌曲单独调整歌词时间。播放器的「更多 → 歌曲百科」展示网易云收录的曲风、语种、BPM 等资料，具体条目因曲而异。
 - **朋友圈与评论**：点动态下方的爱心点赞或取消。动态详情和歌曲评论共用底部回复栏，发送失败会保留草稿。歌曲评论下方可展开楼层、加载更多回复，也可直接回复某一层。
 
 ## 数据与隐私
@@ -63,12 +63,12 @@ dart run tool/verify_public_music.dart
 flutter build windows --release
 ./tool/package_windows.ps1
 dart run tool/verify_floating_window.dart build/windows/x64/runner/Release/aonia.exe
-flutter build apk --release
+flutter build apk --release --target-platform=android-arm,android-arm64
 ./tool/verify_android_release.ps1 build/app/outputs/flutter-apk/app-release.apk
 flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64
 ```
 
-发布 APK 前设置 `AONIA_ANDROID_SIGNING`，指向仓库外的 Java properties 文件（也可用已忽略的 `android/key.properties`）。必需字段为 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；相对密钥库路径以 properties 所在目录为准。此机器的签名配置和密钥库保存在 `%LOCALAPPDATA%\AoniaBuildTools\signing\`。**请私下备份整个目录，后续覆盖升级须使用相同证书，不要上传密钥或密码。** 未提供密钥时不会回退到调试签名。
+发布 APK 前设置 `AONIA_ANDROID_SIGNING`，指向仓库外的 Java properties 文件（也可用已忽略的 `android/key.properties`）。必需字段为 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；相对密钥库路径以 properties 所在目录为准。**请私下备份整个目录，后续覆盖升级须使用相同证书，不要上传密钥或密码。** 未提供密钥时不会回退到调试签名。
 
 桌面包可由 GitHub Actions 的 **Desktop release builds** 构建。它在 `codex/aonia-*` 发布准备分支推送时运行，也可手动触发；只产出构建附件，不发布 Release，也不使用 Android 签名密钥。在 Windows ARM64 上使用原生 ARM64 Flutter 工具链构建后，运行 `./tool/package_windows.ps1 -Architecture arm64`。Linux 用 `flutter build linux --release` 和 `bash tool/package_linux.sh`，macOS 用 `flutter build macos --release` 构建通用 `.app`。
 

@@ -2,11 +2,39 @@ const _translationSeparator = '\n\u001eAONIA_TLYRIC\u001e\n';
 final _hanPattern = RegExp(r'[\u4e00-\u9fff]');
 final _whitespacePattern = RegExp(r'\s+');
 
+/// A syllable or word as timed by the lyric source. A word can include
+/// punctuation and spaces, so joining the original strings preserves shaping.
+class LyricWord {
+  const LyricWord(this.text, this.startMs, this.durationMs);
+  final String text;
+  final int startMs, durationMs;
+}
+
 class LyricLine {
-  const LyricLine(this.time, this.text, {this.translation});
+  const LyricLine(
+    this.time,
+    this.text, {
+    this.translation,
+    this.words = const [],
+  });
   final Duration? time;
   final String text;
   final String? translation;
+  final List<LyricWord> words;
+
+  /// Last word that has started. Negative one represents the lead-in.
+  int wordAt(int positionMs) {
+    int low = 0, high = words.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (words[mid].startMs <= positionMs) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low - 1;
+  }
 }
 
 /// Packs an original lyric document together with an optional Chinese
@@ -17,16 +45,17 @@ String encodeLyricSource(String primary, [String translation = '']) {
 }
 
 /// Returns true when [lines] contain at least one matched Chinese translation.
-bool hasChineseTranslation(List<LyricLine> lines) =>
-    lines.any((line) => line.translation != null && line.translation!.isNotEmpty);
+bool hasChineseTranslation(List<LyricLine> lines) => lines.any(
+  (line) => line.translation != null && line.translation!.isNotEmpty,
+);
 
 String _normalizeLyric(String text) =>
     text.trim().replaceAll(_whitespacePattern, ' ').toLowerCase();
 
 List<LyricLine> _parseSingleTrack(String source) {
   final timestamp = RegExp(r'\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]');
-  final yrc = RegExp(r'^\[(\d+),\d+\]');
-  final wordStamp = RegExp(r'\(\d+,\d+,\d+\)');
+  final yrc = RegExp(r'^\[(\d+),(\d+)\]');
+  final wordStamp = RegExp(r'\((\d+),(\d+),\d+\)');
   final offset =
       int.tryParse(
         RegExp(
@@ -44,14 +73,50 @@ List<LyricLine> _parseSingleTrack(String source) {
   for (final row in source.split('\n')) {
     final wordLine = yrc.firstMatch(row.trimLeft());
     if (wordLine != null) {
-      final text = row
-          .trimLeft()
-          .substring(wordLine.end)
-          .replaceAll(wordStamp, '')
-          .trim();
+      final body = row.trim().substring(wordLine.end);
+      final text = body.replaceAll(wordStamp, '').trim();
       final time = int.tryParse(wordLine[1]!);
       if (text.isNotEmpty && time != null) {
-        timed.add(LyricLine(Duration(milliseconds: time), text));
+        final stamps = wordStamp.allMatches(body).toList();
+        final span = int.tryParse(wordLine[2]!) ?? 0;
+        // Some karaoke files encode positions relative to the line. YRC uses
+        // absolute song time, including lead-ins before the first syllable.
+        final relative =
+            time > 0 &&
+            stamps.isNotEmpty &&
+            int.tryParse(stamps.first[1]!) == 0;
+        final words = <LyricWord>[];
+        for (var i = 0; i < stamps.length; i++) {
+          final stamp = stamps[i];
+          final raw = int.tryParse(stamp[1]!);
+          final start = raw == null ? null : (relative ? time + raw : raw);
+          final length = int.tryParse(stamp[2]!);
+          if (start == null ||
+              length == null ||
+              start < time ||
+              (span > 0 && start > time + span) ||
+              (words.isNotEmpty && start - offset < words.last.startMs)) {
+            words.clear();
+            break;
+          }
+          final end = i + 1 < stamps.length ? stamps[i + 1].start : body.length;
+          var segment = body.substring(stamp.end, end);
+          if (i == 0) segment = segment.trimLeft();
+          if (i == stamps.length - 1) segment = segment.trimRight();
+          if (segment.isNotEmpty) {
+            words.add(LyricWord(segment, start - offset, length));
+          }
+        }
+        // Fall back to line timing if any untimed prefix would be lost.
+        timed.add(
+          LyricLine(
+            Duration(milliseconds: time < offset ? 0 : time - offset),
+            text,
+            words: words.map((word) => word.text).join() == text
+                ? List.unmodifiable(words)
+                : const [],
+          ),
+        );
       }
       continue;
     }
@@ -82,7 +147,9 @@ List<LyricLine> parseLyrics(String source, {String? translation}) {
     final split = source.indexOf(_translationSeparator);
     if (split >= 0) {
       primarySource = source.substring(0, split);
-      translationSource = source.substring(split + _translationSeparator.length);
+      translationSource = source.substring(
+        split + _translationSeparator.length,
+      );
     }
   }
 
@@ -139,6 +206,7 @@ List<LyricLine> parseLyrics(String source, {String? translation}) {
               lines[i].time,
               lines[i].text,
               translation: assigned[i],
+              words: lines[i].words,
             ),
   ];
 }

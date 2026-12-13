@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'design.dart';
+import 'design_mode.dart';
 
 const windowChannel = MethodChannel('aonia/window');
 
@@ -23,6 +24,13 @@ class WindowBrand extends StatelessWidget {
       ),
       const SizedBox(width: 7),
       Text('Aonia', style: type(compact ? 16 : 22, weight: FontWeight.w700)),
+      if (designPreview && MediaQuery.sizeOf(context).width >= 760) ...[
+        const SizedBox(width: 6),
+        Text(
+          'Studio',
+          style: type(compact ? 13 : 15, color: palette(context).muted),
+        ),
+      ],
     ],
   );
 }
@@ -43,6 +51,10 @@ class _ScrimSignal extends ChangeNotifier {
 
 class WindowScrim extends NavigatorObserver {
   final _notifier = _ScrimSignal();
+  // Reserve the complete caption once on pop. Only its paint changes during
+  // the fade. Relayout on every tick can repeatedly change the library grid.
+  final _caption = ValueNotifier<double?>(null);
+  Route<dynamic>? _closingPlayer;
   final _routes = <Route<dynamic>>[];
   final _popped = <Route<dynamic>>{};
   final _listeners = <Route<dynamic>, VoidCallback>{};
@@ -93,9 +105,19 @@ class WindowScrim extends NavigatorObserver {
     if (route is! ModalRoute<dynamic> || _listeners.containsKey(route)) return;
     final animation = route.animation;
     if (animation == null) return;
-    void changed() => _ping();
+    void changed() {
+      if (_closingPlayer == route && !_disposed) {
+        _caption.value = Curves.easeInOutCubic.transform(1 - animation.value);
+      }
+      _ping();
+    }
+
     void statusChanged(AnimationStatus status) {
       if (status == AnimationStatus.dismissed && _popped.remove(route)) {
+        if (_closingPlayer == route) {
+          _closingPlayer = null;
+          if (!_disposed) _caption.value = 1;
+        }
         _detach(route);
         _routes.remove(route);
       }
@@ -120,6 +142,10 @@ class WindowScrim extends NavigatorObserver {
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route.settings.name == 'aonia/full-player') {
+      _closingPlayer = null;
+      _caption.value = null;
+    }
     _popped.remove(route);
     _routes.remove(route);
     final index = previousRoute == null ? -1 : _routes.indexOf(previousRoute);
@@ -135,6 +161,14 @@ class WindowScrim extends NavigatorObserver {
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     final animation = route is ModalRoute<dynamic> ? route.animation : null;
+    if (route.settings.name == 'aonia/full-player') {
+      if (animation == null || animation.status == AnimationStatus.dismissed) {
+        _caption.value = 1;
+      } else {
+        _closingPlayer = route;
+        _caption.value = 0;
+      }
+    }
     if (animation == null || animation.status == AnimationStatus.dismissed) {
       _popped.remove(route);
       _detach(route);
@@ -182,6 +216,8 @@ class WindowScrim extends NavigatorObserver {
     }
     _routes.clear();
     _popped.clear();
+    _closingPlayer = null;
+    _caption.dispose();
     _notifier.dispose();
   }
 }
@@ -214,6 +250,7 @@ class WindowChrome extends StatefulWidget {
 class _WindowChromeState extends State<WindowChrome>
     with WidgetsBindingObserver {
   bool available = false, maximized = false, fullscreen = false;
+  int _request = 0;
   @override
   void initState() {
     super.initState();
@@ -225,9 +262,11 @@ class _WindowChromeState extends State<WindowChrome>
   }
 
   Future<void> refresh() async {
+    final request = ++_request;
     try {
       final state = await windowChannel.invokeMethod<int>('state');
       if (mounted &&
+          request == _request &&
           state != null &&
           (!available ||
               maximized != (state == 1) ||
@@ -260,12 +299,27 @@ class _WindowChromeState extends State<WindowChrome>
       decoration: BoxDecoration(gradient: colors.background),
       child: Column(
         children: [
-          AnimatedContainer(
-            duration: motionTime(context, 180),
-            curve: cleanEase,
-            clipBehavior: Clip.hardEdge,
-            decoration: const BoxDecoration(),
-            height: available && !fullscreen ? 36 : 0,
+          AnimatedBuilder(
+            animation: widget.scrim?._caption ?? kAlwaysDismissedAnimation,
+            builder: (context, caption) {
+              final reveal = widget.scrim?._caption.value;
+              final reserved = available && (!fullscreen || reveal != null);
+              final fraction = reveal ?? (fullscreen ? 0.0 : 1.0);
+              return IgnorePointer(
+                ignoring: fullscreen || fraction < 1,
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: reserved ? 1 : 0,
+                    child: Opacity(
+                      key: const ValueKey('window-caption-reveal'),
+                      opacity: fraction,
+                      child: SizedBox(height: 36, child: caption),
+                    ),
+                  ),
+                ),
+              );
+            },
             child: Stack(
               fit: StackFit.expand,
               children: [
