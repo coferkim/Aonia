@@ -11,13 +11,15 @@ class _OrbitFrame {
     // Constrain the vertical separation on portrait displays.
     rise = .51 * math.min(1.16, aspect);
     final a = distance * 1.48;
-    eyeX = path(distance) + .032 * math.sin(a + time * 2);
-    eyeY = -distance * rise + aspect * .029 * math.cos(time * 3 + a);
-    eyeZ = distance * spacing - 1.13 + .028 * math.sin(time * 3 - a);
-    final yaw = .032 * math.sin(time * 2 + a) - .019 * math.cos(a);
-    final pitch = aspect.clamp(.28, 1) * (.034 * math.cos(time * 3 + a) - .043);
+    // Move and turn along the rail only. The ambient clock belongs to the
+    // particles. Letting it move the lens reverses depth during long notes.
+    eyeX = path(distance) + .032 * math.sin(a);
+    eyeY = -distance * rise + aspect * .029 * math.cos(a);
+    eyeZ = distance * spacing - 1.13;
+    final yaw = .032 * math.sin(a) - .019 * math.cos(a);
+    final pitch = aspect.clamp(.28, 1) * (.034 * math.cos(a) - .043);
     final roll =
-        (.14 * math.sin(a + .6) + .041 * math.cos(time * 2 + a)) *
+        (.14 * math.sin(a + .6) + .041 * math.cos(a)) *
         math.min(1, aspect * 1.78);
     cy = math.cos(yaw);
     sy = math.sin(yaw);
@@ -47,17 +49,12 @@ class _OrbitFrame {
 
   // Construct a homogeneous projection of the actual lyric plane. Its
   // left and right edges may be at different distances from the lens.
-  (Matrix4, double) plane(
-    int index, {
-    double foreground = 0,
-    double width = .775,
-  }) {
+  (Matrix4, double) plane(int index) {
     final n = index.toDouble();
     final gap = n - distance;
     if (gap > 3.3) return (Matrix4.identity(), 0);
-    final side = index.isEven ? 1.0 : -1.0;
-    final yaw = .215 * math.cos(n * 1.83 + .9) + side * .31 * foreground;
-    final roll = .045 * math.sin(n * 1.12) - side * .14 * foreground;
+    final yaw = .215 * math.cos(n * 1.83 + .9);
+    final roll = .045 * math.sin(n * 1.12);
     final u = _rotate(
       math.cos(yaw) * math.cos(roll),
       math.sin(roll),
@@ -78,23 +75,7 @@ class _OrbitFrame {
     );
     final trail = view(path(n), -n * rise - lift * aspect * .27, spacing * n);
     if (trail.z < .40) return (Matrix4.identity(), 0);
-    var x = trail.x, y = trail.y, z = trail.z;
-    if (foreground > 0) {
-      // Travel away from the lens, independently of the advancing camera.
-      // Join the path only as the camera reaches the lyric. Interpolating
-      // directly to the moving far plane would reverse direction mid-flight.
-      final lock = Curves.easeInOutSine.transform(
-        (1 - foreground * 4).clamp(0, 1),
-      );
-      final target = 1.10 + (trail.z - 1.10) * lock;
-      z = .54 + (target - .54) * (1 - foreground);
-      // The first sung glyph must enter before the tail of a long line.
-      // Account for the near edge of a yawed plane at the left margin.
-      final half = width * .5;
-      final lead = (half * u.x - .46 * (z - half * u.z)).clamp(0.0, .25);
-      x = trail.x * lock + math.max(lead, .038 * foreground);
-      y = trail.y * lock + aspect * .105 * foreground;
-    }
+    final (:x, :y, :z) = trail;
     final transform = Matrix4(
       u.x,
       u.y,
@@ -114,9 +95,7 @@ class _OrbitFrame {
       z,
     );
     transform.leftTranslateByDouble(0, -size.height * .035, 0, 1);
-    final near = foreground > 0
-        ? 1.0
-        : Curves.easeInOutSine.transform(((z - .40) / .57).clamp(0, 1));
+    final near = Curves.easeInOutSine.transform(((z - .40) / .57).clamp(0, 1));
     final far = math.exp(-math.max(0, depth - .1) * .535);
     final horizon =
         1 - Curves.easeInOutSine.transform(((depth - 2.05) / .70).clamp(0, 1));

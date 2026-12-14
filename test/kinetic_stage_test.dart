@@ -177,7 +177,7 @@ void main() {
   });
 
   testWidgets(
-    'orbit moves the same projected plane through space, even across an interrupted jump',
+    'orbit preserves the plane on advance and re-anchors a backward seek',
     (tester) async {
       setupStudio();
       await tester.pumpWidget(view(LyricDensity.orbit));
@@ -197,9 +197,10 @@ void main() {
       expect((middle[1] - original[1]).abs(), greaterThan(.001));
       at(1600);
       await tester.pump();
-      expect(projection(1).storage, orderedEquals(middle.storage));
+      final seek = projection(1);
+      expect(seek[15], greaterThan(middle[15]));
       await tester.pumpAndSettle();
-      expect(projection(1)[15], greaterThan(middle[15]));
+      expect(projection(1).storage, orderedEquals(seek.storage));
       at(12500);
       await tester.pump();
       expect(plane(6), findsOneWidget);
@@ -260,40 +261,176 @@ void main() {
     expect(height(1) / start, greaterThan(2));
   });
 
-  testWidgets('near entrances recede independently of the forward camera', (
+  testWidgets('orbit always approaches each plane across fast and slow lines', (
     tester,
   ) async {
     setupStudio();
-    final rows = List.generate(
-      32,
-      (i) => LyricLine(Duration(seconds: i * 2), '来信$i'),
-    );
+    await studio.play(fixtureTracks.first, fixtureTracks);
+    var time = 0;
+    final rows = List.generate(14, (i) {
+      final line = LyricLine(Duration(milliseconds: time), '来信$i');
+      time += [750, 1800, 320, 4900][i % 4];
+      return line;
+    });
     await tester.pumpWidget(view(LyricDensity.orbit, rows: rows));
-    int hits = 0;
-    for (var i = 1; i < rows.length; i++) {
-      at(i * 2000);
-      await tester.pump();
-      if (find.byKey(ValueKey(('orbit-preview', i))).evaluate().isNotEmpty) {
-        hits++;
-        double z() => tester.widget<Transform>(plane(i)).transform[15];
-        final near = z();
-        await tester.pump(const Duration(milliseconds: 100));
-        double alpha(int j) =>
-            (tester.widget<Transform>(plane(j)).child! as Opacity).opacity;
-        expect(alpha(i - 1), lessThan(.06));
-        expect(alpha(i), greaterThan(.58));
-        final foreground = z();
-        await tester.pump(const Duration(milliseconds: 165));
-        final middle = z();
-        await tester.pumpAndSettle();
-        expect(z() / foreground, greaterThan(1.85));
-        expect(near, lessThan(middle));
-        expect(middle, lessThan(z()));
-      } else {
-        await tester.pumpAndSettle();
+    final depth = <int, double>{};
+    final heights = <int, double>{};
+    for (var ms = 0; ms < time; ms += 32) {
+      if (ms % 128 == 0) at(ms);
+      await tester.pump(const Duration(milliseconds: 32));
+      final index = activeLyric(rows, studio.lyricTimeline.value.position);
+      expect(find.byKey(ValueKey(('orbit-preview', index))), findsNothing);
+      for (final i in [index, index + 1, index + 2]) {
+        if (i >= rows.length || plane(i).evaluate().isEmpty) continue;
+        final matrix = tester.widget<Transform>(plane(i)).transform;
+        final z = matrix[15];
+        final height = matrix[5] / z;
+        expect(
+          z,
+          lessThanOrEqualTo((depth[i] ?? z) + 1e-9),
+          reason: 'line $i at $ms',
+        );
+        expect(
+          height,
+          greaterThanOrEqualTo((heights[i] ?? height) - 1e-9),
+          reason: 'line $i at $ms',
+        );
+        depth[i] = z;
+        heights[i] = height;
       }
     }
-    expect(hits, inExclusiveRange(0, rows.length - 1));
+    expect(depth.length, rows.length);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('orbit freezes mid-flight, then resumes from the same frame', (
+    tester,
+  ) async {
+    setupStudio();
+    await studio.play(fixtureTracks.first, fixtureTracks);
+    await tester.pumpWidget(view(LyricDensity.orbit));
+    Matrix4 projection() => tester.widget<Transform>(plane(1)).transform;
+    at(2010);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 175));
+    await backend.output.pause();
+    await tester.pump();
+    final frozen = projection();
+    await tester.pump(const Duration(seconds: 2));
+    expect(projection().storage, orderedEquals(frozen.storage));
+    await backend.output.resume();
+    await tester.pump();
+    expect(projection().storage, orderedEquals(frozen.storage));
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(projection()[15], lessThan(frozen[15]));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('one echo per onset, preserving graphemes and respecting seeks', (
+    tester,
+  ) async {
+    setupStudio();
+    const label = '🎶 e\u0301lan风起';
+    final rows = List.generate(12, (i) {
+      final t = i * 1800;
+      return LyricLine(
+        Duration(milliseconds: t),
+        label,
+        words: [
+          LyricWord('🎶 e\u0301lan', t + 150, 180),
+          LyricWord('风', t + 150, 180),
+          LyricWord('起', t + 330, 280),
+        ],
+      );
+    });
+    await tester.pumpWidget(view(LyricDensity.orbit, rows: rows));
+    final ghost = find.byKey(const ValueKey(('echo-glyph', 3)));
+    final last = find.byKey(ValueKey(('echo-glyph', label.length - 1)));
+    var found = false;
+    for (var i = 0; i < rows.length; i++) {
+      final time = i * 1800;
+      at(time + 145);
+      await tester.pump();
+      if (find.byKey(ValueKey(('orbit-echo', i))).evaluate().isEmpty) continue;
+      expect(ghost, findsNothing);
+      at(time + 214);
+      await tester.pump();
+      expect(ghost, findsOneWidget);
+      expect(find.text('e\u0301'), findsOneWidget);
+      expect(last, findsNothing);
+      expect(
+        find.byKey(ValueKey(('echo-glyph', label.length - 2))),
+        findsNothing,
+      );
+      at(time + 418);
+      await tester.pump();
+      expect(ghost, findsOneWidget);
+      expect(last, findsOneWidget);
+      at(time + 1150);
+      await tester.pump();
+      expect(ghost, findsNothing);
+      expect(last, findsNothing);
+      at(time + 235);
+      await tester.pump();
+      expect(ghost, findsOneWidget);
+      expect(last, findsNothing);
+      found = true;
+      break;
+    }
+    expect(found, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('echo advances between audio samples without firing on a rest', (
+    tester,
+  ) async {
+    setupStudio();
+    await studio.play(fixtureTracks.first, fixtureTracks);
+    final rows = List.generate(12, (i) {
+      final time = i * 2000;
+      return LyricLine(
+        Duration(milliseconds: time),
+        '风来',
+        words: [
+          LyricWord('风', time + 300, 180),
+          LyricWord('来', time + 510, 240),
+        ],
+      );
+    });
+    await tester.pumpWidget(view(LyricDensity.orbit, rows: rows));
+    final ghost = find.byKey(const ValueKey(('echo-glyph', 0)));
+    final next = find.byKey(const ValueKey(('echo-glyph', 1)));
+    var found = false;
+    for (var i = 0; i < rows.length; i++) {
+      final time = i * 2000;
+      at(time + 298);
+      await tester.pump();
+      if (find.byKey(ValueKey(('orbit-echo', i))).evaluate().isEmpty) continue;
+      expect(ghost, findsNothing);
+      at(time + 300);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      double angle() => tester.widget<Transform>(ghost).transform[1].abs();
+      final start = angle();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(angle(), greaterThan(start));
+      at(time + 345);
+      await tester.pump();
+      await backend.output.pause();
+      await tester.pump();
+      final still = angle();
+      await tester.pump(const Duration(seconds: 1));
+      expect(angle(), still);
+      expect(next, findsNothing);
+      at(time + 1950);
+      await tester.pump();
+      expect(ghost, findsNothing);
+      expect(next, findsNothing);
+      found = true;
+      break;
+    }
+    expect(found, isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(

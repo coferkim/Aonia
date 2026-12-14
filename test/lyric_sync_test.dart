@@ -64,6 +64,30 @@ void main() {
     },
   );
 
+  testWidgets('late audio and jitter never replay an onset, but a seek can', (
+    tester,
+  ) async {
+    final backend = TestStudio();
+    final studio = await _playing(backend);
+    final clock = studio.lyricTimeline;
+    void sample(int ms) => backend.output.positions.add(_ms(ms));
+    sample(1700);
+    sample(1900);
+    await tester.pump(_ms(160));
+    expect(clock.value.position, _ms(2060));
+    sample(1980);
+    expect(studio.timeline.value.position, _ms(1980));
+    expect(clock.value.position, _ms(2060));
+    await tester.pump(_ms(40));
+    expect(clock.value.position, _ms(2060));
+    sample(1970);
+    expect(clock.value.position, _ms(2060));
+    sample(2080);
+    expect(clock.value.position, _ms(2080));
+    await studio.seek(_ms(2010));
+    expect(clock.value.position, _ms(2010));
+  });
+
   testWidgets(
     'speed changes, pause and resume discard the previous interpolation',
     (tester) async {

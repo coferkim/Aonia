@@ -135,98 +135,126 @@ class _FlyingLine extends StatefulWidget {
 class _FlyingLineState extends State<_FlyingLine>
     with TickerProviderStateMixin {
   late double start;
-  late double goal;
-  bool enterFromFront = false;
+  late int goal;
+  late bool playing;
   late final travel = AnimationController(vsync: this, value: 1);
-  late final dolly = AnimationController(
-    vsync: this,
-    lowerBound: -.19,
-    upperBound: .055,
-    value: approach,
-  );
-  static const rail = Cubic(.32, .10, .23, 1);
-  double get distance =>
-      start + (goal + dolly.value - start) * rail.transform(travel.value);
+  late final drift = ValueNotifier<double>(approach);
+  late final Ticker follow = createTicker(_followClock);
+  Duration lastFrame = Duration.zero;
 
-  // During a held lyric the lens still advances, including long notes. Smooth
-  // out the audio backend's coarse position updates and stop on pause.
-  double get approach {
-    final next = widget.index + 1;
-    final startMs = widget.line.time!.inMilliseconds;
-    final duration = next >= widget.lines.length
-        ? 4200
-        : widget.lines[next].time!.inMilliseconds - startMs;
-    final elapsed =
-        widget.studio.lyricTimeline.value.position.inMilliseconds - startMs;
-    final t = (elapsed / math.max(1, duration)).clamp(0.0, 1.0);
-    return -.09 + .14 * t;
+  double get distance {
+    // Analytic easing avoids solving a Bezier at each frame. The derivative
+    // stays positive and flattens to zero as the sustained motion takes over.
+    final t = travel.value;
+    final u = 1 - t;
+    final progress = 1 - u * u * u * (1 + 2.6 * t);
+    return start + (goal + drift.value - start) * progress;
   }
 
-  void syncDolly() {
+  int get span {
+    final next = widget.index + 1;
+    return next == widget.lines.length
+        ? 4200
+        : math.max(
+            1,
+            (widget.lines[next].time! - widget.line.time!).inMilliseconds,
+          );
+  }
+
+  double get approach {
+    final elapsed =
+        (widget.studio.lyricTimeline.value.position - widget.line.time!)
+            .inMilliseconds;
+    return -.09 + .14 * (elapsed / span).clamp(0.0, 1.0);
+  }
+
+  void syncDrift() {
     if (widget.calm ||
         !widget.studio.playing ||
-        activeLyric(widget.lines, widget.studio.lyricTimeline.value.position) !=
-            widget.index) {
+        follow.isActive ||
+        approach <= drift.value) {
       return;
     }
-    dolly.animateTo(approach, duration: const Duration(milliseconds: 175));
+    lastFrame = Duration.zero;
+    follow.start();
+  }
+
+  // Filter the lyric clock on vsync without restarting a tween for every
+  // sample. Never pull an in-flight plane away from the viewer.
+  void _followClock(Duration elapsed) {
+    final dt = (elapsed - lastFrame).inMicroseconds;
+    lastFrame = elapsed;
+    final gap = approach - drift.value;
+    if (gap < .00001 || !widget.studio.playing) {
+      if (gap > 0 && widget.studio.playing) drift.value += gap;
+      follow.stop();
+      return;
+    }
+    drift.value += gap * (1 - math.exp(-dt / 85000));
   }
 
   @override
   void initState() {
     super.initState();
-    start = widget.index.toDouble() + approach;
-    goal = widget.index.toDouble();
-    dolly.value = approach;
-    widget.studio.timeline.addListener(syncDolly);
+    playing = widget.studio.playing;
+    goal = widget.index;
+    start = goal + drift.value;
+    widget.studio.lyricTimeline.addListener(syncDrift);
   }
 
   @override
   void didUpdateWidget(_FlyingLine oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.studio != oldWidget.studio) {
-      oldWidget.studio.timeline.removeListener(syncDolly);
-      widget.studio.timeline.addListener(syncDolly);
+    final changedStudio = widget.studio != oldWidget.studio;
+    if (changedStudio) {
+      oldWidget.studio.lyricTimeline.removeListener(syncDrift);
+      widget.studio.lyricTimeline.addListener(syncDrift);
     }
-    if (!widget.studio.playing || widget.calm) dolly.stop();
-    if (oldWidget.index == widget.index && oldWidget.calm == widget.calm) {
-      if (oldWidget.intro != widget.intro) {
-        dolly.animateTo(approach, duration: const Duration(milliseconds: 280));
+    final wasPlaying = playing;
+    playing = widget.studio.playing;
+    if (!changedStudio &&
+        oldWidget.index == widget.index &&
+        oldWidget.calm == widget.calm &&
+        oldWidget.line.time == widget.line.time &&
+        oldWidget.line.text == widget.line.text) {
+      if (wasPlaying && !playing) {
+        travel.stop();
+        follow.stop();
+      } else if (!wasPlaying && playing) {
+        if (travel.value < 1) travel.forward();
+        syncDrift();
       }
       return;
     }
     final here = distance;
-    enterFromFront = false;
-    goal = widget.index.toDouble();
-    dolly.value = approach;
-    if (widget.calm || oldWidget.calm || (goal - here).abs() > 1.9) {
-      // Scrubbing over a verse should never fling a screenful of text past us.
-      start = goal + dolly.value;
+    follow.stop();
+    goal = widget.index;
+    drift.value = approach;
+    if (changedStudio ||
+        widget.calm ||
+        oldWidget.calm ||
+        goal != oldWidget.index + 1 ||
+        goal - here > 1.9) {
+      // Re-anchor seeks, including a one-line rewind, without flying backwards.
+      start = goal + drift.value;
       travel.value = 1;
       return;
     }
     start = here;
-    final next = widget.index + 1;
-    final span = next < widget.lines.length
-        ? (widget.lines[next].time! - widget.line.time!).inMilliseconds
-        : 3000;
-    enterFromFront =
-        widget.index >= 2 &&
-        widget.index == oldWidget.index + 1 &&
-        span >= 1250 &&
-        _phraseSeed(widget.line) % 4 == 1;
     travel.duration = Duration(
-      milliseconds: enterFromFront
-          ? (span * .60).round().clamp(680, 1120)
-          : (span * .52).round().clamp(255, 970),
+      milliseconds: (span * .47 / widget.studio.effectiveSpeed).round().clamp(
+        175,
+        860,
+      ),
     );
     travel.forward(from: 0);
   }
 
   @override
   void dispose() {
-    widget.studio.timeline.removeListener(syncDolly);
-    dolly.dispose();
+    widget.studio.lyricTimeline.removeListener(syncDrift);
+    follow.dispose();
+    drift.dispose();
     travel.dispose();
     super.dispose();
   }
@@ -248,23 +276,6 @@ class _FlyingLineState extends State<_FlyingLine>
         if (size.isEmpty) return const SizedBox.shrink();
         final w = size.width, h = size.height;
         final index = widget.index;
-        // A short line is height-limited by FittedBox. Anchor its actual
-        // leading edge instead of pinning the empty margins to the lens.
-        double frontWidth = .775;
-        if (enterFromFront && !widget.calm && travel.value < 1) {
-          final measure = TextPainter(
-            text: TextSpan(text: widget.line.text, style: font),
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-            maxLines: 1,
-          )..layout();
-          final height = math.min(h * .225, w * .153);
-          frontWidth = math.min(
-            .775,
-            measure.width * height / (w * math.max(1, measure.height)),
-          );
-          measure.dispose();
-        }
         Widget phrase(int i) {
           final current = i == index;
           final live = current && !widget.intro;
@@ -318,8 +329,11 @@ class _FlyingLineState extends State<_FlyingLine>
               _phraseSeed(row) % 10 < 7) {
             text = _GlyphEcho(
               key: ValueKey(('orbit-echo', i)),
-              clock: widget.studio.lyricTimeline,
+              studio: widget.studio,
               line: row,
+              endMs: i + 1 < widget.lines.length
+                  ? widget.lines[i + 1].time!.inMilliseconds
+                  : null,
               style: font.copyWith(color: c.lyricInk),
               child: text,
             );
@@ -349,7 +363,7 @@ class _FlyingLineState extends State<_FlyingLine>
             enabled: widget.studio.playing,
             period: const Duration(seconds: 26),
             builder: (_, phase) => AnimatedBuilder(
-              animation: Listenable.merge([travel, dolly, phase]),
+              animation: Listenable.merge([travel, drift, phase]),
               builder: (_, _) {
                 final frame = _OrbitFrame(
                   size,
@@ -359,88 +373,27 @@ class _FlyingLineState extends State<_FlyingLine>
                 final planes = <Widget>[];
                 for (final entry in captions.entries) {
                   final i = entry.key;
-                  final front =
-                      enterFromFront && i == index && travel.value < 1;
-                  final t = travel.value;
-                  final retreat = front
-                      ? 1 - const Cubic(.32, .07, .32, 1).transform(t)
-                      : 0.0;
-                  final (matrix, alpha) = frame.plane(
-                    i,
-                    foreground: retreat,
-                    width: frontWidth,
-                  );
+                  final (matrix, alpha) = frame.plane(i);
                   if (alpha < .005) continue;
                   final depth = (i - distance).abs();
                   final sigma =
                       ((depth - .11) * 1.14).clamp(0.0, 3.2) *
                       (w / 1240).clamp(.42, 1.6);
-                  final departing = enterFromFront && i == index - 1;
-                  final visibility = front
-                      ? Curves.easeOut.transform(
-                          ((t - .023) / .098).clamp(0, 1),
-                        )
-                      : departing
-                      ? alpha *
-                            (1 -
-                                Curves.easeOut.transform(
-                                  (t / .095).clamp(0, 1),
-                                ))
-                      : alpha;
-                  if (front) {
-                    // Dissolve the distant preview in place while the same
-                    // line comes in through the near plane, led by its onset.
-                    final (oldMatrix, oldAlpha) = frame.plane(i);
-                    final outgoing =
-                        1 - Curves.easeInOut.transform((t / .21).clamp(0, 1));
-                    if (outgoing > 0) {
-                      planes.add(
-                        Transform(
-                          key: ValueKey(('orbit-preview', i)),
-                          alignment: Alignment.center,
-                          transform: oldMatrix,
-                          child: Opacity(
-                            opacity: oldAlpha * outgoing,
-                            child: ExcludeSemantics(
-                              child: ImageFiltered(
-                                enabled: blur && sigma > .055,
-                                imageFilter: ImageFilter.blur(
-                                  sigmaX: sigma,
-                                  sigmaY: sigma,
-                                ),
-                                child: SizedBox(
-                                  width: w * .775,
-                                  height: math.min(h * .225, w * .153),
-                                  child: FittedBox(
-                                    child: Text(
-                                      widget.lines[i].text,
-                                      style: font,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }
-                  }
-                  final radius = front ? .46 * retreat : sigma;
                   planes.add(
                     Transform(
                       key: ValueKey(('orbit-plane', i)),
                       alignment: Alignment.center,
                       transform: matrix,
                       child: Opacity(
-                        opacity: visibility,
+                        opacity: alpha,
                         child: !blur
                             ? entry.value
                             : ImageFiltered(
                                 key: ValueKey(('orbit-blur', i)),
-                                enabled: radius > .055,
+                                enabled: sigma > .055,
                                 imageFilter: ImageFilter.blur(
-                                  sigmaX: radius,
-                                  sigmaY: radius,
+                                  sigmaX: sigma,
+                                  sigmaY: sigma,
                                 ),
                                 child: entry.value,
                               ),
@@ -475,30 +428,43 @@ class _FlyingLineState extends State<_FlyingLine>
 class _GlyphEcho extends StatelessWidget {
   const _GlyphEcho({
     super.key,
-    required this.clock,
+    required this.studio,
     required this.line,
+    required this.endMs,
     required this.style,
     required this.child,
   });
-  final ValueListenable<Timeline> clock;
+  final StudioController studio;
   final LyricLine line;
+  final int? endMs;
   final TextStyle style;
   final Widget child;
+  static final _letter = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
   @override
   Widget build(BuildContext context) {
     final seed = _phraseSeed(line);
-    final candidates = <({int offset, int onset})>[];
+    final candidates = <({int offset, String glyph, int onset})>[];
     var offset = 0;
-    final eligible = RegExp(r'[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7afA-Za-z]');
     for (final word in line.words) {
-      for (final glyph in eligible.allMatches(word.text)) {
-        candidates.add((offset: offset + glyph.start, onset: word.startMs));
+      if (!line.text.startsWith(word.text, offset)) return child;
+      // Several code points (or even multiple words) can share one onset.
+      // Keep a single complete grapheme at its original UTF-16 position.
+      if ((candidates.isEmpty || candidates.last.onset != word.startMs) &&
+          (endMs == null || endMs! - word.startMs >= 140)) {
+        var at = offset;
+        for (final glyph in word.text.characters) {
+          if (_letter.hasMatch(glyph)) {
+            candidates.add((offset: at, glyph: glyph, onset: word.startMs));
+            break;
+          }
+          at += glyph.length;
+        }
       }
       offset += word.text.length;
     }
-    if (candidates.isEmpty || offset != line.text.length) return child;
-    final length = math.min(candidates.length, 2 + (seed >> 4) % 3);
+    if (candidates.length < 2 || offset != line.text.length) return child;
+    final length = math.min(candidates.length, 3 + (seed >> 4) % 3);
     final first = (seed >> 9) % (candidates.length - length + 1);
     final paragraph = TextPainter(
       text: TextSpan(text: line.text, style: style),
@@ -511,59 +477,62 @@ class _GlyphEcho extends StatelessWidget {
     for (var j = 0; j < length; j++) {
       final hit = candidates[first + j];
       final boxes = paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: hit.offset, extentOffset: hit.offset + 1),
+        TextSelection(
+          baseOffset: hit.offset,
+          extentOffset: hit.offset + hit.glyph.length,
+        ),
       );
       if (boxes.isEmpty) continue;
       final rect = boxes.first.toRect();
       final twist =
           ((seed + j).isOdd ? -1 : 1) *
           (.134 + ((seed >> 5) + 37 * j) % 91 * .0028);
-      final lift = .65 + ((seed >> 2) + j * 11) % 23 / 100;
-      final lifetime = 680 + (seed + 73 * j) % 180;
+      final lift = .49 + ((seed >> 2) + j * 11) % 14 / 100;
+      final lifetime = 690 + (seed + 73 * j) % 170;
       echoes.add(
         Positioned(
+          key: ValueKey((hit.offset, hit.onset)),
           left: rect.left,
           width: rect.width,
           top: 0,
           height: height,
           child: ExcludeSemantics(
-            child: AnimatedBuilder(
-              animation: clock,
-              child: OverflowBox(
-                maxWidth: double.infinity,
-                child: Text(line.text[hit.offset], style: style, maxLines: 1),
-              ),
-              builder: (_, glyph) {
-                final elapsed = clock.value.position.inMilliseconds - hit.onset;
-                if (elapsed < 0 || elapsed >= lifetime) {
-                  return const SizedBox.shrink();
-                }
-                final t = elapsed / lifetime;
+            child: _EchoFlight(
+              studio: studio,
+              onset: hit.onset,
+              lifetime: endMs == null
+                  ? lifetime
+                  : math.min(lifetime, endMs! - hit.onset),
+              builder: (t, glyph) {
                 final rise = 1 - math.pow(1 - t, 3).toDouble();
-                final attack = Curves.easeOut.transform((t / .115).clamp(0, 1));
+                final attack = Curves.easeOut.transform((t / .105).clamp(0, 1));
                 final fade =
                     1 -
                     Curves.easeInOutSine.transform(
-                      ((t - .20) / .80).clamp(0, 1),
+                      ((t - .21) / .79).clamp(0, 1),
                     );
                 return Transform.translate(
                   offset: Offset(
-                    rect.width * twist * rise * .54,
-                    -height * (.035 + lift * rise - .18 * t * t),
+                    rect.width * twist * rise * .53,
+                    -height * lift * rise,
                   ),
                   child: Transform.rotate(
                     key: ValueKey(('echo-glyph', hit.offset)),
-                    angle: twist * (rise + .31 * math.sin(math.pi * t)),
+                    angle: twist * (rise + .18 * math.sin(math.pi * t)),
                     child: Transform.scale(
-                      scale: 1 + .25 * math.sin(math.pi * rise),
+                      scale: 1 + .13 * math.sin(math.pi * rise) - .23 * rise,
                       child: Opacity(
-                        opacity: .61 * attack * fade,
+                        opacity: .68 * attack * fade,
                         child: glyph,
                       ),
                     ),
                   ),
                 );
               },
+              child: OverflowBox(
+                maxWidth: double.infinity,
+                child: Text(hit.glyph, style: style, maxLines: 1),
+              ),
             ),
           ),
         ),
@@ -572,6 +541,95 @@ class _GlyphEcho extends StatelessWidget {
     paragraph.dispose();
     return Stack(clipBehavior: Clip.none, children: [...echoes, child]);
   }
+}
+
+/// Start on the same source timestamp as the highlighted word. Between
+/// clock samples, interpolate on vsync for at most a short lookahead.
+class _EchoFlight extends StatefulWidget {
+  const _EchoFlight({
+    required this.studio,
+    required this.onset,
+    required this.lifetime,
+    required this.builder,
+    required this.child,
+  });
+  final StudioController studio;
+  final int onset, lifetime;
+  final Widget Function(double, Widget?) builder;
+  final Widget child;
+
+  @override
+  State<_EchoFlight> createState() => _EchoFlightState();
+}
+
+class _EchoFlightState extends State<_EchoFlight>
+    with SingleTickerProviderStateMixin {
+  late final flight = AnimationController(vsync: this)..addListener(checkLead);
+  int get age =>
+      widget.studio.lyricTimeline.value.position.inMilliseconds - widget.onset;
+
+  // Let the compositor run between samples without letting an echo finish
+  // on its own if audio stalls. Resume from this frame on the next sample.
+  void checkLead() {
+    if (flight.isAnimating && flight.value * widget.lifetime - age >= 95) {
+      flight.stop();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.studio.lyricTimeline.addListener(sync);
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(_EchoFlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.studio != oldWidget.studio) {
+      oldWidget.studio.lyricTimeline.removeListener(sync);
+      widget.studio.lyricTimeline.addListener(sync);
+    }
+    sync();
+  }
+
+  void sync() {
+    final studio = widget.studio;
+    final span = widget.lifetime;
+    final elapsed = age;
+    if (elapsed < 0 || elapsed >= span || !studio.playing) {
+      final value = (elapsed / span).clamp(0.0, 1.0);
+      if (flight.isAnimating || flight.value != value) flight.value = value;
+      return;
+    }
+    final delta = elapsed - flight.value * span;
+    final duration = Duration(
+      microseconds: (span * 1000 / studio.effectiveSpeed).round(),
+    );
+    if (delta.abs() > 100 || (!flight.isAnimating && delta > 0)) {
+      flight.value = elapsed / span;
+    }
+    if (delta >= -55 && (!flight.isAnimating || flight.duration != duration)) {
+      flight.duration = duration;
+      flight.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.studio.lyricTimeline.removeListener(sync);
+    flight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: flight,
+    child: widget.child,
+    builder: (_, glyph) => flight.value <= 0 || flight.value >= 1
+        ? const SizedBox.shrink()
+        : widget.builder(flight.value, glyph),
+  );
 }
 
 class _LineSheen extends StatelessWidget {

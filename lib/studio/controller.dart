@@ -80,8 +80,25 @@ class _LyricClock extends ValueNotifier<Timeline> {
     _pulse?.cancel();
     final tick = studio.timeline.value;
     final prev = _lastSample;
-    _lastSample = tick.position;
-    value = (position: tick.position + _offset, total: tick.total);
+    // A late sample can land behind an interpolated syllable, even when the
+    // decoder is advancing. Hold the display until it catches up. Explicit
+    // seeks, track changes and offset adjustments re-anchor via _reset.
+    final continuous =
+        _playing &&
+        !studio.switchingTrack &&
+        prev != null &&
+        tick.position >= prev - const Duration(milliseconds: 80);
+    final floor = continuous ? value.position : null;
+    void publish(Duration position) {
+      final shifted = position + _offset;
+      value = (
+        position: floor != null && shifted < floor ? floor : shifted,
+        total: tick.total,
+      );
+    }
+
+    _lastSample = continuous && tick.position < prev ? prev : tick.position;
+    publish(tick.position);
     if (!_playing || prev == null || studio.switchingTrack || !_attached) {
       return;
     }
@@ -105,7 +122,7 @@ class _LyricClock extends ValueNotifier<Timeline> {
         timer.cancel();
         return;
       }
-      value = (position: position + _offset, total: tick.total);
+      publish(position);
     });
   }
 
