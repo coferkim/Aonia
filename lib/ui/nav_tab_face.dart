@@ -31,9 +31,9 @@ class NavTabFace extends StatelessWidget {
       curve: stateEase,
       builder: (context, hover, child) {
         final color = Color.lerp(
-          colors.ink,
+          Color.lerp(colors.ink, colors.lyricInk, .21),
           colors.lyricInk,
-          proximity + (1 - proximity) * hover * .36,
+          proximity + (1 - proximity) * hover * .7,
         )!;
         return Stack(
           alignment: Alignment.center,

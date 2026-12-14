@@ -13,6 +13,8 @@ import 'album_backdrop.dart';
 import 'appearance.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
+import 'glass_popover.dart' show anchorRect;
+import 'queue_modes.dart' show openQueuePopover;
 import 'artist_page.dart';
 import 'liquid_surface.dart';
 import 'lyric_view.dart';
@@ -187,6 +189,20 @@ class _FullPlayerState extends State<_FullPlayer> {
     _wake();
   }
 
+  bool queueOpen = false;
+
+  Future<void> _showQueue(BuildContext button) async {
+    if (queueOpen) return;
+    queueOpen = true;
+    _idle?.cancel();
+    try {
+      await openQueuePopover(button, anchorRect(button), widget.studio);
+    } finally {
+      queueOpen = false;
+      if (mounted) _wake();
+    }
+  }
+
   bool holdChrome = false;
   final pointers = <int>{};
   Timer? _idle;
@@ -202,7 +218,7 @@ class _FullPlayerState extends State<_FullPlayer> {
   }
 
   void _syncIdlePolicy() {
-    final immersive = scene == LyricScene.orbit || scene == LyricScene.chat;
+    final immersive = scene.isDynamic;
     final keepVisible =
         MediaQuery.accessibleNavigationOf(context) ||
         (_mobile &&
@@ -221,7 +237,7 @@ class _FullPlayerState extends State<_FullPlayer> {
 
   void _arm() {
     _idle?.cancel();
-    if (panel || holdChrome || pointers.isNotEmpty) return;
+    if (panel || queueOpen || holdChrome || pointers.isNotEmpty) return;
     _idle = Timer(_idleDelay, () {
       if (mounted && chrome) setState(() => chrome = false);
     });
@@ -319,10 +335,30 @@ class _FullPlayerState extends State<_FullPlayer> {
                 final headingButtonFill = topRightVinyl && vinylActive
                     ? colors.surface.withValues(alpha: .56)
                     : null;
-                final compactChrome = phoneLandscape && vinylActive;
+                final dynamicScene = scene.isDynamic;
+                final compactChrome =
+                    (phoneLandscape && vinylActive) ||
+                    (dynamicScene &&
+                        (screen.width < 520 || screen.height < 460));
+                final themeButton = RoundTool(
+                  key: const ValueKey('theme-rail-button'),
+                  label: '歌词主题 (T)',
+                  icon: CupertinoIcons.slider_horizontal_3,
+                  size: dynamicScene && compactChrome ? 38 : 44,
+                  iconSize: dynamicScene && compactChrome ? 19 : 21,
+                  fill: dynamicScene
+                      ? headingButtonFill
+                      : colors.paper.withValues(alpha: colors.high ? 1 : .76),
+                  onTap: _panel,
+                );
                 final heading = Row(
                   children: [
-                    const Spacer(),
+                    if (dynamicScene)
+                      Expanded(
+                        child: _StageCredit(track, compact: compactChrome),
+                      )
+                    else
+                      const Spacer(),
                     if (studio.hasLyricTranslation) ...[
                       LyricTranslateButton(
                         key: const ValueKey('full-player-translate'),
@@ -344,6 +380,10 @@ class _FullPlayerState extends State<_FullPlayer> {
                         onTap: () => openSongMv(context, studio, track),
                       ),
                       SizedBox(width: compactChrome ? 8 : 10),
+                    ],
+                    if (dynamicScene) ...[
+                      themeButton,
+                      SizedBox(width: compactChrome ? 6 : 10),
                     ],
                     RoundTool(
                       key: const ValueKey('exit-fullscreen'),
@@ -713,20 +753,24 @@ class _FullPlayerState extends State<_FullPlayer> {
                         ),
                       ),
                       Positioned(
-                        right: 12,
+                        right: dynamicScene && screen.width >= 655 ? 30 : 12,
                         bottom: screen.height < 460 ? 5 : 20,
                         child: SafeArea(
                           child: _fade(
                             context,
-                            RoundTool(
-                              key: const ValueKey('theme-rail-button'),
-                              label: '歌词主题 (T)',
-                              icon: CupertinoIcons.slider_horizontal_3,
-                              fill: colors.paper.withValues(
-                                alpha: colors.high ? 1 : .76,
-                              ),
-                              onTap: _panel,
-                            ),
+                            dynamicScene
+                                ? Builder(
+                                    builder: (button) => RoundTool(
+                                      key: const ValueKey('full-queue'),
+                                      label: '播放队列',
+                                      icon: CupertinoIcons.music_note_list,
+                                      fill: colors.paper.withValues(
+                                        alpha: colors.high ? 1 : .76,
+                                      ),
+                                      onTap: () => _showQueue(button),
+                                    ),
+                                  )
+                                : themeButton,
                           ),
                         ),
                       ),

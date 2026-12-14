@@ -169,7 +169,7 @@ class PlayerGrip extends StatelessWidget {
         onPanEnd: (_) => onEnd?.call(),
         onPanCancel: onEnd,
         child: SizedBox(
-          width: resize ? 44 : 100,
+          width: resize ? 44 : 136,
           height: resize ? 44 : 24,
           child: Center(
             child: resize
@@ -180,10 +180,10 @@ class PlayerGrip extends StatelessWidget {
                     ),
                   )
                 : Container(
-                    width: 38,
-                    height: 4,
+                    width: 44,
+                    height: 4.5,
                     decoration: BoxDecoration(
-                      color: palette(context).muted.withValues(alpha: .52),
+                      color: palette(context).muted.withValues(alpha: .58),
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),

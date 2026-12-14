@@ -59,8 +59,8 @@ class _MessagesPageState extends State<MessagesPage> {
     final mode = widget.showFriends ? 1 : 0;
     return Align(
       alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920),
+      child: SizedBox(
+        width: double.infinity,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -105,7 +105,8 @@ class _MessagesPageState extends State<MessagesPage> {
                                             key: const ValueKey(
                                               'open-together',
                                             ),
-                                            label: widget.studio.together.enabled
+                                            label:
+                                                widget.studio.together.enabled
                                                 ? '一起听'
                                                 : '一起听（未开启）',
                                             icon: CupertinoIcons.headphones,
@@ -540,13 +541,7 @@ class _ConversationPageState extends State<ConversationPage> {
         arriving = 'sent:${DateTime.now().microsecondsSinceEpoch}';
         timeline.insert(
           0,
-          SocialMessage(
-            arriving!,
-            viewer!.id,
-            '',
-            now,
-            invite: parsedInvite,
-          ),
+          SocialMessage(arriving!, viewer!.id, '', now, invite: parsedInvite),
         );
       });
       widget.studio.notifyUser('已向 ${widget.peer.name} 发送一起听邀请');
@@ -964,11 +959,7 @@ class _MessageCardTag extends StatelessWidget {
 }
 
 class _MessageSongCard extends StatefulWidget {
-  const _MessageSongCard({
-    super.key,
-    required this.studio,
-    required this.song,
-  });
+  const _MessageSongCard({super.key, required this.studio, required this.song});
   final StudioController studio;
   final StudioTrack song;
 

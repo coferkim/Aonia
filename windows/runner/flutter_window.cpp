@@ -1,4 +1,6 @@
 #include "flutter_window.h"
+
+#include "fx_player.h"
 #include "account_protection.h"
 #include "mv_player.h"
 #include "recognition.h"
@@ -335,6 +337,14 @@ bool FlutterWindow::OnCreate() {
     ApplyPlayerBackdrop(GetHandle());
     PositionPlayer(GetHandle(), player_parent_);
   } else {
+    // Extend 1px of DWM frame into the top edge so WS_CAPTION keeps native
+    // drop shadow, rounded corners, and open/close/minimize/restore zoom
+    // animations without painting a Win32 caption bar.
+    const MARGINS frame_margins{0, 0, 1, 0};
+    DwmExtendFrameIntoClientArea(GetHandle(), &frame_margins);
+    const BOOL disable_transitions = FALSE;
+    DwmSetWindowAttribute(GetHandle(), DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disable_transitions, sizeof(disable_transitions));
     SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   }
@@ -476,9 +486,13 @@ bool FlutterWindow::OnCreate() {
           constexpr DWORD corner_preference_attribute = 33;
           constexpr DWORD do_not_round = 1;
           DwmSetWindowAttribute(window, corner_preference_attribute, &do_not_round, sizeof(do_not_round));
+          const MARGINS no_margins{0, 0, 0, 0};
+          DwmExtendFrameIntoClientArea(window, &no_margins);
           if (!player_frame_.Enter(window, screen)) {
             fullscreen_ = false;
             player_frame_.Restore(window);
+            const MARGINS frame_margins{0, 0, 1, 0};
+            DwmExtendFrameIntoClientArea(window, &frame_margins);
           }
         } else {
           fullscreen_ = false;
@@ -495,6 +509,12 @@ bool FlutterWindow::OnCreate() {
                                   &temporary, sizeof(temporary));
           }
           player_frame_.Restore(window);
+          const MARGINS frame_margins{0, 0, 1, 0};
+          DwmExtendFrameIntoClientArea(window, &frame_margins);
+          constexpr DWORD corner_preference_attribute = 33;
+          const DWORD preference = IsZoomed(window) ? 1 : 0;
+          DwmSetWindowAttribute(window, corner_preference_attribute,
+                                &preference, sizeof(preference));
           if (suspend) {
             DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED,
                                   &disabled, sizeof(disabled));
@@ -520,6 +540,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (!player_parent_) {
+    aefx_stop();
+  }
   if (player_resizing_) {
     if (GetCapture() == GetHandle()) ReleaseCapture();
     player_resizing_ = false;
@@ -628,6 +651,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       aonia::ApplyMaximizedMinMaxInfo(*limits, mi.rcMonitor, work);
     }
     return 0;
+  }
+  if (!player_parent_ && !fullscreen_ && message == WM_NCACTIVATE && !IsIconic(hwnd)) {
+    // Prevent GDI from painting the legacy Win32 caption bar on activation
+    // changes while still updating the window's active state cleanly.
+    return DefWindowProc(hwnd, message, wparam, static_cast<LPARAM>(-1));
   }
   if (message == WM_NCCALCSIZE && wparam) {
     if (fullscreen_) return 0;

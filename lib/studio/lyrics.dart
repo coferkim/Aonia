@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 const _translationSeparator = '\n\u001eAONIA_TLYRIC\u001e\n';
 final _hanPattern = RegExp(r'[\u4e00-\u9fff]');
 final _whitespacePattern = RegExp(r'\s+');
@@ -51,6 +53,21 @@ bool hasChineseTranslation(List<LyricLine> lines) => lines.any(
 
 String _normalizeLyric(String text) =>
     text.trim().replaceAll(_whitespacePattern, ' ').toLowerCase();
+
+bool _isJsonMetadataLine(String row) {
+  final trimmed = row.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
+  try {
+    final decoded = jsonDecode(trimmed);
+    if (decoded is! Map) return false;
+    // NetEase structured credit/metadata lines use {"c":[...]} with optional
+    // "t" timestamp (instrumental tracks such as "⚉" omit "t" completely).
+    return decoded['c'] is List ||
+        (decoded.containsKey('t') && decoded.containsKey('c'));
+  } on FormatException {
+    return false;
+  }
+}
 
 List<LyricLine> _parseSingleTrack(String source) {
   final timestamp = RegExp(r'\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]');
@@ -120,7 +137,7 @@ List<LyricLine> _parseSingleTrack(String source) {
       }
       continue;
     }
-    if (row.trimLeft().startsWith('{"t":')) continue;
+    if (_isJsonMetadataLine(row)) continue;
     final text = row.replaceAll(timestamp, '').replaceAll(metadata, '').trim();
     if (text.isEmpty) continue;
     final stamps = timestamp.allMatches(row);

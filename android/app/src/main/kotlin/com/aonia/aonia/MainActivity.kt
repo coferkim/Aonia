@@ -21,6 +21,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import java.io.File
 
 class MainActivity : AudioServiceActivity() {
+    private val photos = PhotoPicker(this)
     private val updates by lazy { AndroidUpdate(this) }
     private val recognitionDelegate = lazy { Recognition(this) }
     private val recognition by recognitionDelegate
@@ -59,6 +60,7 @@ class MainActivity : AudioServiceActivity() {
     @Deprecated("Android activity result bridge")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (photos.onResult(requestCode, resultCode, data)) return
         if (requestCode == pickDownloadDirCode) {
             val reply = pendingDirResult
             pendingDirResult = null
@@ -80,6 +82,9 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         fun channel(name: String) = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aonia/$name")
             .also { activityChannels.add(it) }
+        channel("photos").setMethodCallHandler { call, result ->
+            if (call.method == "pick") photos.pick(result) else result.notImplemented()
+        }
         val recognitionChannel = channel("recognition")
         recognitionChannel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -351,6 +356,7 @@ class MainActivity : AudioServiceActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         if (recognitionDelegate.isInitialized()) recognition.cancel()
         if (securityVerifyDelegate.isInitialized()) securityVerify.dismiss(completed = false)
+        photos.cancel()
         pendingDirResult?.success(null)
         pendingDirResult = null
         activityChannels.forEach { it.setMethodCallHandler(null) }

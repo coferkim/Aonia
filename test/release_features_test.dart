@@ -173,12 +173,26 @@ void main() {
       );
       await tester.pumpAndSettle();
       const sections = ['显示与主题', '自动缓存', '下载', '字体与排版', '账号', '软件更新', '实验与开发'];
+      // Font previews and release notes can put the lower sections outside
+      // the list cache. Compare their positions in scroll coordinates.
+      final list = find
+          .descendant(
+            of: find.byKey(const ValueKey('settings-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final position = tester.state<ScrollableState>(list).position;
       var previous = 0.0;
       for (final section in sections) {
-        final top = tester.getTopLeft(find.text(section)).dy;
+        final heading = find.text(section);
+        await tester.scrollUntilVisible(heading, 350, scrollable: list);
+        await tester.pumpAndSettle();
+        final top = tester.getTopLeft(heading).dy + position.pixels;
         expect(top, greaterThan(previous));
         previous = top;
       }
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
       expect(find.text('0 MB'), findsOneWidget);
       backend.mediaCache.bytes = MediaCache.mib;
       backend.mediaCache.usageChanges.add(null);

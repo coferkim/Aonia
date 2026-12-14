@@ -71,6 +71,14 @@ class StudioPalette {
   Color get accent =>
       rgb == null ? (dark ? tint.dark : tint.light) : Color(0xff000000 | rgb!);
   Color get accentWash => Color.lerp(surface, accent, dark ? .19 : .12)!;
+  Color get navWash =>
+      high ? surface : Color.lerp(surface, accent, dark ? .13 : .075)!;
+
+  // A very light or very dark custom accent still needs a legible label.
+  Color get tabFill => high ? ink : Color.lerp(accent, ink, .1)!;
+  Color get tabLabel =>
+      tabFill.computeLuminance() > .179 ? const Color(0xff000000) : white;
+
   Color get lyricInk {
     if (high) return ink;
     final background = paper.computeLuminance();
@@ -112,15 +120,113 @@ class StudioScrollBehavior extends CupertinoScrollBehavior {
   ) => switch (getPlatform(context)) {
     TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS
         when axisDirectionToAxis(details.direction) == Axis.vertical =>
-      CupertinoScrollbar(
-        controller: details.controller,
-        thickness: 3,
-        thicknessWhileDragging: 8,
-        radius: const Radius.circular(4),
-        child: child,
-      ),
+      _StudioDesktopScrollbar(controller: details.controller, child: child),
     _ => child,
   };
+}
+
+/// Desktop scrollbar with a generous, always-grabbable thumb and hover
+/// expansion so mouse users can reliably click and drag without hunting for a
+/// 3px fading sliver.
+class _StudioDesktopScrollbar extends RawScrollbar {
+  const _StudioDesktopScrollbar({required super.child, super.controller})
+    : super(
+        thumbVisibility: true,
+        interactive: true,
+        thickness: 8.5,
+        radius: const Radius.circular(6),
+        crossAxisMargin: 4,
+        mainAxisMargin: 6,
+        minThumbLength: 44,
+      );
+
+  @override
+  RawScrollbarState<_StudioDesktopScrollbar> createState() =>
+      _StudioDesktopScrollbarState();
+}
+
+class _StudioDesktopScrollbarState
+    extends RawScrollbarState<_StudioDesktopScrollbar> {
+  bool _hovered = false;
+  bool _dragging = false;
+
+  @override
+  bool get showScrollbar => true;
+
+  @override
+  bool get enableGestures => true;
+
+  @override
+  void updateScrollbarPainter() {
+    final colors = palette(context);
+    final active = _hovered || _dragging;
+    final thumbAlpha = colors.high
+        ? (_dragging ? .92 : .72)
+        : _dragging
+        ? (colors.dark ? .64 : .56)
+        : _hovered
+        ? (colors.dark ? .48 : .40)
+        : (colors.dark ? .26 : .22);
+    final trackAlpha = active
+        ? (colors.high ? .16 : (colors.dark ? .08 : .06))
+        : 0.0;
+    scrollbarPainter
+      ..color = colors.ink.withValues(alpha: thumbAlpha)
+      ..trackColor = colors.ink.withValues(alpha: trackAlpha)
+      ..trackBorderColor = clear
+      ..textDirection = Directionality.of(context)
+      ..thickness = active ? 12.0 : 8.5
+      ..radius = Radius.circular(active ? 6.0 : 4.5)
+      ..trackRadius = const Radius.circular(6)
+      ..crossAxisMargin = 4
+      ..mainAxisMargin = 6
+      ..minLength = 44
+      ..minOverscrollLength = 24
+      ..padding = MediaQuery.paddingOf(context)
+      ..scrollbarOrientation = widget.scrollbarOrientation
+      ..ignorePointer = !enableGestures;
+  }
+
+  @override
+  void handleHover(PointerHoverEvent event) {
+    super.handleHover(event);
+    final over = isPointerOverScrollbar(
+      event.position,
+      event.kind,
+      forHover: true,
+    );
+    if (_hovered != over) {
+      _hovered = over;
+      updateScrollbarPainter();
+    }
+  }
+
+  @override
+  void handleHoverExit(PointerExitEvent event) {
+    super.handleHoverExit(event);
+    if (_hovered) {
+      _hovered = false;
+      updateScrollbarPainter();
+    }
+  }
+
+  @override
+  void handleThumbPressStart(Offset localPosition) {
+    super.handleThumbPressStart(localPosition);
+    if (!_dragging) {
+      _dragging = true;
+      updateScrollbarPainter();
+    }
+  }
+
+  @override
+  void handleThumbPressEnd(Offset localPosition, Velocity velocity) {
+    super.handleThumbPressEnd(localPosition, velocity);
+    if (_dragging) {
+      _dragging = false;
+      updateScrollbarPainter();
+    }
+  }
 }
 
 StudioPalette palette(BuildContext context) => StudioPalette(
@@ -136,6 +242,32 @@ bool quiet(BuildContext context) =>
 Duration motionTime(BuildContext context, [int millis = 200]) =>
     quiet(context) ? Duration.zero : Duration(milliseconds: millis);
 double pageInset(double width) => width < 600 ? 16 : 32;
+// The toolbar and content have 32 logical pixels of padding on either side.
+// Retain the original reading width on laptops. Above that, leave 12% of
+// the pane on either side of the content, measured after the sidebar.
+double pageBodyWidth(double available, {double readingWidth = 920}) =>
+    math.min(available, math.max(readingWidth, available * .76 + 64));
+
+double pageGutter(double available) =>
+    (available - pageBodyWidth(available)) / 2;
+
+class PageBody extends StatelessWidget {
+  const PageBody({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: constraints.hasBoundedWidth
+            ? pageGutter(constraints.maxWidth)
+            : 0,
+      ),
+      child: child,
+    ),
+  );
+}
+
 double dockClearance(bool hasPlayer) => hasPlayer ? 180 : 108;
 double detailClearance(bool hasPlayer) => hasPlayer ? 116 : 32;
 
@@ -1173,27 +1305,14 @@ class ModeSelector extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: radius,
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              colors.surface,
-                              Color.lerp(colors.surface, colors.fill, .24)!,
-                            ],
-                          ),
-                          border: Border.all(
-                            color: colors.high
-                                ? colors.ink
-                                : white.withValues(
-                                    alpha: colors.dark ? .23 : .92,
-                                  ),
-                          ),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x2209101c),
-                              offset: Offset(0, 1),
-                              blurRadius: 3,
-                            ),
+                          color: colors.tabFill,
+                          boxShadow: [
+                            if (!colors.high)
+                              BoxShadow(
+                                color: colors.accent.withValues(alpha: .21),
+                                offset: const Offset(0, 2),
+                                blurRadius: 6,
+                              ),
                           ],
                         ),
                       ),
@@ -1228,7 +1347,7 @@ class ModeSelector extends StatelessWidget {
                                 style: type(
                                   14,
                                   color: number == index
-                                      ? colors.ink
+                                      ? colors.tabLabel
                                       : colors.muted,
                                   weight: FontWeight.w600,
                                 ),

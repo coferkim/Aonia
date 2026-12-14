@@ -589,8 +589,8 @@ class _SearchPageState extends State<SearchPage> {
       final side = pageInset(MediaQuery.sizeOf(context).width);
       return Align(
         alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920),
+        child: SizedBox(
+          width: double.infinity,
           child: Column(
             children: [
               if (widget.showHeading)

@@ -123,10 +123,11 @@ void TestLiveFramelessMaximize(bool hidden) {
 
   HWND hwnd = CreateWindowW(
       kClass, L"Aonia Maximize Test",
-      WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
-          WS_CLIPCHILDREN,
+      WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
       100, 100, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
   Check(hwnd != nullptr, "CreateWindowW failed");
+  Check((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION,
+        "frameless top-level window must keep WS_CAPTION for native DWM animations");
 
   SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE |
                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -143,16 +144,19 @@ void TestLiveFramelessMaximize(bool hidden) {
 
   Check(IsZoomed(hwnd) != FALSE, "window should report IsZoomed after SW_MAXIMIZE");
   const RECT expected = aonia::MaximizedWorkArea(hwnd);
-  RECT window_rect{};
-  GetWindowRect(hwnd, &window_rect);
   RECT client_rect{};
   GetClientRect(hwnd, &client_rect);
+  POINT top_left{client_rect.left, client_rect.top};
+  POINT bottom_right{client_rect.right, client_rect.bottom};
+  ClientToScreen(hwnd, &top_left);
+  ClientToScreen(hwnd, &bottom_right);
+  const RECT screen_client{top_left.x, top_left.y, bottom_right.x, bottom_right.y};
 
-  Check(SameRect(window_rect, expected),
-        "maximized window rect must equal monitor work area (not fullscreen)");
-  Check((client_rect.right - client_rect.left) == (expected.right - expected.left) &&
-            (client_rect.bottom - client_rect.top) == (expected.bottom - expected.top),
-        "maximized client rect must match monitor work area");
+  // For WS_OVERLAPPEDWINDOW, Windows places the invisible resize frame outside
+  // the monitor edges while WM_NCCALCSIZE maps the visible client area to the
+  // exact monitor work area (never covering the taskbar).
+  Check(SameRect(screen_client, expected),
+        "maximized visible client rect must equal monitor work area (not fullscreen)");
 
   CheckPlayerExit(hwnd);
   if (!hidden) {

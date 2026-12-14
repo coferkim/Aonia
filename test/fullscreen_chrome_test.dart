@@ -108,6 +108,42 @@ void main() {
       await tap('exit-fullscreen');
     },
   );
+  for (final size in [const Size(320, 640), const Size(1536, 960)]) {
+    testWidgets(
+      'dynamic stage has live track credits and a usable queue at $size',
+      (tester) async {
+        final studio = await _show(tester, LyricScene.orbit, size: size);
+        final title = _key('stage-title'),
+            artist = _key('stage-artist'),
+            queue = _key('full-queue');
+        expect(tester.widget<Text>(title).data, studio.current!.title);
+        expect(tester.widget<Text>(artist).data, studio.current!.credit);
+        expect(tester.getTopLeft(title).dy, lessThan(60));
+        expect(tester.getTopLeft(title).dx, lessThan(50));
+        expect(tester.getCenter(_key('theme-rail-button')).dy, lessThan(60));
+        expect(
+          tester.getRect(queue).overlaps(tester.getRect(_key('theatre-glass'))),
+          isFalse,
+        );
+        await tester.tap(queue);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('播放队列 · '), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        expect(_opacity(tester, title), 1);
+        await tester.tapAt(const Offset(3, 3));
+        await tester.pumpAndSettle();
+        await studio.play(fixtureTracks.first, fixtureTracks);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(title).data, studio.current!.title);
+        expect(tester.widget<Text>(artist).data, studio.current!.credit);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(_opacity(tester, title), 0);
+        expect(_opacity(tester, artist), 0);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
   for (final scene in LyricScene.values) {
     testWidgets(
       'Windows ${scene.name} controls fade on idle, wake and stay visible during interaction',
@@ -120,6 +156,7 @@ void main() {
           theme,
           progress,
           _tool(CupertinoIcons.pause_fill),
+          if (scene.isDynamic) _key('full-queue'),
           exit,
         ];
         expect(_key('full-focus-toggle'), findsNothing);
@@ -250,6 +287,9 @@ void main() {
           final exit = _key('exit-fullscreen');
           final controls = [
             theme,
+            _key('stage-title'),
+            _key('stage-artist'),
+            _key('full-queue'),
             translate,
             progress,
             exit,

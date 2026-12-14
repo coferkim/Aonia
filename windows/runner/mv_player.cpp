@@ -166,6 +166,8 @@ struct MvSession : std::enable_shared_from_this<MvSession> {
       GetMonitorInfoW(MonitorFromWindow(popup, MONITOR_DEFAULTTONEAREST), &mi);
       const RECT& r = mi.rcMonitor;
       UpdateWindowCorners(true);
+      const MARGINS no_margins{0, 0, 0, 0};
+      DwmExtendFrameIntoClientArea(popup, &no_margins);
       SetWindowLongPtrW(popup, GWL_STYLE,
                         saved_style & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE));
       SetWindowPos(popup, HWND_TOP, r.left, r.top, r.right - r.left,
@@ -173,6 +175,8 @@ struct MvSession : std::enable_shared_from_this<MvSession> {
     } else {
       SetWindowLongPtrW(popup, GWL_STYLE, saved_style & ~WS_MAXIMIZE);
       SetWindowPlacement(popup, &saved_placement);
+      const MARGINS frame_margins{0, 0, 1, 0};
+      DwmExtendFrameIntoClientArea(popup, &frame_margins);
       SetWindowPos(popup, nullptr, 0, 0, 0, 0,
                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                        SWP_NOOWNERZORDER);
@@ -232,6 +236,11 @@ struct MvSession : std::enable_shared_from_this<MvSession> {
         }
         return 0;
       }
+      case WM_NCACTIVATE:
+        if ((!session || !session->html_fullscreen) && !IsIconic(hwnd)) {
+          return DefWindowProcW(hwnd, msg, wparam, static_cast<LPARAM>(-1));
+        }
+        break;
       case WM_NCCALCSIZE: {
         if (wparam) {
           if (session && session->html_fullscreen) return 0;
@@ -473,10 +482,11 @@ struct MvSession : std::enable_shared_from_this<MvSession> {
     const int left = area.left + (avail_w - width) / 2;
     const int top = area.top + (avail_h - height) / 2;
 
+    // Use WS_OVERLAPPEDWINDOW (including WS_CAPTION) so Windows DWM plays
+    // native open, close, minimize, maximize, and restore zoom animations.
     popup = CreateWindowExW(
         0, PopupClass(), window_title.c_str(),
-        WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX |
-            WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         left, top, width, height, nullptr, nullptr, GetModuleHandleW(nullptr),
         nullptr);
     if (!popup) {
@@ -486,9 +496,18 @@ struct MvSession : std::enable_shared_from_this<MvSession> {
     SetWindowLongPtrW(popup, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
 
     constexpr DWORD kUseImmersiveDarkMode = 20;
+    constexpr DWORD kBorderColor = 34;
+    constexpr DWORD kNoBorderColor = 0xfffffffe;
     const BOOL dark_title = TRUE;
+    const BOOL disable_transitions = FALSE;
     DwmSetWindowAttribute(popup, kUseImmersiveDarkMode, &dark_title,
                           sizeof(dark_title));
+    DwmSetWindowAttribute(popup, kBorderColor, &kNoBorderColor,
+                          sizeof(kNoBorderColor));
+    DwmSetWindowAttribute(popup, DWMWA_TRANSITIONS_FORCEDISABLED,
+                          &disable_transitions, sizeof(disable_transitions));
+    const MARGINS frame_margins{0, 0, 1, 0};
+    DwmExtendFrameIntoClientArea(popup, &frame_margins);
     UpdateWindowCorners(false);
     SetWindowPos(popup, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |

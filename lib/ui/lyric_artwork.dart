@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import '../studio/still_artwork.dart';
 import 'appearance.dart';
 import 'design.dart';
+import 'photo_picker.dart';
 
 /// A slot is independent of the current track. Keep its decoded image through
 /// lyric ticks and theme edits. Fall back to the song art if its file is lost.
@@ -199,22 +200,11 @@ class StageOptions extends StatelessWidget {
   }
 }
 
-Future<XFile?> _selectArtwork() => openFile(
-  acceptedTypeGroups: const [
-    XTypeGroup(
-      label: '图片',
-      extensions: ['jpg', 'jpeg', 'png', 'webp'],
-      mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-      uniformTypeIdentifiers: ['public.image'],
-    ),
-  ],
-);
-
 class LyricArtworkEditor extends StatefulWidget {
   const LyricArtworkEditor({
     super.key,
     required this.scene,
-    this.pick = _selectArtwork,
+    this.pick = pickPhoto,
   });
   final LyricScene scene;
   final Future<XFile?> Function() pick;

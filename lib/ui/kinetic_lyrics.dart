@@ -76,7 +76,6 @@ class _KineticLyrics extends StatelessWidget {
                   studio: studio,
                   lines: lines,
                   index: index,
-                  line: line,
                   calm: calm,
                   intro: intro,
                 ),
@@ -118,14 +117,12 @@ class _FlyingLine extends StatefulWidget {
     required this.studio,
     required this.lines,
     required this.index,
-    required this.line,
     required this.calm,
     required this.intro,
   });
   final StudioController studio;
   final List<LyricLine> lines;
   final int index;
-  final LyricLine line;
   final bool calm, intro;
 
   @override
@@ -134,72 +131,240 @@ class _FlyingLine extends StatefulWidget {
 
 class _FlyingLineState extends State<_FlyingLine>
     with TickerProviderStateMixin {
-  late double start;
+  late _OrbitRoute route = _OrbitRoute(widget.lines);
   late int goal;
+  _OrbitStop get stop => route.stops[goal];
   late bool playing;
-  late final travel = AnimationController(vsync: this, value: 1);
-  late final drift = ValueNotifier<double>(approach);
-  late final Ticker follow = createTicker(_followClock);
-  Duration lastFrame = Duration.zero;
+  late final Ticker _ticker = createTicker(_onTick);
+  final _frameTick = ValueNotifier<int>(0);
+  Duration _lastFrame = Duration.zero;
+  double _dist = 0, _distVel = 0;
+  double _panX = 0, _panXVel = 0;
+  double _panY = 0, _panYVel = 0;
+  double _gaze = 0, _gazeVel = 0;
+  int? _lastPosMs;
+  bool _reanchoredBySeek = false;
+  Size _stageSize = const Size(1280, 720);
+  bool _hasStageSize = false;
 
-  double get distance {
-    // Analytic easing avoids solving a Bezier at each frame. The derivative
-    // stays positive and flattens to zero as the sustained motion takes over.
-    final t = travel.value;
-    final u = 1 - t;
-    final progress = 1 - u * u * u * (1 + 2.6 * t);
-    return start + (goal + drift.value - start) * progress;
+  double get distance => _dist;
+
+  static const _cruise = .200;
+  static const _lead = .048;
+  static const _tail = .28;
+
+  static (double, double) _stepSpring(
+    double x,
+    double v,
+    double target,
+    double omega,
+    double dt,
+  ) {
+    final diff = x - target;
+    final exp = math.exp(-omega * dt);
+    final nextX = target + (diff + (v + omega * diff) * dt) * exp;
+    final nextV = (v - omega * (v + omega * diff) * dt) * exp;
+    return (nextX, nextV);
   }
 
-  int get span {
-    final next = widget.index + 1;
-    return next == widget.lines.length
-        ? 4200
-        : math.max(
-            1,
-            (widget.lines[next].time! - widget.line.time!).inMilliseconds,
-          );
+  double _approachFor(int stopIndex, int nowMs) {
+    final s = route.stops[stopIndex];
+    final t = ((nowMs - s.startMs) / math.max(1, s.span)).clamp(0.0, 1.0);
+    // Keep advancing steadily through the entire phrase and ease into the
+    // upcoming turn during the final 28% so velocity never stalls.
+    final lead = ((t - (1 - _tail)) / _tail).clamp(0.0, 1.0);
+    return -.145 + _cruise * t + _lead * lead * lead;
   }
 
-  double get approach {
-    final elapsed =
-        (widget.studio.lyricTimeline.value.position - widget.line.time!)
-            .inMilliseconds;
-    return -.09 + .14 * (elapsed / span).clamp(0.0, 1.0);
+  double _readProgressFor(int nowMs) {
+    if (widget.intro) return 0;
+    final row = widget.lines[widget.index];
+    if (stop.first == stop.last && row.words.isNotEmpty) {
+      final words = row.words;
+      if (nowMs <= words.first.startMs) return 0;
+      var total = 0.0;
+      var covered = 0.0;
+      for (final word in words) {
+        var weight = 0.0;
+        for (final rune in word.text.runes) {
+          weight += rune > 0x7f ? 1.0 : .56;
+        }
+        weight = math.max(.25, weight);
+        total += weight;
+        final dur = word.durationMs > 0 ? word.durationMs : 120;
+        if (nowMs >= word.startMs + dur) {
+          covered += weight;
+        } else if (nowMs > word.startMs) {
+          covered += weight * ((nowMs - word.startMs) / dur).clamp(0.0, 1.0);
+        }
+      }
+      return total <= 0 ? 0 : (covered / total).clamp(0.0, 1.0);
+    }
+    final u = ((nowMs - stop.startMs) / math.max(1, stop.span * .90)).clamp(
+      0.0,
+      1.0,
+    );
+    return .5 - .5 * math.cos(math.pi * u);
   }
 
-  void syncDrift() {
-    if (widget.calm ||
-        !widget.studio.playing ||
-        follow.isActive ||
-        approach <= drift.value) {
+  ({double x, double y}) _panTargetFor(int nowMs) {
+    final p = _readProgressFor(nowMs);
+    final range = stop.panRangeFor(_stageSize);
+    return (
+      x: range.startX + (range.endX - range.startX) * p,
+      y: range.startY + (range.endY - range.startY) * p,
+    );
+  }
+
+  double _gazeTargetFor(int nowMs) {
+    final p = _readProgressFor(nowMs);
+    return stop.gazeSweep * (-.55 + 1.55 * p);
+  }
+
+  void _reanchor(int nowMs) {
+    _ticker.stop();
+    _lastFrame = Duration.zero;
+    _dist = goal + _approachFor(goal, nowMs);
+    final panGoal = _panTargetFor(nowMs);
+    _panX = panGoal.x;
+    _panY = panGoal.y;
+    _gaze = _gazeTargetFor(nowMs);
+    _distVel = _panXVel = _panYVel = _gazeVel = 0;
+    _lastPosMs = nowMs;
+  }
+
+  void _ensureTicking() {
+    if (widget.calm || _ticker.isActive) return;
+    _lastFrame = Duration.zero;
+    _ticker.start();
+  }
+
+  bool _needsMotion(int nowMs) {
+    final distGoal = goal + _approachFor(goal, nowMs);
+    final panGoal = _panTargetFor(nowMs);
+    final gazeGoal = _gazeTargetFor(nowMs);
+    return (distGoal - _dist) > 6e-3 ||
+        _distVel.abs() > 2.5e-2 ||
+        (panGoal.x - _panX).abs() > 2.5e-3 ||
+        _panXVel.abs() > 1e-2 ||
+        (panGoal.y - _panY).abs() > 2.5e-3 ||
+        _panYVel.abs() > 1e-2 ||
+        (gazeGoal - _gaze).abs() > 1.8e-3 ||
+        _gazeVel.abs() > 8e-3;
+  }
+
+  void _onClock() {
+    final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    final prevMs = _lastPosMs;
+    _lastPosMs = nowMs;
+    if (widget.calm) return;
+    if (prevMs != null && (nowMs < prevMs - 120 || nowMs - prevMs > 3200)) {
+      _reanchoredBySeek = true;
+      _reanchor(nowMs);
+      _frameTick.value++;
       return;
     }
-    lastFrame = Duration.zero;
-    follow.start();
+    _reanchoredBySeek = false;
+    if (!widget.studio.playing) return;
+    if (_needsMotion(nowMs)) _ensureTicking();
   }
 
-  // Filter the lyric clock on vsync without restarting a tween for every
-  // sample. Never pull an in-flight plane away from the viewer.
-  void _followClock(Duration elapsed) {
-    final dt = (elapsed - lastFrame).inMicroseconds;
-    lastFrame = elapsed;
-    final gap = approach - drift.value;
-    if (gap < .00001 || !widget.studio.playing) {
-      if (gap > 0 && widget.studio.playing) drift.value += gap;
-      follow.stop();
-      return;
+  void _onTick(Duration elapsed) {
+    final dt = ((elapsed - _lastFrame).inMicroseconds / 1e6).clamp(0.0, .5);
+    _lastFrame = elapsed;
+    if (dt <= 0) return;
+
+    final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    final distGoal = goal + _approachFor(goal, nowMs);
+    final panGoal = _panTargetFor(nowMs);
+    final gazeGoal = _gazeTargetFor(nowMs);
+    final speed = widget.studio.effectiveSpeed;
+    final sec = (stop.span / 1000.0 / speed).clamp(.55, 4.2);
+
+    // Slower, weightier critically damped glide during playback; prompt settle
+    // when scrubbing between stops while paused.
+    final omegaDist = playing
+        ? (4.75 / math.pow(sec, .32)).clamp(3.55, 5.8) * speed
+        : 7.8;
+    final omegaPan = playing
+        ? (4.05 / math.pow(sec, .26)).clamp(3.25, 5.0) * speed
+        : 7.2;
+
+    if (distGoal > _dist) {
+      final gap = distGoal - _dist;
+      // Raising omega to at least v/gap guarantees zero overshoot and strictly
+      // monotonic forward approach across abrupt tempo changes.
+      final wEff = math.max(omegaDist, _distVel / math.max(1e-4, gap));
+      final (nextDist, nextVel) = _stepSpring(
+        _dist,
+        _distVel,
+        distGoal,
+        wEff,
+        dt,
+      );
+      _dist = math.min(distGoal, math.max(_dist, nextDist));
+      _distVel = nextVel < 0 ? 0 : nextVel;
+    } else {
+      _distVel = 0;
     }
-    drift.value += gap * (1 - math.exp(-dt / 85000));
+
+    final (nextPanX, nextPanXVel) = _stepSpring(
+      _panX,
+      _panXVel,
+      panGoal.x,
+      omegaPan,
+      dt,
+    );
+    _panX = nextPanX;
+    _panXVel = nextPanXVel;
+
+    final (nextPanY, nextPanYVel) = _stepSpring(
+      _panY,
+      _panYVel,
+      panGoal.y,
+      omegaPan,
+      dt,
+    );
+    _panY = nextPanY;
+    _panYVel = nextPanYVel;
+
+    final (nextGaze, nextGazeVel) = _stepSpring(
+      _gaze,
+      _gazeVel,
+      gazeGoal,
+      omegaPan,
+      dt,
+    );
+    _gaze = nextGaze;
+    _gazeVel = nextGazeVel;
+
+    final distSettled =
+        (distGoal - _dist) <= 6e-3 && _distVel.abs() <= 2.5e-2;
+    final panXSettled =
+        (panGoal.x - _panX).abs() <= 2.5e-3 && _panXVel.abs() <= 1e-2;
+    final panYSettled =
+        (panGoal.y - _panY).abs() <= 2.5e-3 && _panYVel.abs() <= 1e-2;
+    final gazeSettled =
+        (gazeGoal - _gaze).abs() <= 1.8e-3 && _gazeVel.abs() <= 8e-3;
+
+    if (distSettled && panXSettled && panYSettled && gazeSettled) {
+      if (distGoal > _dist) _dist = distGoal;
+      _panX = panGoal.x;
+      _panY = panGoal.y;
+      _gaze = gazeGoal;
+      _distVel = _panXVel = _panYVel = _gazeVel = 0;
+      _ticker.stop();
+    }
+    _frameTick.value++;
   }
 
   @override
   void initState() {
     super.initState();
     playing = widget.studio.playing;
-    goal = widget.index;
-    start = goal + drift.value;
-    widget.studio.lyricTimeline.addListener(syncDrift);
+    goal = route.stopFor[widget.index];
+    _reanchor(widget.studio.lyricTimeline.value.position.inMilliseconds);
+    widget.studio.lyricTimeline.addListener(_onClock);
   }
 
   @override
@@ -207,55 +372,58 @@ class _FlyingLineState extends State<_FlyingLine>
     super.didUpdateWidget(oldWidget);
     final changedStudio = widget.studio != oldWidget.studio;
     if (changedStudio) {
-      oldWidget.studio.lyricTimeline.removeListener(syncDrift);
-      widget.studio.lyricTimeline.addListener(syncDrift);
+      oldWidget.studio.lyricTimeline.removeListener(_onClock);
+      widget.studio.lyricTimeline.addListener(_onClock);
     }
     final wasPlaying = playing;
     playing = widget.studio.playing;
+    final changedLines = oldWidget.lines != widget.lines;
+    if (changedLines) route = _OrbitRoute(widget.lines);
+    final next = route.stopFor[widget.index];
+    final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    final prevMs = _lastPosMs;
+    _lastPosMs = nowMs;
+
+    // The word clock can cross any number of cues inside one stop.
+    // Do not interrupt the camera spring at these boundaries.
     if (!changedStudio &&
-        oldWidget.index == widget.index &&
-        oldWidget.calm == widget.calm &&
-        oldWidget.line.time == widget.line.time &&
-        oldWidget.line.text == widget.line.text) {
+        !changedLines &&
+        goal == next &&
+        oldWidget.calm == widget.calm) {
       if (wasPlaying && !playing) {
-        travel.stop();
-        follow.stop();
-      } else if (!wasPlaying && playing) {
-        if (travel.value < 1) travel.forward();
-        syncDrift();
+        _ticker.stop();
+      } else if (!wasPlaying && playing && _needsMotion(nowMs)) {
+        _ensureTicking();
       }
       return;
     }
-    final here = distance;
-    follow.stop();
-    goal = widget.index;
-    drift.value = approach;
+    final previousGoal = goal;
+    goal = next;
+    final wasSeek = _reanchoredBySeek;
+    _reanchoredBySeek = false;
+    final jumped =
+        wasSeek ||
+        (prevMs != null && (nowMs < prevMs - 120 || nowMs - prevMs > 3200));
     if (changedStudio ||
+        changedLines ||
         widget.calm ||
         oldWidget.calm ||
-        goal != oldWidget.index + 1 ||
-        goal - here > 1.9) {
+        jumped ||
+        goal != previousGoal + 1 ||
+        goal - _dist > 1.9) {
       // Re-anchor seeks, including a one-line rewind, without flying backwards.
-      start = goal + drift.value;
-      travel.value = 1;
+      _reanchor(nowMs);
       return;
     }
-    start = here;
-    travel.duration = Duration(
-      milliseconds: (span * .47 / widget.studio.effectiveSpeed).round().clamp(
-        175,
-        860,
-      ),
-    );
-    travel.forward(from: 0);
+    // Preserve exact world position and velocity across normal forward steps.
+    _ensureTicking();
   }
 
   @override
   void dispose() {
-    widget.studio.lyricTimeline.removeListener(syncDrift);
-    follow.dispose();
-    drift.dispose();
-    travel.dispose();
+    widget.studio.lyricTimeline.removeListener(_onClock);
+    _ticker.dispose();
+    _frameTick.dispose();
     super.dispose();
   }
 
@@ -267,35 +435,38 @@ class _FlyingLineState extends State<_FlyingLine>
     final blur = !widget.calm && (settings?.orbitBlur ?? true);
     final font = type(100, weight: FontWeight.w600, height: 1.29, color: c.ink)
         .copyWith(
-          fontFamily: Appearance.activeFont ?? 'SimSun',
+          fontFamily: Appearance.activeFont ?? systemFace,
           fontFamilyFallback: [systemFace, ...systemFallback],
         );
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
         if (size.isEmpty) return const SizedBox.shrink();
-        final w = size.width, h = size.height;
+        if (!_hasStageSize) {
+          _stageSize = size;
+          _hasStageSize = true;
+          final nowMs =
+              widget.studio.lyricTimeline.value.position.inMilliseconds;
+          final panGoal = _panTargetFor(nowMs);
+          _panX = panGoal.x;
+          _panY = panGoal.y;
+          _gaze = _gazeTargetFor(nowMs);
+        } else if (_stageSize != size) {
+          _stageSize = size;
+        }
+        final w = size.width;
         final index = widget.index;
-        Widget phrase(int i) {
+        final labelSize = _OrbitFrame.labelBounds(size);
+        Widget phrase(int i, {bool cue = false, bool run = false}) {
           final current = i == index;
           final live = current && !widget.intro;
           final row = widget.lines[i];
           final base = font.copyWith(
-            color: current && widget.intro
+            color: cue
+                ? c.lyricInk.withValues(alpha: .84)
+                : (run && i > index) || (current && widget.intro)
                 ? c.ink.withValues(alpha: .62)
                 : c.ink,
-            shadows: !glow || !live
-                ? null
-                : [
-                    Shadow(
-                      color: c.accent.withValues(alpha: c.dark ? .44 : .23),
-                      blurRadius: 19,
-                    ),
-                    Shadow(
-                      color: c.paper.withValues(alpha: .72),
-                      blurRadius: 7,
-                    ),
-                  ],
           );
           Widget text = live
               ? _TimedWords(
@@ -307,6 +478,7 @@ class _FlyingLineState extends State<_FlyingLine>
                 )
               : Text(row.text);
           if (live &&
+              !cue &&
               row.words.isEmpty &&
               !widget.calm &&
               (settings?.orbitSweep ?? true)) {
@@ -318,11 +490,15 @@ class _FlyingLineState extends State<_FlyingLine>
             text = _LineSheen(
               clock: widget.studio.lyricTimeline,
               start: row.time!.inMilliseconds,
-              span: span.clamp(500, 7500),
+              span: span.clamp(run ? 100 : 500, 7500),
               child: text,
             );
           }
+          // A short preceding line occupies the space above this lyric.
+          // Leave it clear of flying echoes while retaining the timed accent.
           if (live &&
+              !cue &&
+              stop.first == stop.last &&
               row.words.isNotEmpty &&
               !widget.calm &&
               (settings?.orbitEcho ?? true) &&
@@ -338,50 +514,462 @@ class _FlyingLineState extends State<_FlyingLine>
               child: text,
             );
           }
-          final plane = RepaintBoundary(
-            child: SizedBox(
-              width: w * .775,
-              height: math.min(h * .225, w * .153),
-              child: FittedBox(
-                fit: BoxFit.contain,
-                child: DefaultTextStyle(style: base, child: text),
+          if (glow && !cue && !widget.intro) {
+            // Keep the emissive layer attached to the same world-space plane,
+            // independently of which sentence currently owns the word clock.
+            text = Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: AnimatedBuilder(
+                    animation: _frameTick,
+                    child: _OrbitLight(row.text, font),
+                    builder: (context, child) {
+                      final depth = route.stopFor[i] - distance;
+                      final enter = Curves.easeInOutSine.transform(
+                        ((1.12 - depth) / .73).clamp(0.0, 1.0),
+                      );
+                      final leave = Curves.easeInOutSine.transform(
+                        ((depth + _OrbitFrame.fadeEnd) / .16).clamp(0.0, 1.0),
+                      );
+                      return Opacity(
+                        key: ValueKey(('orbit-glow', i)),
+                        opacity: enter * leave,
+                        child: child,
+                      );
+                    },
+                  ),
+                ),
+                text,
+              ],
+            );
+          }
+          return ExcludeSemantics(
+            excluding: !current,
+            child: DefaultTextStyle(style: base, child: text),
+          );
+        }
+
+        Widget fitted(Widget child) =>
+            FittedBox(fit: BoxFit.contain, child: child);
+        Widget caption(int position) {
+          final group = route.stops[position];
+          final first = group.first, last = group.last;
+          final single = first == last;
+          // Keep singer cues in the shot even if no sample lands on the
+          // cue. For rapid sung exchanges give both rows equal weight.
+          final cue =
+              last == first + 1 &&
+              (widget.lines[last].time! - widget.lines[first].time!)
+                      .inMilliseconds <=
+                  340 &&
+              group.span >= 1100 &&
+              widget.lines[first].text.characters.length <= 12;
+          final split = (first + last + 1) ~/ 2;
+          Widget row(int begin, int end) => fitted(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 36,
+              children: [
+                for (var i = begin; i < end; i++)
+                  phrase(i, cue: cue && i == first, run: !cue),
+              ],
+            ),
+          );
+          final stopBox = group.boxSize(size);
+          Widget styledSingle() {
+            if (group.layout == _OrbitLayout.singleWide ||
+                group.parts.isEmpty) {
+              return fitted(phrase(last));
+            }
+            final current = last == index;
+            final live = current && !widget.intro;
+            final row = widget.lines[last];
+            final baseColor = (current && widget.intro)
+                ? c.ink.withValues(alpha: .62)
+                : c.ink;
+            final baseStyle = font.copyWith(color: baseColor);
+            final verticalFont = baseStyle.copyWith(height: 1.08);
+            final heroFont = baseStyle.copyWith(fontWeight: FontWeight.w700);
+            final companionFont = baseStyle.copyWith(
+              color: baseColor.withValues(alpha: .84),
+            );
+            final parts = group.parts;
+
+            Widget renderPart(
+              LyricLine part, {
+              required bool emissive,
+              required TextAlign align,
+              TextStyle? styleOverride,
+            }) {
+              final partStyle = styleOverride ?? baseStyle;
+              if (emissive) {
+                return _OrbitLight(part.text, partStyle, align: align);
+              }
+              final Widget content = live
+                  ? _TimedWords(
+                      line: part,
+                      studio: widget.studio,
+                      align: align,
+                      spotlight: true,
+                      orbit: true,
+                    )
+                  : Text(part.text, textAlign: align);
+              return DefaultTextStyle(style: partStyle, child: content);
+            }
+
+            Widget layoutBody({required bool emissive}) {
+              switch (group.layout) {
+                case _OrbitLayout.singleWide:
+                  return fitted(
+                    renderPart(
+                      parts.first,
+                      emissive: emissive,
+                      align: TextAlign.center,
+                    ),
+                  );
+                case _OrbitLayout.stackedTwo:
+                  final inset = stopBox.width * (.08 + .05 * group.variation);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 47,
+                        child: Padding(
+                          padding: EdgeInsets.only(right: inset),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: fitted(
+                              renderPart(
+                                parts[0],
+                                emissive: emissive,
+                                align: TextAlign.left,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(flex: 6),
+                      Expanded(
+                        flex: 47,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: inset),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: fitted(
+                              renderPart(
+                                parts[1],
+                                emissive: emissive,
+                                align: TextAlign.right,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                case _OrbitLayout.contrastDuo:
+                  final heroBottom = group.heroBottom;
+                  final inset = stopBox.width * .07;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: heroBottom ? 36 : 59,
+                        child: Padding(
+                          padding: EdgeInsets.only(right: inset),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: fitted(
+                              renderPart(
+                                parts[0],
+                                emissive: emissive,
+                                align: TextAlign.left,
+                                styleOverride: heroBottom
+                                    ? companionFont
+                                    : heroFont,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(flex: 5),
+                      Expanded(
+                        flex: heroBottom ? 59 : 36,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: inset),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: fitted(
+                              renderPart(
+                                parts[1],
+                                emissive: emissive,
+                                align: TextAlign.right,
+                                styleOverride: heroBottom
+                                    ? heroFont
+                                    : companionFont,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                case _OrbitLayout.steppedCascade:
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 31,
+                        child: Padding(
+                          padding: EdgeInsets.only(right: stopBox.width * .19),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: fitted(
+                              renderPart(
+                                parts[0],
+                                emissive: emissive,
+                                align: TextAlign.left,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(flex: 4),
+                      Expanded(
+                        flex: 30,
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: stopBox.width * .09,
+                          ),
+                          child: Align(
+                            alignment: Alignment.center,
+                            child: fitted(
+                              renderPart(
+                                parts[1],
+                                emissive: emissive,
+                                align: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const Spacer(flex: 4),
+                      Expanded(
+                        flex: 31,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: stopBox.width * .19),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: fitted(
+                              renderPart(
+                                parts[2],
+                                emissive: emissive,
+                                align: TextAlign.right,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                case _OrbitLayout.verticalFlow:
+                  if (parts.length == 1) {
+                    return Center(
+                      child: fitted(
+                        renderPart(
+                          parts[0],
+                          emissive: emissive,
+                          align: TextAlign.center,
+                          styleOverride: verticalFont,
+                        ),
+                      ),
+                    );
+                  }
+                  final stagger = stopBox.height * .12;
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 45,
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: stagger),
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: fitted(
+                              renderPart(
+                                parts[0],
+                                emissive: emissive,
+                                align: TextAlign.center,
+                                styleOverride: verticalFont,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: stopBox.width * .10,
+                        child: emissive
+                            ? null
+                            : Center(
+                                child: Container(
+                                  width: 1.5,
+                                  height: stopBox.height * .34,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(1),
+                                    color: c.ink.withValues(alpha: .18),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      Expanded(
+                        flex: 45,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: stagger),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: fitted(
+                              renderPart(
+                                parts[1],
+                                emissive: emissive,
+                                align: TextAlign.center,
+                                styleOverride: verticalFont,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+              }
+            }
+
+            Widget body = layoutBody(emissive: false);
+            if (live &&
+                row.words.isEmpty &&
+                !widget.calm &&
+                (settings?.orbitSweep ?? true)) {
+              final span = last + 1 < widget.lines.length
+                  ? (widget.lines[last + 1].time! - row.time!).inMilliseconds
+                  : 4200;
+              body = _LineSheen(
+                clock: widget.studio.lyricTimeline,
+                start: row.time!.inMilliseconds,
+                span: span.clamp(500, 7500),
+                vertical: group.isVertical,
+                diagonal: !group.isVertical,
+                child: body,
+              );
+            }
+            if (glow && !widget.intro) {
+              body = Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: _frameTick,
+                      child: layoutBody(emissive: true),
+                      builder: (context, child) {
+                        final depth = route.stopFor[last] - distance;
+                        final enter = Curves.easeInOutSine.transform(
+                          ((1.12 - depth) / .73).clamp(0.0, 1.0),
+                        );
+                        final leave = Curves.easeInOutSine.transform(
+                          ((depth + _OrbitFrame.fadeEnd) / .16).clamp(0.0, 1.0),
+                        );
+                        return Opacity(
+                          key: ValueKey(('orbit-glow', last)),
+                          opacity: enter * leave,
+                          child: child,
+                        );
+                      },
+                    ),
+                  ),
+                  body,
+                ],
+              );
+            }
+            return ExcludeSemantics(
+              excluding: !current,
+              child: DefaultTextStyle(style: baseStyle, child: body),
+            );
+          }
+
+          return SizedBox(
+            width: math.min(size.width, stopBox.width),
+            height: math.min(size.height, stopBox.height),
+            child: OverflowBox(
+              minWidth: stopBox.width,
+              maxWidth: stopBox.width,
+              minHeight: stopBox.height,
+              maxHeight: stopBox.height,
+              child: RepaintBoundary(
+                child: SizedBox.fromSize(
+                  key: ValueKey(('orbit-box', last)),
+                  size: stopBox,
+                  child: single
+                      ? styledSingle()
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: cue ? 30 : 48,
+                              child: row(first, split),
+                            ),
+                            const Spacer(flex: 4),
+                            Expanded(
+                              flex: cue ? 66 : 48,
+                              child: row(split, last + 1),
+                            ),
+                          ],
+                        ),
+                ),
               ),
             ),
           );
-          return ExcludeSemantics(excluding: !current, child: plane);
         }
 
-        if (widget.calm) return Center(child: phrase(index));
-        final first = math.max(0, math.min(index, start.floor()) - 1);
-        final last = math.min(
-          widget.lines.length - 1,
-          math.max(index, start.ceil()) + 3,
-        );
-        final captions = {for (int i = last; i >= first; i--) i: phrase(i)};
+        if (widget.calm) {
+          return Center(
+            child: SizedBox.fromSize(
+              size: labelSize,
+              child: fitted(phrase(index)),
+            ),
+          );
+        }
+        final first = math.max(0, _dist.floor());
+        final last = math.min(route.stops.length - 1, goal + 3);
+        final captions = {for (int i = last; i >= first; i--) i: caption(i)};
         return IgnorePointer(
           child: AmbientMotion(
             enabled: widget.studio.playing,
             period: const Duration(seconds: 26),
             builder: (_, phase) => AnimatedBuilder(
-              animation: Listenable.merge([travel, drift, phase]),
+              animation: Listenable.merge([_frameTick, phase]),
               builder: (_, _) {
                 final frame = _OrbitFrame(
+                  route,
                   size,
                   distance,
                   phase.value * math.pi * 2,
+                  panX: _panX,
+                  panY: _panY,
+                  gaze: _gaze,
                 );
                 final planes = <Widget>[];
                 for (final entry in captions.entries) {
                   final i = entry.key;
+                  final line = route.stops[i].last;
                   final (matrix, alpha) = frame.plane(i);
                   if (alpha < .005) continue;
-                  final depth = (i - distance).abs();
+                  final depth = i - distance;
                   final sigma =
-                      ((depth - .11) * 1.14).clamp(0.0, 3.2) *
+                      ((depth - .14) * 1.14).clamp(0.0, 3.2) *
                       (w / 1240).clamp(.42, 1.6);
                   planes.add(
                     Transform(
-                      key: ValueKey(('orbit-plane', i)),
+                      key: ValueKey(('orbit-plane', line)),
                       alignment: Alignment.center,
                       transform: matrix,
                       child: Opacity(
@@ -389,7 +977,7 @@ class _FlyingLineState extends State<_FlyingLine>
                         child: !blur
                             ? entry.value
                             : ImageFiltered(
-                                key: ValueKey(('orbit-blur', i)),
+                                key: ValueKey(('orbit-blur', line)),
                                 enabled: sigma > .055,
                                 imageFilter: ImageFilter.blur(
                                   sigmaX: sigma,
@@ -419,6 +1007,52 @@ class _FlyingLineState extends State<_FlyingLine>
           ),
         );
       },
+    );
+  }
+}
+
+/// Paint soft light behind the run. Cache the shaped glyphs, so camera
+/// motion only composites opacity and the unblurred type stays crisp.
+class _OrbitLight extends StatelessWidget {
+  const _OrbitLight(this.text, this.font, {this.align = TextAlign.center});
+  final String text;
+  final TextStyle font;
+  final TextAlign align;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = palette(context);
+    final core = Color.lerp(white, c.accent, c.dark ? .16 : .04)!;
+    final bloom = Color.lerp(c.accent, white, c.dark ? .32 : .56)!;
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        child: RichText(
+          softWrap: false,
+          overflow: TextOverflow.visible,
+          textAlign: align,
+          textScaler: MediaQuery.textScalerOf(context),
+          text: TextSpan(
+            text: text,
+            style: font.copyWith(
+              color: clear,
+              shadows: [
+                Shadow(
+                  color: bloom.withValues(alpha: c.dark ? .36 : .21),
+                  blurRadius: 42,
+                ),
+                Shadow(
+                  color: core.withValues(alpha: c.dark ? .22 : .48),
+                  blurRadius: 16,
+                ),
+                Shadow(
+                  color: core.withValues(alpha: c.dark ? .28 : .67),
+                  blurRadius: 5,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -638,10 +1272,13 @@ class _LineSheen extends StatelessWidget {
     required this.start,
     required this.span,
     required this.child,
+    this.vertical = false,
+    this.diagonal = false,
   });
   final ValueListenable<Timeline> clock;
   final int start, span;
   final Widget child;
+  final bool vertical, diagonal;
 
   @override
   Widget build(BuildContext context) {
@@ -654,13 +1291,23 @@ class _LineSheen extends StatelessWidget {
           0.0,
           1.0,
         );
-        final x = -1.16 + t * 2.32;
+        final s = -1.16 + t * 2.32;
+        final begin = vertical
+            ? Alignment(0, s - .68)
+            : diagonal
+            ? Alignment(s - .62, s * .65 - .52)
+            : Alignment(s - .68, 0);
+        final end = vertical
+            ? Alignment(0, s + .68)
+            : diagonal
+            ? Alignment(s + .62, s * .65 + .52)
+            : Alignment(s + .68, 0);
         return ShaderMask(
           key: const ValueKey('orbit-line-sheen'),
           blendMode: BlendMode.srcIn,
           shaderCallback: (rect) => LinearGradient(
-            begin: Alignment(x - .68, 0),
-            end: Alignment(x + .68, 0),
+            begin: begin,
+            end: end,
             colors: [c.ink, c.lyricInk, c.ink],
             stops: const [0, .5, 1],
           ).createShader(rect),

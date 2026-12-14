@@ -71,6 +71,10 @@ void TestEscapingAndHtml() {
   const std::string light_html = aonia::BuildMvPlayerHtml("#e11d48", false);
   Check(light_html.find("data-theme=\"light\"") != std::string::npos,
         "light theme attribute must be set");
+  Check(html.find("--glass-bg:rgba(14,16,22,.24);") != std::string::npos,
+        "MV overlay chrome should stay ultra-translucent so video is not obscured");
+  Check(html.find("#dock-wrap{bottom:0;padding:8px 16px 12px;display:flex;justify-content:center;background:none;") != std::string::npos,
+        "MV bottom dock wrapper should avoid heavy opaque gradient curtains");
 }
 
 }  // namespace

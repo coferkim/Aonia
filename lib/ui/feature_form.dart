@@ -9,17 +9,12 @@ import '../features/service.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
+import 'photo_picker.dart';
 import 'social_widgets.dart' show SocialImage;
 import 'feature_layout.dart';
 import 'record_widgets.dart';
 
 Future<MusicUpload?> pickFeatureFile(String name) async {
-  const image = XTypeGroup(
-    label: '图片',
-    extensions: ['jpg', 'jpeg', 'png', 'webp'],
-    mimeTypes: ['image/*'],
-    uniformTypeIdentifiers: ['public.image'],
-  );
   const audio = XTypeGroup(
     label: '音频',
     extensions: [
@@ -37,9 +32,14 @@ Future<MusicUpload?> pickFeatureFile(String name) async {
     mimeTypes: ['audio/*'],
     uniformTypeIdentifiers: ['public.audio'],
   );
-  final file = await openFile(
-    acceptedTypeGroups: [name == 'imgFile' ? image : audio],
-  );
+  final XFile? file;
+  try {
+    file = name == 'imgFile'
+        ? await pickPhoto()
+        : await openFile(acceptedTypeGroups: const [audio]);
+  } on FormatException catch (error) {
+    throw FeatureFailure(error.message);
+  }
   if (file == null) return null;
   final bytes = await file.readAsBytes();
   if (bytes.isEmpty) throw const FeatureFailure('所选文件为空');

@@ -483,7 +483,9 @@ class NativeStudio
   }
 
   String _lyricText(dynamic body) {
-    if (body is! Map || body['nolyric'] == true) return '';
+    if (body is! Map || body['nolyric'] == true || body['pureMusic'] == true) {
+      return '';
+    }
     String text(dynamic entry) => switch (entry) {
       {'lyric': final String lyric} => lyric,
       final String lyric => lyric,
@@ -493,14 +495,20 @@ class NativeStudio
     final yrc = text(body['yrc']);
     final wordTimed = yrc.trim().isEmpty ? text(body['klyric']) : yrc;
     final words = parseLyrics(wordTimed);
+    final standardLines = parseLyrics(standard);
     final useWords = words.any((line) => line.words.isNotEmpty);
     final primary = useWords
         ? wordTimed
-        : parseLyrics(standard).firstOrNull?.time != null
+        : standardLines.firstOrNull?.time != null
         ? standard
         : words.firstOrNull?.time != null
         ? wordTimed
-        : standard;
+        : standardLines.isNotEmpty
+        ? standard
+        : words.isNotEmpty
+        ? wordTimed
+        : '';
+    if (primary.trim().isEmpty) return '';
     final timedTranslation = useWords ? text(body['ytlrc']) : '';
     final translation = timedTranslation.isNotEmpty
         ? timedTranslation
@@ -735,10 +743,15 @@ class NativeStudio
   static String _cleanSearchTerm(String text) =>
       text.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
-  static String _normalizeMatchKey(String text) => text
-      .toLowerCase()
-      .replaceAll(RegExp(r'[\s_\-/\\()\[\]（）【】<>《》·,，.。!！?？:：;；"\x27]+'), '')
-      .trim();
+  static String _normalizeMatchKey(String text) {
+    final cleaned = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s_\-/\\()\[\]（）【】<>《》·,，.。!！?？:：;；"\x27]+'), '')
+        .trim();
+    // Preserve pure punctuation/symbol titles instead of collapsing them to empty.
+    if (cleaned.isNotEmpty) return cleaned;
+    return text.toLowerCase().replaceAll(RegExp(r'\s+'), '').trim();
+  }
 
   static int _scoreLocalMatch(
     StudioTrack candidate, {
@@ -753,8 +766,8 @@ class NativeStudio
     var score = 0;
     if (normCandTitle == normTitle) {
       score += 60;
-    } else if (normTitle.length >= 2 &&
-        normCandTitle.length >= 2 &&
+    } else if ((normTitle.length >= 2 && normCandTitle.length >= 2 ||
+            (normTitle.runes.length == 1 && normTitle.runes.first > 0x7f)) &&
         (normCandTitle.contains(normTitle) ||
             normTitle.contains(normCandTitle))) {
       score += 40;

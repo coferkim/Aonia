@@ -132,9 +132,11 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // Use WS_OVERLAPPEDWINDOW (with WS_CAPTION) so DWM enables native Windows
+  // open, close, minimize, maximize, and restore zoom animations while
+  // WM_NCCALCSIZE keeps the custom borderless titlebar.
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_POPUP | WS_THICKFRAME | WS_SYSMENU |
-          WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
       Scale(size.width, scale_factor), Scale(size.height, scale_factor),
       nullptr, nullptr, GetModuleHandle(nullptr), this);

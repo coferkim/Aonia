@@ -24,7 +24,7 @@ class _TimedWords extends StatelessWidget {
       child: _WordLight(
         key: ValueKey((line.time, line.text, line.words.length)),
         line: line,
-        clock: studio.lyricTimeline,
+        studio: studio,
         align: align,
         spotlight: spotlight,
         orbit: orbit,
@@ -37,13 +37,13 @@ class _WordLight extends StatefulWidget {
   const _WordLight({
     super.key,
     required this.line,
-    required this.clock,
+    required this.studio,
     required this.align,
     required this.spotlight,
     required this.orbit,
   });
   final LyricLine line;
-  final ValueNotifier<Timeline> clock;
+  final StudioController studio;
   final TextAlign align;
   final bool spotlight, orbit;
 
@@ -53,71 +53,236 @@ class _WordLight extends StatefulWidget {
 
 class _WordLightState extends State<_WordLight>
     with SingleTickerProviderStateMixin {
-  late final light = AnimationController(vsync: this, value: 1);
+  late final Ticker _ticker = createTicker(_onTick);
+  final _repaint = ValueNotifier<int>(0);
+  Duration _lastTick = Duration.zero;
+  late Float64List _glow;
+  late Float64List _sung;
   int active = -1, done = 0;
+  int? _lastNowMs;
+  bool _playing = false;
+
+  ValueNotifier<Timeline> get _clock => widget.studio.lyricTimeline;
+
+  void _initBuffers() {
+    final count = widget.line.words.length;
+    _glow = Float64List(count);
+    _sung = Float64List(count);
+  }
+
+  void _snapState() {
+    _ticker.stop();
+    _lastTick = Duration.zero;
+    for (var i = 0; i < _glow.length; i++) {
+      _sung[i] = (i < done || i == active) ? 1.0 : 0.0;
+      _glow[i] = i == active ? 1.0 : 0.0;
+    }
+  }
+
+  void _ensureTicking() {
+    if (_ticker.isActive) return;
+    _lastTick = Duration.zero;
+    _ticker.start();
+  }
 
   @override
   void initState() {
     super.initState();
-    widget.clock.addListener(sync);
+    _initBuffers();
+    _playing = widget.studio.playing;
+    _clock.addListener(_onClock);
+    widget.studio.addListener(_onStudio);
     sync(initial: true);
   }
 
   @override
   void didUpdateWidget(_WordLight oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.clock != widget.clock) {
-      oldWidget.clock.removeListener(sync);
-      widget.clock.addListener(sync);
+    if (oldWidget.studio != widget.studio) {
+      oldWidget.studio.lyricTimeline.removeListener(_onClock);
+      oldWidget.studio.removeListener(_onStudio);
+      _clock.addListener(_onClock);
+      widget.studio.addListener(_onStudio);
     }
-    sync(initial: true);
+    if (oldWidget.line.words.length != widget.line.words.length ||
+        oldWidget.line.text != widget.line.text ||
+        oldWidget.line.time != widget.line.time) {
+      _initBuffers();
+      _lastNowMs = null;
+      sync(initial: true);
+    } else {
+      sync();
+    }
   }
 
-  // The clock may tick much faster than the words. Rebuild only on a word
-  // boundary and let the small local controller interpolate between ticks.
+  void _onClock() => sync();
+
+  void _onStudio() {
+    final nowPlaying = widget.studio.playing;
+    if (nowPlaying == _playing) return;
+    _playing = nowPlaying;
+    if (!nowPlaying) {
+      _ticker.stop();
+    } else if (_needsMoreFrames()) {
+      _ensureTicking();
+    }
+  }
+
+  // Smoothly blend word illumination across syllables: incoming words ease from
+  // upcoming -> highlight instead of snapping to 75%, while outgoing words
+  // release with a soft afterglow so rapid English or Chinese phrases glide
+  // continuously instead of strobing word-by-word.
   void sync({bool initial = false}) {
-    final now = widget.clock.value.position.inMilliseconds;
+    final now = _clock.value.position.inMilliseconds;
+    final playing = widget.studio.playing;
+    _playing = playing;
+    final words = widget.line.words;
     final i = widget.line.wordAt(now);
-    final word = i < 0 ? null : widget.line.words[i];
+    final word = i < 0 ? null : words[i];
     // A missing duration must not suppress a valid onset. Respect all real rests.
     final finished =
         word != null &&
         now >= word.startMs + (word.durationMs > 0 ? word.durationMs : 120);
     final next = finished ? -1 : i;
     final count = finished ? i + 1 : math.max(i, 0);
-    if (active == next && done == count) return;
+    final prevNow = _lastNowMs;
+    _lastNowMs = now;
 
-    // The new syllable owns the accent from its first frame. A short
-    // brightness ramp softens the handoff without relighting its neighbor.
-    if (initial ||
-        next < 0 ||
-        count < done ||
-        count > done + 1 ||
-        now - word!.startMs > 80) {
-      light.value = 1;
-    } else {
-      light.duration = Duration(
-        milliseconds: (word.durationMs * .3).round().clamp(24, 86),
-      );
-      light.forward(from: 0);
+    final continuous =
+        !initial &&
+        playing &&
+        prevNow != null &&
+        now >= prevNow &&
+        now - prevNow <= 480 &&
+        count >= done;
+
+    if (!initial && active == next && done == count) {
+      if (playing && !_ticker.isActive && _needsMoreFrames()) {
+        _ensureTicking();
+      }
+      return;
     }
+
     active = next;
     done = count;
-    if (!initial) setState(() {});
+
+    final enteringFirst =
+        initial &&
+        playing &&
+        next == 0 &&
+        word != null &&
+        now - word.startMs >= 0 &&
+        now - word.startMs <= 140;
+
+    if (!continuous && !enteringFirst) {
+      _snapState();
+      if (!initial) _repaint.value++;
+      return;
+    }
+
+    // Give the newly entered word an immediate subtle spark on beat so fast
+    // syllables feel responsive while still gliding smoothly to peak glow.
+    if (active >= 0 && active < _glow.length) {
+      if (_glow[active] < .16) _glow[active] = .16;
+      if (_sung[active] < .24) _sung[active] = .24;
+    }
+    // Zero-duration punctuation skipped between two real words should join the
+    // sung state cleanly without breaking the previous word's release tail.
+    for (var k = 0; k < done && k < _sung.length; k++) {
+      if (words[k].durationMs == 0 && _sung[k] < 1.0) {
+        _sung[k] = 1.0;
+      }
+    }
+    _ensureTicking();
+    if (!initial) _repaint.value++;
   }
 
-  double get attack => .75 + .25 * Curves.easeOutCubic.transform(light.value);
+  bool _needsMoreFrames() {
+    for (var i = 0; i < _glow.length; i++) {
+      final targetGlow = i == active ? 1.0 : 0.0;
+      final targetSung = (i < done || i == active) ? 1.0 : 0.0;
+      if ((_glow[i] - targetGlow).abs() > .012 ||
+          (_sung[i] - targetSung).abs() > .012) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!_playing) {
+      _ticker.stop();
+      return;
+    }
+    final dt = ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, .25);
+    _lastTick = elapsed;
+    if (dt <= 0) return;
+
+    final speed = widget.studio.effectiveSpeed;
+    final words = widget.line.words;
+    var anyPending = false;
+    var changed = false;
+
+    for (var i = 0; i < _glow.length; i++) {
+      final isActive = i == active;
+      final targetGlow = isActive ? 1.0 : 0.0;
+      final targetSung = (i < done || isActive) ? 1.0 : 0.0;
+
+      final double tauGlow;
+      if (isActive) {
+        final dur = (words[i].durationMs > 0 ? words[i].durationMs : 120) / speed;
+        tauGlow = (dur * .22).clamp(42.0, 118.0) / 1000.0;
+      } else {
+        tauGlow = .092 / math.max(.75, math.min(1.6, speed));
+      }
+      final tauSung = isActive ? tauGlow * .72 : .065;
+
+      final gGap = targetGlow - _glow[i];
+      if (gGap.abs() > .012) {
+        _glow[i] += gGap * (1 - math.exp(-dt / tauGlow));
+        if ((targetGlow - _glow[i]).abs() <= .012) {
+          _glow[i] = targetGlow;
+        } else {
+          anyPending = true;
+        }
+        changed = true;
+      } else if (_glow[i] != targetGlow) {
+        _glow[i] = targetGlow;
+        changed = true;
+      }
+
+      final sGap = targetSung - _sung[i];
+      if (sGap.abs() > .012) {
+        _sung[i] += sGap * (1 - math.exp(-dt / tauSung));
+        if ((targetSung - _sung[i]).abs() <= .012) {
+          _sung[i] = targetSung;
+        } else {
+          anyPending = true;
+        }
+        changed = true;
+      } else if (_sung[i] != targetSung) {
+        _sung[i] = targetSung;
+        changed = true;
+      }
+    }
+
+    if (changed) _repaint.value++;
+    if (!anyPending) _ticker.stop();
+  }
 
   @override
   void dispose() {
-    widget.clock.removeListener(sync);
-    light.dispose();
+    _clock.removeListener(_onClock);
+    widget.studio.removeListener(_onStudio);
+    _ticker.dispose();
+    _repaint.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final reduced = quiet(context);
     final sung = colors.ink;
     final upcoming = sung.withValues(alpha: widget.spotlight ? .62 : .72);
     final highlight = colors.lyricInk;
@@ -125,66 +290,115 @@ class _WordLightState extends State<_WordLight>
         !colors.high &&
         (!widget.orbit || (AppearanceScope.of(context)?.orbitGlow ?? true));
     final parts = widget.line.words;
-    final lead = parts.take(done).map((w) => w.text).join();
-    final rest = parts
-        .skip(active >= 0 ? active + 1 : done)
-        .map((w) => w.text)
-        .join();
-    TextSpan lit(int index, double level, Color base) => TextSpan(
-      text: parts[index].text,
-      style: TextStyle(
-        color: Color.lerp(base, highlight, quiet(context) ? 1 : level),
-        decoration:
-            (colors.high ||
-                (highlight.computeLuminance() - sung.computeLuminance()).abs() <
-                    .035)
-            ? TextDecoration.underline
-            : null,
-        shadows: !glow || level <= .001
-            ? null
-            : [
-                Shadow(
-                  color: highlight.withValues(
-                    alpha: (colors.dark ? .57 : .30) * level,
+    final underline =
+        colors.high ||
+        (highlight.computeLuminance() - sung.computeLuminance()).abs() < .035;
+
+    TextSpan lit(int index, double level, double sungAmount) {
+      final base = Color.lerp(upcoming, sung, sungAmount)!;
+      final t = reduced ? (index == active ? 1.0 : 0.0) : level;
+      final effective = t.clamp(0.0, 1.0);
+      return TextSpan(
+        text: parts[index].text,
+        style: TextStyle(
+          color: Color.lerp(base, highlight, effective),
+          decoration: underline && effective > .15
+              ? TextDecoration.underline
+              : null,
+          shadows: !glow || effective <= .01
+              ? null
+              : widget.orbit
+              ? [
+                  Shadow(
+                    color: Color.lerp(
+                      highlight,
+                      white,
+                      colors.dark ? .28 : .72,
+                    )!.withValues(
+                      alpha: (colors.dark ? .41 : .34) * effective,
+                    ),
+                    blurRadius: 13,
                   ),
-                  blurRadius: widget.spotlight ? 10 : 6,
-                ),
-                Shadow(
-                  color: highlight.withValues(
-                    alpha: (colors.dark ? .29 : .12) * level,
+                ]
+              : [
+                  Shadow(
+                    color: highlight.withValues(
+                      alpha: (colors.dark ? .57 : .30) * effective,
+                    ),
+                    blurRadius: widget.spotlight ? 10 : 6,
                   ),
-                  blurRadius: widget.spotlight ? 23 : 13,
-                ),
-              ],
-      ),
-    );
-    return AnimatedBuilder(
-      animation: light,
-      builder: (_, _) => Text.rich(
-        key: const ValueKey('word-timed-lyric'),
-        TextSpan(
-          style: TextStyle(
-            shadows: widget.orbit && glow
-                ? DefaultTextStyle.of(context).style.shadows
-                : const [],
-          ),
-          children: [
-            if (lead.isNotEmpty)
-              TextSpan(
-                text: lead,
-                style: TextStyle(color: sung),
-              ),
-            if (active >= 0) lit(active, attack, sung),
-            if (rest.isNotEmpty)
-              TextSpan(
-                text: rest,
-                style: TextStyle(color: upcoming),
-              ),
-          ],
+                  Shadow(
+                    color: highlight.withValues(
+                      alpha: (colors.dark ? .29 : .12) * effective,
+                    ),
+                    blurRadius: widget.spotlight ? 23 : 13,
+                  ),
+                ],
         ),
-        semanticsLabel: widget.line.text,
-        textAlign: widget.align,
-      ),
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: _repaint,
+      builder: (_, _) {
+        final children = <InlineSpan>[];
+        var leadEnd = 0;
+        while (leadEnd < parts.length &&
+            _sung[leadEnd] >= .995 &&
+            _glow[leadEnd] <= .01) {
+          leadEnd++;
+        }
+        var restStart = parts.length;
+        while (restStart > leadEnd &&
+            _sung[restStart - 1] <= .005 &&
+            _glow[restStart - 1] <= .01) {
+          restStart--;
+        }
+        if (leadEnd > 0) {
+          children.add(
+            TextSpan(
+              text: parts.take(leadEnd).map((w) => w.text).join(),
+              style: TextStyle(color: sung),
+            ),
+          );
+        }
+        for (var i = leadEnd; i < restStart; i++) {
+          final g = reduced ? (i == active ? 1.0 : 0.0) : _glow[i];
+          final s = reduced ? ((i < done || i == active) ? 1.0 : 0.0) : _sung[i];
+          if (g <= .01 && s >= .995) {
+            children.add(
+              TextSpan(text: parts[i].text, style: TextStyle(color: sung)),
+            );
+          } else if (g <= .01 && s <= .005) {
+            children.add(
+              TextSpan(text: parts[i].text, style: TextStyle(color: upcoming)),
+            );
+          } else {
+            children.add(lit(i, g, s));
+          }
+        }
+        if (restStart < parts.length) {
+          children.add(
+            TextSpan(
+              text: parts.skip(restStart).map((w) => w.text).join(),
+              style: TextStyle(color: upcoming),
+            ),
+          );
+        }
+        return Text.rich(
+          key: const ValueKey('word-timed-lyric'),
+          TextSpan(
+            style: TextStyle(
+              shadows: widget.orbit && glow
+                  ? DefaultTextStyle.of(context).style.shadows
+                  : const [],
+            ),
+            children: children,
+          ),
+          semanticsLabel: widget.line.text,
+          textAlign: widget.align,
+        );
+      },
     );
   }
 }

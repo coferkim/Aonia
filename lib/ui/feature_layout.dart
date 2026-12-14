@@ -28,14 +28,14 @@ class FeatureFrame extends StatefulWidget {
     this.showHeading = true,
     this.player,
     this.dockedPlayer = false,
-    this.maxWidth = 860,
+    this.maxWidth,
   });
   final String name;
   final Widget child;
   final Widget? trailing;
   final StudioController? player;
   final bool dockedPlayer;
-  final double maxWidth;
+  final double? maxWidth;
   final VoidCallback? onBack;
   final bool showHeading;
   @override
@@ -54,7 +54,18 @@ class _FeatureFrameState extends State<FeatureFrame> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.hasBoundedWidth ? constraints.maxWidth : 860.0;
+      // An embedded page already shares the workspace's page gutters.
+      final body = widget.onBack != null
+          ? width
+          : pageBodyWidth(width, readingWidth: 860);
+      return _buildPage(context, widget.maxWidth ?? body);
+    },
+  );
+
+  Widget _buildPage(BuildContext context, double width) {
     final colors = palette(context);
     final controller = widget.player;
     // GlassPage applies the keyboard inset and consumes it for its children.
@@ -66,7 +77,7 @@ class _FeatureFrameState extends State<FeatureFrame> {
       child: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: widget.maxWidth),
+            constraints: BoxConstraints(maxWidth: width),
             child: Column(
               children: [
                 if (widget.showHeading)
@@ -77,7 +88,8 @@ class _FeatureFrameState extends State<FeatureFrame> {
                         RoundTool(
                           label: '返回',
                           icon: CupertinoIcons.chevron_back,
-                          fill: colors.surface,
+                          fill: colors.navWash,
+                          color: colors.lyricInk,
                           onTap:
                               widget.onBack ??
                               () => Navigator.maybePop(context),
@@ -110,8 +122,8 @@ class _FeatureFrameState extends State<FeatureFrame> {
     if (controller == null || widget.dockedPlayer) return page;
     final scene = _ensureScene();
     final playerWidth = desktopWorkspace(MediaQuery.sizeOf(context))
-        ? widget.maxWidth
-        : math.min(widget.maxWidth, MiniPlayer.mobileMaxWidth + 32);
+        ? width
+        : math.min(width, MiniPlayer.mobileMaxWidth + 32);
     return Stack(
       children: [
         Positioned.fill(

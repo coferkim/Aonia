@@ -290,12 +290,17 @@ class FloatingPlayerApp extends StatefulWidget {
 }
 
 class _FloatingPlayerAppState extends State<FloatingPlayerApp>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final look = Appearance();
   FloatingState data = const FloatingState();
   StreamSubscription<PlayerPacket>? input;
-  bool firstState = true, moving = false;
+  bool firstState = true, moving = false, closing = false;
   double cornerRadius = _windowCorner.toDouble();
+  late final AnimationController _reveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 210),
+    reverseDuration: const Duration(milliseconds: 145),
+  );
 
   @override
   void initState() {
@@ -312,7 +317,17 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
         .listen(accept, onDone: close, onError: (Object _) => close());
   }
 
-  void close() => windowChannel.invokeMethod('close').ignore();
+  void close() {
+    if (closing) return;
+    closing = true;
+    if (look.reduceMotion || _reveal.value <= 0) {
+      windowChannel.invokeMethod('close').ignore();
+      return;
+    }
+    _reveal.reverse().whenComplete(() {
+      windowChannel.invokeMethod('close').ignore();
+    });
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -383,7 +398,14 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
             setState(() => cornerRadius = nextRadius);
           }
         }
-        if (mounted) send({'type': 'ready'});
+        if (mounted) {
+          if (look.reduceMotion) {
+            _reveal.value = 1;
+          } else {
+            _reveal.forward(from: 0);
+          }
+          send({'type': 'ready'});
+        }
       });
     }
   }
@@ -406,6 +428,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
     WidgetsBinding.instance.removeObserver(this);
     windowChannel.setMethodCallHandler(null);
     input?.cancel();
+    _reveal.dispose();
     look.dispose();
     super.dispose();
   }
@@ -431,13 +454,26 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
             control('toggle');
             return true;
           },
-          child: FloatingStage(
-            data: data,
-            control: control,
-            dock: dock,
-            close: close,
-            moving: moving,
-            cornerRadius: cornerRadius,
+          child: AnimatedBuilder(
+            animation: _reveal,
+            child: FloatingStage(
+              data: data,
+              control: control,
+              dock: dock,
+              close: close,
+              moving: moving,
+              cornerRadius: cornerRadius,
+            ),
+            builder: (context, child) {
+              if (quiet(context)) return child!;
+              final t = Curves.easeOutCubic.transform(
+                _reveal.value.clamp(0.0, 1.0),
+              );
+              return Opacity(
+                opacity: t,
+                child: Transform.scale(scale: .94 + .06 * t, child: child),
+              );
+            },
           ),
         ),
       ),

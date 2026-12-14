@@ -259,4 +259,29 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  test(
+    'metadata-only JSON lyrics such as song "⚉" resolve to empty instead of raw JSON',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-symbol-lyric-');
+      addTearDown(() => root.delete(recursive: true));
+      final studio = NativeStudio(
+        root,
+        TestAudio(),
+        online: () => NeteaseMusic(
+          offline: false,
+          sender: (path, data, _) async => reply({
+            'lrc': {
+              'lyric':
+                  '{"c":[{"tx":"作词: "},{"tx":"无"}]}\n'
+                  '{"c":[{"tx":"作曲: "},{"tx":"kyuu","or":"orpheus://nm/artist/home?id=1"}]}',
+            },
+          }),
+        ),
+      );
+      addTearDown(studio.close);
+      final song = StudioTrack.fromCloud({'id': 1811264732, 'name': '⚉'})!;
+      expect(await studio.lyrics(song), isEmpty);
+    },
+  );
 }

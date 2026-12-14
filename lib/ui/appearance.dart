@@ -47,6 +47,18 @@ enum GlassFinish {
   final double densityOffset;
 }
 
+enum BuiltInFont {
+  sans('SansSC', '清晰黑体'),
+  serif('SerifSC', '雅致宋体');
+
+  const BuiltInFont(this.id, this.label);
+  final String id, label;
+  String get family => 'Aonia-$id';
+
+  static BuiltInFont? fromId(String? id) =>
+      values.where((font) => font.id == id).firstOrNull;
+}
+
 enum FullVinylStyle {
   classic('默认'),
   right('唱片居右'),
@@ -64,6 +76,8 @@ enum LyricScene {
 
   const LyricScene(this.label);
   final String label;
+
+  bool get isDynamic => background != null;
 
   LyricArt? get background => switch (this) {
     LyricScene.orbit => LyricArt.orbitBackground,
@@ -215,6 +229,11 @@ class Appearance extends ChangeNotifier {
 
   final spatialPlaylists = <String, String>{};
   String? fontId, fontName;
+  String? _importedId, _importedName;
+  String? get importedFontName => _importedName;
+  bool get usingImportedFont => fontId != null && fontId == _importedId;
+  String? get fontFamily => fontId == null ? null : 'Aonia-$fontId';
+  static final _fontHash = RegExp(r'^[0-9a-f]{64}$');
   static String? activeFont;
   static final _loaded = <String>{};
   Color accent(bool dark) =>
@@ -239,7 +258,10 @@ class Appearance extends ChangeNotifier {
   }
 
   static Future<String?> loadFont(String? id, {Directory? directory}) async {
-    if (id == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) return null;
+    // Packaged fonts are already registered in all Flutter engines,
+    // including the separate desktop lyrics window.
+    if (BuiltInFont.fromId(id) case final font?) return font.family;
+    if (id == null || !_fontHash.hasMatch(id)) return null;
     final family = 'Aonia-$id';
     if (!_loaded.contains(id)) {
       final file = File.fromUri(
@@ -270,16 +292,29 @@ class Appearance extends ChangeNotifier {
     await AtomicStore(file).write(bytes);
     await loadFont(id, directory: directory);
     if (_closed) return;
-    fontId = id;
-    fontName = name;
+    fontId = _importedId = id;
+    fontName = _importedName = name;
     save();
   }
 
-  void resetFont() {
-    fontId = null;
-    fontName = null;
+  Future<void> selectImportedFont() async {
+    final id = _importedId;
+    if (id == null || usingImportedFont) return;
+    await loadFont(id, directory: directory);
+    if (_closed || id != _importedId) return;
+    fontId = id;
+    fontName = _importedName;
     save();
   }
+
+  void selectFont(BuiltInFont? font) {
+    if (fontId == font?.id) return;
+    fontId = font?.id;
+    fontName = font?.label;
+    save();
+  }
+
+  void resetFont() => selectFont(null);
 
   void setScale(double scale) {
     fontScale = scale.clamp(.8, 1.5);
@@ -384,16 +419,34 @@ class Appearance extends ChangeNotifier {
                 '${entry.key}': '${entry.value}',
           });
       }
-      if (data['fontId'] is String && data['fontName'] is String) {
-        try {
-          final family = await loadFont(data['fontId'], directory: directory);
-          if (_closed || _revision != 0) return;
-          if (family != null) {
-            fontId = data['fontId'];
-            fontName = data['fontName'];
-          }
-        } catch (_) {}
+      // Older installations only stored the active import. Keep the last
+      // import available when switching away, loading its bytes only on use.
+      final id = data['fontId'];
+      final imported = data['importedFontId'] ?? id;
+      final name = data['importedFontName'] ?? data['fontName'];
+      if (imported is String &&
+          _fontHash.hasMatch(imported) &&
+          name is String) {
+        _importedId = imported;
+        _importedName = name;
       }
+      if (id is String) {
+        if (BuiltInFont.fromId(id) case final font?) {
+          fontId = font.id;
+          fontName = font.label;
+        } else if (id == _importedId) {
+          try {
+            await loadFont(id, directory: directory);
+            if (_closed || _revision != 0) return;
+            fontId = id;
+            fontName = _importedName;
+          } catch (_) {
+            // An unavailable user font should never block startup.
+            _importedId = _importedName = null;
+          }
+        }
+      }
+      if (_closed || _revision != 0) return;
       notifyListeners();
     } catch (_) {
       return;
@@ -436,6 +489,8 @@ class Appearance extends ChangeNotifier {
       'spatialPlaylists': spatialPlaylists,
       'fontId': fontId,
       'fontName': fontName,
+      'importedFontId': _importedId,
+      'importedFontName': _importedName,
     });
     _writes = _writes
         .then((_) async {
@@ -461,7 +516,7 @@ class ThemeTypography extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) {
-    Appearance.activeFont = look.fontId == null ? null : 'Aonia-${look.fontId}';
+    Appearance.activeFont = look.fontFamily;
     final query = MediaQuery.of(context);
     return MediaQuery(
       data: query.copyWith(

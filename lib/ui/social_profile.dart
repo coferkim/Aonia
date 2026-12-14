@@ -1,5 +1,4 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:file_selector/file_selector.dart';
 
 import 'dart:typed_data';
 
@@ -18,6 +17,7 @@ import 'feature_layout.dart';
 import 'listening_archive.dart';
 import 'local_music_page.dart';
 import 'profile_card.dart';
+import 'photo_picker.dart';
 import 'playlist_page.dart';
 import 'social_messages.dart';
 import 'social_post.dart';
@@ -147,20 +147,7 @@ class _ProfilePageState extends State<ProfilePage> {
       if (!active() || choose == null) return;
       Uint8List? replacement;
       if (choose) {
-        final file = await openFile(
-          acceptedTypeGroups: const [
-            XTypeGroup(
-              label: '图片',
-              extensions: ['jpg', 'jpeg', 'png', 'webp'],
-              mimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
-              uniformTypeIdentifiers: [
-                'public.jpeg',
-                'public.png',
-                'org.webmproject.webp',
-              ],
-            ),
-          ],
-        );
+        final file = await pickPhoto();
         if (file == null || !active()) return;
         if (await file.length() > ProfileCovers.maxBytes) {
           throw const FormatException('请选择 20 MB 以内的图片');
@@ -631,13 +618,7 @@ class _ProfilePageState extends State<ProfilePage> {
       },
     );
     return widget.embedded
-        ? Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 920),
-              child: content,
-            ),
-          )
+        ? content
         : FeatureFrame(
             name: widget.peer?.name ?? '我的主页',
             player: widget.studio,

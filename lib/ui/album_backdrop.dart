@@ -202,7 +202,33 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
                 ),
               ),
             if (widget.illustrated && widget.artwork != null) ...[
-              RepaintBoundary(child: widget.artwork!),
+              AmbientMotion(
+                enabled: widget.playing,
+                period: const Duration(seconds: 24),
+                builder: (context, phase) => ClipRect(
+                  child: AnimatedBuilder(
+                    animation: phase,
+                    child: RepaintBoundary(child: widget.artwork!),
+                    builder: (context, child) {
+                      if (quiet(context)) return child!;
+                      final t = phase.value * 2 * math.pi;
+                      // Keep the mask fixed. The minimum 2% bleed on each
+                      // edge covers both sine components even at their peak.
+                      return FractionalTranslation(
+                        key: const ValueKey('dynamic-backdrop-motion'),
+                        translation: Offset(
+                          .012 * math.sin(t) + .004 * math.sin(3 * t),
+                          .011 * math.cos(2 * t + .8) + .005 * math.sin(t),
+                        ),
+                        child: Transform.scale(
+                          scale: 1.046 + .006 * math.sin(2 * t),
+                          child: child,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
               AnimatedContainer(
                 duration: motionTime(context, 260),
                 decoration: BoxDecoration(

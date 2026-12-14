@@ -13,7 +13,7 @@ export 'update_package.dart' show UpdatePlatform, DownloadRoute, TransferPhase;
 
 const appVersion = String.fromEnvironment(
   'FLUTTER_BUILD_NAME',
-  defaultValue: '1.7.1',
+  defaultValue: '1.7.2',
 );
 const releasesPage = 'https://github.com/coferkim/Aonia/releases/latest';
 final _latest = Uri.https(
@@ -267,6 +267,39 @@ class ReleaseUpdates extends ChangeNotifier {
   UpdateStatus status = UpdateStatus.idle;
   bool _closed = false, manualRequested = false;
   bool get muted => muteDeadline?.isAfter(now().toUtc()) == true;
+
+  /// Call before the startup update check, which creates the download folder.
+  /// Older releases created that folder on every launch but did not record
+  /// their version. Keep the new marker outside the disposable update cache.
+  Future<bool> recordLaunch() async {
+    try {
+      final root = (await transfer.directory()).uri;
+      final marker = File.fromUri(root.resolve('last-launched-version.txt'));
+      final hasMarker = await marker.exists();
+      final previous = hasMarker
+          ? StableVersion.parse((await marker.readAsString()).trim())
+          : null;
+      if (previous != null && previous.compareTo(installed) >= 0) {
+        // Do not replay notes on a downgrade followed by a reinstall.
+        return false;
+      }
+      final upgraded =
+          previous != null ||
+          (!hasMarker &&
+              (await Directory.fromUri(root.resolve('aonia-updates/'))
+                      .exists() ||
+                  await File.fromUri(root.resolve('appearance.json'))
+                      .exists() ||
+                  await File.fromUri(root.resolve('playback.json')).exists()));
+      if (_closed) return false;
+      await AtomicStore(marker).write(utf8.encode('$installed'));
+      return upgraded;
+    } catch (_) {
+      // A missing or read-only support directory must not interrupt startup.
+      return false;
+    }
+  }
+
   Future<UpdateStatus>? _checking;
   Future<UpdateStatus> check({bool manual = false}) {
     if (transfer.busy) return Future.value(status);

@@ -15,41 +15,155 @@ class ReleaseScope extends InheritedWidget {
 }
 
 Future<void> showReleaseNotice(BuildContext context, ReleaseUpdates model) =>
-    Navigator.of(context).push<void>(
-      RawDialogRoute<void>(
-        barrierLabel: '关闭更新提醒',
-        barrierColor: const Color(0x520c121b),
-        transitionDuration: motionTime(context, 220),
-        transitionBuilder: (_, animation, _, child) => FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween(
-              begin: .96,
-              end: 1.0,
-            ).animate(animation.drive(CurveTween(curve: cleanEase))),
-            child: child,
-          ),
-        ),
-        pageBuilder: (dialog, _, _) => SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 390),
-                child: LiquidSurface(
-                  radius: 30,
-                  density: .96,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(23),
-                    child: _ReleaseNotice(model),
-                  ),
-                ),
+    _showReleaseDialog(context, _ReleaseNotice(model));
+
+Future<void> showReleaseNotes(BuildContext context, ReleaseUpdates model) =>
+    _showReleaseDialog(
+      context,
+      _ReleaseNotes('${model.installed}'),
+      barrierLabel: '关闭更新内容',
+      width: 456,
+    );
+
+Future<void> _showReleaseDialog(
+  BuildContext context,
+  Widget content, {
+  String barrierLabel = '关闭更新提醒',
+  double width = 390,
+}) => Navigator.of(context).push<void>(
+  RawDialogRoute<void>(
+    barrierLabel: barrierLabel,
+    barrierColor: const Color(0x520c121b),
+    transitionDuration: motionTime(context, 220),
+    transitionBuilder: (_, animation, _, child) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: Tween(
+          begin: .96,
+          end: 1.0,
+        ).animate(animation.drive(CurveTween(curve: cleanEase))),
+        child: child,
+      ),
+    ),
+    pageBuilder: (dialog, _, _) => SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width),
+            child: LiquidSurface(
+              radius: 30,
+              density: .96,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(23),
+                child: content,
               ),
             ),
           ),
         ),
       ),
+    ),
+  ),
+);
+
+// Bundle the installed version's changes so opening this dialog needs no network.
+const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.2': [
+    (
+      CupertinoIcons.sparkles,
+      '星轨与歌词体验',
+      '星轨采用临界阻尼平滑运镜，镜头随 3D 倾斜歌词柔和转向并保留立体纵深，长歌词自动轮换宽幅横排、错落双行、大小反差、三段阶梯与竖排从上到下阅读；逐字高亮过渡更柔和，并修复特殊符号曲目的歌词异常。',
+    ),
+    (
+      CupertinoIcons.rectangle_on_rectangle,
+      '桌面交互与视觉',
+      '恢复 Windows 原生窗口缩放动画，MV 控制层升级为超通透轻玻璃，桌面滚动条常驻且更易抓握，宽屏两侧按比例留白，导航按钮跟随主题色。',
+    ),
+    (CupertinoIcons.textformat, '内置字体', '在设置中可以直接试用和切换内置字体，也可以继续使用自己导入的字体。'),
+    (CupertinoIcons.photo, '安卓相册', '在安卓上选择图片时，优先打开系统相册。'),
+  ],
+};
+
+class _ReleaseNotes extends StatelessWidget {
+  const _ReleaseNotes(this.version);
+  final String version;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final changes = releaseNotes[version];
+    return Column(
+      key: const ValueKey('release-notes'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Aonia $version',
+                    style: type(14, color: colors.lyricInk),
+                  ),
+                  const SizedBox(height: 3),
+                  Text('本次更新', style: type(25, weight: FontWeight.w700)),
+                ],
+              ),
+            ),
+            RoundTool(
+              label: '关闭',
+              icon: CupertinoIcons.xmark,
+              size: 36,
+              onTap: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+        if (changes == null)
+          Text('当前版本暂无更新说明', style: type(15, color: colors.muted))
+        else
+          for (final (icon, title, description) in changes)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 21, color: colors.lyricInk),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: type(16, weight: FontWeight.w600)),
+                        const SizedBox(height: 3),
+                        Text(
+                          description,
+                          style: type(14, height: 1.45, color: colors.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        const SizedBox(height: 20),
+        ActionPill(
+          '知道了',
+          key: const ValueKey('release-notes-dismiss'),
+          primary: true,
+          onTap: () => Navigator.pop(context),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          '更新后首次打开时显示，可在「软件更新」中回看。',
+          textAlign: TextAlign.center,
+          style: type(12, color: colors.muted),
+        ),
+      ],
     );
+  }
+}
 
 class _ReleaseNotice extends StatefulWidget {
   const _ReleaseNotice(this.model);
@@ -218,9 +332,7 @@ class _UpdateControls extends StatelessWidget {
               transfer.busy && phase != TransferPhase.installing
                   ? '取消下载'
                   : transfer.canInstall || phase == TransferPhase.installing
-                  ? (transfer.platform?.isWindows == true
-                        ? '安装并重启'
-                        : '安装更新')
+                  ? (transfer.platform?.isWindows == true ? '安装并重启' : '安装更新')
                   : phase == TransferPhase.failed
                   ? '重新下载'
                   : '下载更新',
@@ -339,15 +451,29 @@ class _ReleaseSettingsState extends State<ReleaseSettings> {
           if (model.status == UpdateStatus.available)
             _UpdateControls(model: model),
           const SizedBox(height: 8),
-          ActionPill(
-            designPreview
-                ? '仅正式版启用'
-                : model.muted
-                ? '恢复启动提醒'
-                : '30 天不再提示',
-            key: const ValueKey('settings-snooze'),
-            icon: CupertinoIcons.bell,
-            onTap: disabled ? null : () => act(() => model.mute(!model.muted)),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionPill(
+                '查看更新内容',
+                key: const ValueKey('view-release-notes'),
+                icon: CupertinoIcons.sparkles,
+                onTap: () => showReleaseNotes(context, model),
+              ),
+              ActionPill(
+                designPreview
+                    ? '仅正式版启用'
+                    : model.muted
+                    ? '恢复启动提醒'
+                    : '30 天不再提示',
+                key: const ValueKey('settings-snooze'),
+                icon: CupertinoIcons.bell,
+                onTap: disabled
+                    ? null
+                    : () => act(() => model.mute(!model.muted)),
+              ),
+            ],
           ),
           if (error != null) Text(error!, style: type(14, color: colors.error)),
         ],

@@ -39,3 +39,17 @@ Windows uses the Microsoft Edge WebView2 loader. Its SDK license and notices are
 - `assets/art/clouds.jpg`: [Clouds off the Aleutian Islands](https://images.nasa.gov/details/GSFC_20171208_Archive_e002158), NASA Goddard Space Flight Center (Aqua/MODIS).
 
 The photographs are fixtures for the documentation previews, not fallback images for real accounts or playlists. Their creators do not endorse Aonia. The application does not bundle music recordings.
+
+## Chinese interface fonts
+
+Aonia Sans SC and Aonia Serif SC are static subsets of the Noto CJK fonts.
+Both are distributed under the SIL Open Font License, version 1.1. The original
+license files are bundled in the app with the font files.
+
+- Aonia Sans SC derives from [Noto Sans SC 2.004](https://github.com/google/fonts/tree/main/ofl/notosanssc), weight 450. Copyright 2014–2021 Adobe, with Reserved Font Name “Source”. [License](assets/fonts/OFL-Sans.txt).
+- Aonia Serif SC derives from [Noto Serif SC 2.003](https://github.com/google/fonts/tree/main/ofl/notoserifsc), weight 500. Copyright 2017–2024 Adobe. [License](assets/fonts/OFL-Serif.txt).
+
+The subsets include common simplified Chinese characters from GB 2312, application
+text, punctuation and selected Latin, Cyrillic, Greek, kana and traditional Chinese
+characters. They use local family names and omit vertical layout tables. The
+system supplies missing glyphs.

@@ -17,17 +17,35 @@ class SidebarPlate extends StatelessWidget {
       scene: scene,
       radius: 23,
       diffusion: 10,
-      density: colors.dark ? .55 : .54,
-      elevation: .26,
+      density: colors.dark ? .60 : .56,
+      elevation: .3,
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              colors.accent.withValues(alpha: colors.high ? 0 : .054),
-              clear,
-              colors.ink.withValues(alpha: colors.high ? 0 : .014),
+              Color.lerp(colors.accent, colors.line, .38)!.withValues(
+                alpha: colors.high
+                    ? 0
+                    : colors.dark
+                    ? .106
+                    : .066,
+              ),
+              colors.surface.withValues(
+                alpha: colors.high
+                    ? 0
+                    : colors.dark
+                    ? .08
+                    : .2,
+              ),
+              colors.ink.withValues(
+                alpha: colors.high
+                    ? 0
+                    : colors.dark
+                    ? .016
+                    : .04,
+              ),
             ],
             stops: const [0, .41, 1],
           ),
@@ -53,7 +71,7 @@ class RailSelection extends StatelessWidget {
       diffusion: 3,
       elevation: .25,
       child: ColoredBox(
-        color: colors.accent.withValues(alpha: colors.dark ? .09 : .055),
+        color: colors.accent.withValues(alpha: colors.dark ? .17 : .085),
         child: const SizedBox.expand(),
       ),
     );
@@ -111,7 +129,7 @@ class SidebarAccount extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: type(
                           12,
-                          color: selected ? colors.accent : colors.muted,
+                          color: selected ? colors.lyricInk : colors.muted,
                         ),
                       ),
                     ],
@@ -120,7 +138,7 @@ class SidebarAccount extends StatelessWidget {
                 Icon(
                   CupertinoIcons.chevron_forward,
                   size: 13,
-                  color: colors.muted,
+                  color: colors.lyricInk,
                 ),
               ],
             ),

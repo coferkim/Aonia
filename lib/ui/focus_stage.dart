@@ -61,6 +61,65 @@ class _StageBackdropState extends State<_StageBackdrop> {
   );
 }
 
+class _StageCredit extends StatelessWidget {
+  const _StageCredit(this.track, {required this.compact});
+  final StudioTrack track;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = palette(context);
+    final heading =
+        type(
+          compact ? 15 : 19,
+          weight: FontWeight.w700,
+          height: 1.2,
+          color: c.ink,
+        ).copyWith(
+          shadows: c.high
+              ? null
+              : [Shadow(color: c.paper.withValues(alpha: .88), blurRadius: 9)],
+        );
+    return Padding(
+      padding: EdgeInsets.only(right: 8, left: compact ? 1 : 4),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: softSwap(
+          context,
+          alignment: Alignment.centerLeft,
+          millis: 210,
+          child: Column(
+            key: ValueKey((track.id, track.title, track.credit)),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                track.title,
+                key: const ValueKey('stage-title'),
+                style: heading,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              SizedBox(height: compact ? 2 : 3),
+              Text(
+                track.credit,
+                key: const ValueKey('stage-artist'),
+                style: heading.copyWith(
+                  fontSize: compact ? 12 : 14,
+                  fontWeight: FontWeight.w500,
+                  color: c.ink.withValues(alpha: c.high ? 1 : .76),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FocusStage extends StatelessWidget {
   const _FocusStage({
     super.key,
@@ -137,7 +196,7 @@ class _FocusStage extends StatelessWidget {
           controlKey: 'full-progress',
           key: ValueKey(track.id),
         );
-        final immersive = scene == LyricScene.orbit || scene == LyricScene.chat;
+        final immersive = scene.isDynamic;
         return Stack(
           fit: StackFit.expand,
           children: [

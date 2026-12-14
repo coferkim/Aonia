@@ -329,4 +329,22 @@ void main() {
     await second.flush();
     expect((await memory.read())!.lyricOffsets, {'cloud:101': 270});
   });
+
+  test('strips NetEase JSON credit rows without timestamps such as song "⚉"', () {
+    const rawInstrumental = '''
+{"c":[{"tx":"作词: "},{"tx":"无"}]}
+{"c":[{"tx":"作曲: "},{"tx":"kyuu","li":"http://p1.music.126.net/a.jpg","or":"orpheus://nm/artist/home?id=12788519&type=artist"}]}
+''';
+    expect(parseLyrics(rawInstrumental), isEmpty);
+
+    const mixedWithSymbols = '''
+{"c":[{"tx":"作词: "},{"tx":"kyuu"}]}
+{"t":1000,"c":[{"tx":"作曲: "},{"tx":"kyuu"}]}
+[00:05.000]⚉ 星轨测试
+[00:08.500]◌⧂◌⧂◌
+''';
+    final lines = parseLyrics(mixedWithSymbols);
+    expect(lines.map((l) => l.text), ['⚉ 星轨测试', '◌⧂◌⧂◌']);
+    expect(lines.first.time, _ms(5000));
+  });
 }

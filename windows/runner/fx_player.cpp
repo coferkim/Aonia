@@ -66,8 +66,11 @@ struct FxPlayer {
   std::thread worker;
 
   static FxPlayer& Instance() {
-    static FxPlayer instance;
-    return instance;
+    // Process-lifetime singleton: avoids invoking ~std::thread() (std::terminate)
+    // or destroying mutexes while a detached WASAPI/MF worker is still unwinding
+    // during process shutdown.
+    static auto* instance = new FxPlayer();
+    return *instance;
   }
 
   void ReportOpen(long long gen, int result, int newState) {

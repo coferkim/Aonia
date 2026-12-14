@@ -784,13 +784,17 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
   String? error;
   bool loading = false;
 
-  Future<void> pick() async {
+  Future<void> pick({bool reuse = false}) async {
     if (loading) return;
     setState(() {
       loading = true;
       error = null;
     });
     try {
+      if (reuse) {
+        await widget.model.selectImportedFont();
+        return;
+      }
       final file = await openFile(
         acceptedTypeGroups: const [
           XTypeGroup(
@@ -809,7 +813,13 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
       final bytes = await file.readAsBytes();
       if (mounted) await widget.model.importFont(bytes, file.name);
     } catch (_) {
-      if (mounted) setState(() => error = '未能导入字体，请选择小于 48 MB 的 TTF 或 OTF 文件');
+      if (mounted) {
+        setState(
+          () => error = reuse
+              ? '未找到已导入的字体，请重新导入'
+              : '未能导入字体，请选择小于 48 MB 的 TTF 或 OTF 文件',
+        );
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -823,22 +833,73 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          StudioRow(
-            title: '界面字体',
-            detail: model.fontName ?? '系统默认',
-            leading: Icon(
-              CupertinoIcons.textformat,
-              color: palette(context).muted,
-            ),
-            onTap: loading ? null : pick,
-            trailing: model.fontId == null
-                ? null
-                : RoundTool(
-                    label: '恢复系统字体',
-                    icon: CupertinoIcons.arrow_counterclockwise,
-                    onTap: model.resetFont,
-                  ),
+          Row(
+            children: [
+              const Expanded(child: _SettingLabel('界面字体')),
+              ActionPill(
+                loading ? '载入中' : '导入字体',
+                key: const ValueKey('font-import'),
+                icon: CupertinoIcons.plus,
+                onTap: loading ? null : pick,
+              ),
+            ],
           ),
+          const SizedBox(height: 8),
+          LayoutBuilder(
+            builder: (context, box) {
+              final compact =
+                  box.maxWidth < 435 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 18;
+              final options = [
+                for (final font in [null, ...BuiltInFont.values])
+                  _FontChoice(
+                    font: font,
+                    compact: compact,
+                    selected: model.fontId == font?.id,
+                    onTap: loading
+                        ? null
+                        : () {
+                            if (error != null) setState(() => error = null);
+                            model.selectFont(font);
+                          },
+                  ),
+              ];
+              return compact
+                  ? Column(spacing: 6, children: options)
+                  : Row(
+                      spacing: 10,
+                      children: [
+                        for (final option in options) Expanded(child: option),
+                      ],
+                    );
+            },
+          ),
+          if (model.importedFontName case final name?)
+            StudioRow(
+              key: const ValueKey('font-imported'),
+              title: '已导入字体',
+              detail: name,
+              leading: Icon(
+                CupertinoIcons.textformat,
+                color: palette(context).muted,
+              ),
+              trailing: model.usingImportedFont
+                  ? Icon(
+                      CupertinoIcons.checkmark_circle_fill,
+                      color: palette(context).lyricInk,
+                    )
+                  : null,
+              onTap: loading ? null : () => pick(reuse: true),
+            ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                error!,
+                style: type(13, color: palette(context).error),
+              ),
+            ),
+          const SizedBox(height: 12),
           const _SettingDivider(),
           StudioRow(
             title: '字号',
@@ -870,9 +931,92 @@ class _CustomAppearanceState extends State<_CustomAppearance> {
               ],
             ),
           ),
-          if (error != null)
-            Text(error!, style: type(13, color: palette(context).error)),
         ],
+      ),
+    );
+  }
+}
+
+class _FontChoice extends StatelessWidget {
+  const _FontChoice({
+    required this.font,
+    required this.compact,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final BuiltInFont? font;
+  final bool compact, selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final title = font?.label ?? '系统默认';
+    final label = Text(
+      title,
+      style: type(13, color: selected ? colors.lyricInk : colors.muted),
+    );
+    final sample = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        '听见春天',
+        style: type(
+          compact ? 18 : 23,
+          color: colors.ink,
+          weight: FontWeight.w400,
+        ).copyWith(fontFamily: font?.family ?? systemFace),
+      ),
+    );
+    final mark = AnimatedOpacity(
+      opacity: selected ? 1 : 0,
+      duration: motionTime(context, feedbackTime),
+      child: Icon(
+        CupertinoIcons.checkmark_circle_fill,
+        size: 18,
+        color: colors.lyricInk,
+      ),
+    );
+    return SpringTap(
+      key: ValueKey('font-${font?.name ?? 'system'}'),
+      radius: 14,
+      hint: false,
+      label: title,
+      selected: selected,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: motionTime(context, feedbackTime),
+        curve: stateEase,
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? colors.accentWash : colors.surface,
+          border: Border.all(color: selected ? colors.lyricInk : colors.rule),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: compact
+            ? Row(
+                spacing: 10,
+                children: [
+                  Expanded(child: sample),
+                  Flexible(child: label),
+                  mark,
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  sample,
+                  Row(
+                    children: [
+                      Expanded(child: label),
+                      mark,
+                    ],
+                  ),
+                ],
+              ),
       ),
     );
   }

@@ -207,7 +207,7 @@ struct VerifySession : std::enable_shared_from_this<VerifySession> {
     popup = CreateWindowExW(
         WS_EX_DLGMODALFRAME, PopupClass(),
         title.empty() ? L"网易云安全验证" : title.c_str(),
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_VISIBLE,
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
         left, top, width, height, parent, nullptr, GetModuleHandleW(nullptr),
         nullptr);
     if (!popup) {
@@ -216,6 +216,7 @@ struct VerifySession : std::enable_shared_from_this<VerifySession> {
       return;
     }
     SetWindowLongPtrW(popup, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    ShowWindow(popup, SW_SHOWNORMAL);
 
     PWSTR local = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
