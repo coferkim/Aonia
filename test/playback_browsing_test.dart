@@ -56,7 +56,8 @@ void main() {
             .opacity;
         expect(opacity(8), 1);
         expect(opacity(9), greaterThan(opacity(10)));
-        expect(opacity(13), closeTo(.07, .001));
+        const distantOpacity = .24;
+        expect(opacity(13), closeTo(distantOpacity, .001));
         expect(opacity(14), opacity(13));
         final initial = controller.offset;
         if (wheel) {
@@ -72,7 +73,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(controller.position, same(position));
-        expect(opacity(13), inExclusiveRange(.07, 1));
+        expect(opacity(13), inExclusiveRange(distantOpacity, 1));
         await tester.pumpAndSettle();
         expect(opacity(13), 1);
         final held = controller.offset;
@@ -98,7 +99,7 @@ void main() {
           tester.getRect(pane).contains(tester.getCenter(keyed('lyric-11'))),
           isTrue,
         );
-        expect(opacity(16), closeTo(.07, .001));
+        expect(opacity(16), closeTo(distantOpacity, .001));
       },
     );
   }

@@ -389,7 +389,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                           label: '退出全屏',
                           icon: CupertinoIcons.fullscreen_exit,
                           iconSize: compactChrome ? 22 : 26,
-                          size: compactChrome ? 40 : 48,
+                          size: compactChrome ? 44 : 48,
                           fill: headingButtonFill,
                           onTap: _close,
                         ),

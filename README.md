@@ -6,99 +6,105 @@
 
 **液态玻璃风格的第三方网易云音乐跨平台客户端**
 
-[![最新版本](https://img.shields.io/github/v/release/coferkim/Aonia?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=bf2951)](https://github.com/coferkim/Aonia/releases/latest)
-[![下载量](https://img.shields.io/github/downloads/coferkim/Aonia/total?label=%E4%B8%8B%E8%BD%BD&color=bf2951)](https://github.com/coferkim/Aonia/releases)
-[![Stars](https://img.shields.io/github/stars/coferkim/Aonia?label=Stars&color=bf2951)](https://github.com/coferkim/Aonia/stargazers)
+[![最新版本](https://img.shields.io/github/v/release/coferkim/Aonia?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=3d485c)](https://github.com/coferkim/Aonia/releases/latest)
+[![官网](https://img.shields.io/badge/%E5%AE%98%E6%96%B9%E7%BD%91%E7%AB%99-Aonia-3d485c)](https://coferkim.github.io/Aonia/)
+[![下载量](https://img.shields.io/github/downloads/coferkim/Aonia/total?label=%E4%B8%8B%E8%BD%BD&color=3d485c)](https://github.com/coferkim/Aonia/releases)
+[![Stars](https://img.shields.io/github/stars/coferkim/Aonia?label=Stars&color=3d485c)](https://github.com/coferkim/Aonia/stargazers)
 ![平台](https://img.shields.io/badge/Windows%20%C2%B7%20Android%20%C2%B7%20macOS%20%C2%B7%20Linux-555)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-555)](LICENSE)
 
-[下载](#下载) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [使用指南](docs/guide.md)
+[官方网站](https://coferkim.github.io/Aonia/) · [下载 1.7.3](#下载) · [界面一览](#界面一览) · [功能](#功能) · [构建](#构建) · [使用指南](docs/guide.md)
 
-<img src="docs/media/hero-nowplaying.png" width="860" alt="Aonia 正在播放《蝶恋》（梶），悬浮卡片中同时展示黑胶封套与同步歌词">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/let-go-player.png">
+  <img src="docs/media/hero-nowplaying.png" width="880" alt="FerKim 账号下 Aonia 正在播放《冬与你》（万乐体 / 鱼骨妹）与《Let Go》（Beau Young Prince），封面背景融合液态玻璃播放卡片与景深同步歌词">
+</picture>
 
 </div>
 
-Aonia 用 Flutter 和 Dart 构建，直接连接网易云音乐服务，无需自建后端。你可以在电脑和手机上听每日推荐、整理歌单、播放本地音乐，也可以在 Windows 上把歌词单独放在桌面一角。
+Aonia 使用 Flutter 与 Dart 构建，直连网易云音乐服务，无需自建后端。支持 Windows、Android、macOS 与 Linux，集成了液态玻璃光学折射、四种全屏歌词剧场、封面动态背景、音乐云盘上传与本地曲库管理。
 
-**1.7.2** 重构了星轨的三维平滑运镜与长歌词多样式排版（横排宽屏漫游、上下错落分栏、大小反差双行、三阶梯排布与纯中文竖排阅读），新增内置字体、宽屏比例留白、更易拖动的桌面滚动条、超通透玻璃 MV 界面、原生 Windows 窗口动画与更柔和的逐字高亮过渡，并支持安卓系统相册选图。全屏时可以在逐行黑胶、单句、星轨和对话四种歌词主题之间切换。
+> **1.7.3 重磅更新**：升级**双句歌词**并移除冗余阴影块；**统一四种全屏主题的顶部工具栏、底部液态玻璃悬浮播放条与右下角播放队列**；新增**软件背景（支持跟随歌曲封面或自定义本地图片并自由调节模糊度）**；新增**音乐云盘音频导入**与**本地音乐单曲 / 批量上传到云盘**；迷你播放栏默认升级为**通透液态玻璃折射**，默认主题色焕新为**石墨**；逐字歌词升级为**从左到右逐像素羽化扫光**；支持**边输入边搜索**与**排行榜封面飞入转场**；深度优化星轨 GPU 渲染帧率与英文整词叠影，并修复深色全屏标题文字与移动端黑胶旋转流畅度。
 
 本项目与网易云音乐官方无关。歌曲、歌词和封面的版权归各自权利人所有，播放、下载和音质取决于曲目授权与账号权益。
 
+---
+
 ## 界面一览
 
-### 四种全屏歌词主题
+### 四种全屏歌词主题 · 统一交互排版
 
-点击播放栏的全屏按钮，再点右下角的调节按钮，或按 <kbd>T</kbd> 打开歌词主题面板。也可以在「设置 → 显示与主题 → 全屏样式」里预先选好主题和深浅配色。
+点击播放栏的全屏按钮进入沉浸剧场，在右上角打开主题调节或按 <kbd>T</kbd> 随时切换主题与深浅配色，右下角一键唤出播放队列，底部统一采用通透液态玻璃悬浮播放条。
 
-**星轨** 把歌词放在三维空间里。镜头沿弯曲的路径单向推进，远处的歌词逐渐靠近、变清晰。歌曲带有逐字时间时，唱到的字会高亮，部分句子还会连续弹出几枚叠影。
+#### 星轨（Orbit）· 《Let Go》— Beau Young Prince
 
-<img src="docs/media/lyrics-orbit.webp" width="860" alt="星轨主题中，当前歌词与远处的两句歌词沿三维路径排列">
+把歌词安放在三维星河之中。镜头沿三维路径以临界阻尼平滑推进，长歌词自动匹配宽幅横排、上下分栏、阶梯或竖排阅读，逐字歌词从左向右平滑羽化点亮，英文叠影按完整单词浮现，并针对桌面端大幅优化了粒子图集与远景绘制帧率。
 
-星轨的发光、景深、叠字和流光可以分别开关。只有逐行时间的歌曲可以用流光带出整句歌词。
+<img src="docs/media/lyrics-orbit.png" width="880" alt="全屏星轨主题播放 Beau Young Prince《Let Go》，展现英文整词叠影、逐字扫光与统一底部液态玻璃悬浮播放条">
 
-**对话** 让歌词在两侧气泡间交替出现。起唱前，下一条消息的头像旁会跳动三个点。唱到这一句时，文字在同一个气泡里展开。左右顺序按歌词行编排，适合把一首歌读成一段对话。
+#### 双句（Dual-Line）· 《冬与你》— 万乐体 / 鱼骨妹
 
-<img src="docs/media/lyrics-dialogue.webp" width="860" alt="对话主题以左右头像和渐变气泡展示歌词">
+由旧版「单句」全面升级。当前歌词居中柔和点亮，下方以纤细分隔线与轻景深预告下一句，轻点带时间戳的下一句即可直接跳转；纯净无杂块的通透背景让歌词像杂志版面一样呼吸。
 
-星轨和对话可以分别设置本地背景图，对话还可以更换左右两侧的头像。支持 JPG、PNG 和 WebP，每张图片不超过 20 MB。
+<img src="docs/media/lyrics-duet.png" width="880" alt="全屏双句主题播放万乐体 / 鱼骨妹《冬与你》，居中主歌词配下一句预告与统一底部悬浮播放条">
 
-**单句** 在前奏显示歌名与歌手，开唱后只保留当前一句。**逐行** 则能看到前后文，点击带有时间的歌词即可跳到对应位置。按 <kbd>L</kbd> 可从逐行切到单句，或从其他主题回到逐行。
+#### 逐行黑胶（Classic Vinyl）· 《冬与你》— 万乐体 / 鱼骨妹
 
-<img src="docs/media/vinyl-fullscreen.png" alt="逐行主题中的旋转黑胶与《蝶恋》（梶）同步歌词">
+经典黑胶旋转唱片配前后文渐进景深模糊歌词——越远离当前句越柔和退后。横屏支持「默认」「唱片居右」「唱片右上」三种黑胶构图，移动端横屏唱片旋转采用单时钟平滑驱动，彻底告别掉帧卡顿。
 
-在逐行主题下，横屏可选「默认」「唱片居右」「唱片右上」三种唱片位置。
+<img src="docs/media/vinyl-fullscreen.png" width="880" alt="全屏逐行黑胶主题播放《冬与你》，左侧渐进景深歌词配右侧旋转黑胶唱片与统一液态玻璃控制条">
 
-<img src="docs/media/vinyl-styles.png" alt="逐行主题下的三种黑胶布局">
+#### 对话（Dialogue）· 《Let Go》— Beau Young Prince
+
+将每一句歌词排布为左右往复的渐变对话气泡。镜头随当前演唱柔和推近聚焦正在唱出的气泡，起唱前头像旁会跳动输入指示点，支持自定义背景图与双侧头像。
+
+<img src="docs/media/lyrics-dialogue.png" width="880" alt="全屏对话主题播放《Let Go》，以左右头像与渐变气泡呈现歌词对话，底部统一悬浮播放条与队列按钮">
 
 <details>
-<summary><b>歌词快了或慢了，怎么调？</b></summary>
+<summary><b>快捷键与歌词时间校准</b></summary>
 
-在全屏主题面板点「校准」。歌词出现太晚就点「提前」或按 <kbd>]</kbd>，出现太早就点「延后」或按 <kbd>[</kbd>。每次调整 0.1 秒，最多提前或延后 15 秒。Aonia 会按歌曲在本机记住调整值，也可以恢复原始时间。
+- 按 <kbd>T</kbd> 打开/关闭全屏歌词主题面板，按 <kbd>L</kbd> 快速切换「逐行」与「双句」，按 <kbd>Esc</kbd> 逐层返回。
+- 在主题面板点击「校准」：歌词偏慢按 <kbd>]</kbd> 提前 0.1 秒，偏快按 <kbd>[</kbd> 延后 0.1 秒（最多 ±15 秒），按曲目自动记忆在本机。
+- 窗口获得焦点时按 <kbd>Space</kbd> 暂停/继续播放。
 
 </details>
 
-### 推荐首页与 3D 磁吸歌单
+---
 
-首页可以刷新每日推荐，或从「个人心动」开启私人 FM。鼠标滑过封面时，当前卡片会抬起，周围的卡片跟着指针向内倾斜。
+### 推荐首页、封面动态背景与真·通透液态玻璃
+
+登录 **FerKim** 账号即可在首页浏览私人 FM「个人心动」、每日推荐（如《冬与你》《Let Go》）与 3D 磁吸歌单。开启「歌曲封面背景」后，整窗与标题栏随当前歌曲封面平滑交叉淡入；底部迷你播放栏默认采用**通透液态玻璃**折射光学透镜，随列表滚动折射真实色彩。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/discover-dark.png">
-  <img src="docs/media/discover-light.png" alt="推荐首页与底部迷你播放栏">
+  <img src="docs/media/discover-light.png" width="880" alt="FerKim 账号下的推荐首页，展示每日推荐《冬与你》与《Let Go》及底部通透液态玻璃迷你播放栏">
 </picture>
 
-从推荐页、侧栏打开歌单，或切换到另一张歌单，首屏歌曲会自上而下逐行展开。直接滚动就能立即浏览后面的歌曲。悬停时封面微微抬起，正在播放的歌曲保留自己的标记。
+---
 
-<img src="docs/media/discover-tilt.png" alt="鼠标悬停在推荐歌单上，附近的封面跟随指针倾斜">
+### 个人主页、播放队列与云盘互通
 
-### 液态玻璃播放栏、队列与独立浮窗
+点击侧栏 **FerKim** 头像进入个人主页，集中查看听歌档案、创建与收藏的歌单以及多账号管理。右下角或迷你播放栏随时展开毛玻璃播放队列，快速查看《冬与你》《Let Go》等待播曲目并切歌。
 
-点击迷你唱片展开播放卡片，旋转中的封面会沿当前角度回正。拖动进度条时，两端显示时间。打开队列即可查看封面和歌手、切换歌曲或调整播放方式。
+<img src="docs/media/profile-ferkim.png" width="880" alt="FerKim 个人主页，默认石墨主题色搭配通透液态玻璃播放栏正在播放《冬与你》">
 
-<img src="docs/media/glass-queue.png" alt="液态玻璃播放栏与队列弹窗">
+<img src="docs/media/glass-queue.png" width="880" alt="毛玻璃播放队列弹窗展示《冬与你》与《Let Go》等当前播放队列">
 
-在 Windows 上，点击卡片右上角的双窗口图标，可以把播放器分离成置顶浮窗。鼠标移开后，控件自动隐藏。关闭浮窗时音乐继续播放。
+在 **我的音乐云盘** 中可直接点击「导入歌曲」上传本地音频文件，或点击「从本地曲库导入」批量挑歌上传；在 **本地音乐** 中也可通过单曲菜单或批量管理栏一键将本地音乐上传至网易云盘。
 
-<img src="docs/media/floating-player.png" alt="浅色与深色模式下的 Windows 独立浮窗">
+---
 
-### 个人主页与多账号管理
+### 主题外观、软件背景与移动全场景适配
 
-点击头像即可查看听歌档案、歌单、关注和粉丝，也能为主页选择本地背景图。
+「显示与主题」默认选用克制高级的 **石墨** 配色（支持 18 种预设与自定义 RGB），玻璃浓度提供 **通透（液态玻璃）/ 均衡 / 浓郁** 三档，软件背景支持 **默认 / 歌曲封面 / 自定义图片** 并可实时拖动滑块调节模糊强度。
 
-<img src="docs/media/profile-ferkim.png" alt="个人主页中的资料、听歌档案与歌单">
+<img src="docs/media/settings.png" width="880" alt="1.7.3 设置页面，展示石墨默认主题色、通透/均衡/浓郁三档玻璃浓度以及跟随当前歌曲封面的软件背景与模糊度调节">
 
-支持扫码与手机号短信验证码登录。进入「账号管理」可添加或切换账号。Windows 使用 DPAPI，Android 使用 Keystore 保护本机保存的登录状态。
+窄屏与移动端下，侧栏自动变形为底部液态玻璃导航胶囊，播放卡片呈现完整的渐进景深模糊与逐字左向右羽化扫光，并支持左右滑动封面切歌。
 
-<img src="docs/media/account-manager.png" alt="账号管理页中的当前账号和已保存账号">
+<img src="docs/media/mobile-preview.png" width="860" alt="移动端浅色推荐页与深色播放卡片，展示《冬与你》与《Let Go》的液态玻璃导航与逐字羽化歌词">
 
-### 外观、高刷新率与移动适配
-
-在「显示与主题」中可以选择跟随系统、浅色或深色，从 18 种预设主题色中选择，也可以输入 RGB 色值。全屏歌词、星轨粒子和对话气泡沿用主题色。玻璃浓度有通透、均衡、浓郁三档，刷新率默认 60 Hz，可按屏幕能力调整。
-
-<img src="docs/media/settings.png" alt="设置页中的显示模式、主题色、玻璃浓度与刷新率选项">
-
-窄屏下侧栏会收到底部。左右滑动歌曲封面即可切歌。在桌面全屏或 Android 的星轨、对话主题下，闲置 2.6 秒后控件会淡出，移动鼠标或轻触屏幕即可唤回。想减少镜头移动与摇摆，可打开「设置 → 显示与主题 → 减少动态效果」。
-
-<img src="docs/media/mobile-preview.png" alt="移动端推荐页与歌词播放卡片">
+---
 
 ## 功能
 
@@ -106,107 +112,92 @@ Aonia 用 Flutter 和 Dart 构建，直接连接网易云音乐服务，无需�
 <tr>
 <td width="50%" valign="top">
 
-**听歌与音效**
+**听歌、歌词与音效**
 
-- 逐行、单句、星轨、对话四种全屏主题，支持歌词校准与翻译
-- 本地音乐、音乐云盘、云盘歌词匹配与自定义歌词
+- 逐行黑胶、双句、星轨、对话四种统一排版的全屏歌词剧场
+- 逐像素左向右羽化卡拉 OK 扫光、渐进景深模糊、翻译切换与 ±15 秒歌词校准
 - 支持无损、Hi-Res、超清母带等音质与 0.75× 至 2.0× 倍速播放
-- Windows 原生实时音效引擎，提供 8 种预设和强度调节
-- 可对队列或指定歌单进行离线「空间补算」
-- Windows 与 Android 支持设备播放识曲、麦克风识曲和哼唱识别
+- Windows 原生实时音效引擎（8 种预设 + 强度调节）与实验性离线「空间补算」
+- Windows 与 Android 设备播放识曲、麦克风识曲及哼唱识别
 
 </td>
 <td width="50%" valign="top">
 
-**发现与社交**
+**云盘、本地与发现**
 
-- 每日推荐、官方排行榜、私人 FM 和最近播放
-- 搜索歌曲、歌手、专辑、歌单与用户，批量管理搜索历史
-- 歌单内筛选、排序、批量编辑和下载
-- 个人主页、音乐人主页、听歌档案和动态笔记
-- 私信、歌曲分享、楼层评论与歌曲百科
-- 「一起听」房间同步播放（实验功能）
-- 符合条件的普通用户可看广告领取听歌时长
+- **我的音乐云盘**：支持导入本地音频文件、从本地曲库选择上传与云盘歌词匹配
+- **本地音乐**：文件夹多核增量扫描、标签封面歌词自动补全、单曲/批量上传至云盘
+- **边输入边搜索**：防抖实时联想与结果直出，支持歌曲、歌手、专辑、歌单与用户
+- 每日推荐、官方排行榜（封面飞入转场）、私人 FM、最近播放与歌单批量编辑下载
+- 个人主页、音乐人主页、私信分享、楼层评论、歌曲百科与「一起听」同步房间
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-**界面与动效**
+**液态玻璃与桌面体验**
 
-- 液态玻璃边缘折射与三档玻璃浓度
-- 宽屏侧栏、窄屏底栏与触控播放卡片
-- 歌单封面跟随指针、详情页封面转场与逐行展开
-- 迷你播放栏、可拖动的播放卡片与 Windows 置顶浮窗
-- 自定义主题色、本地 TTF / OTF 字体、高刷新率与减少动态效果
+- 真·通透光学液态玻璃折射、三档玻璃浓度与全局封面/自定义模糊背景
+- 宽屏比例留白、3D 磁吸歌单封面、歌单逐行展开动效
+- Windows 原生窗口缩放动画、置顶独立浮窗、超通透玻璃 MV 界面
+- Windows 系统托盘、任务栏缩略图与全局媒体键
+- 内置字体试用、自定义 TTF / OTF 字体、高刷新率与减少动态效果
 
 </td>
 <td valign="top">
 
-**账号与体验**
+**账号与安全更新**
 
-- 扫码登录、短信验证码登录与多账号切换
-- 保存队列（最多 1,000 首）、进度和播放方式，重启后可继续播放
-- 非计费网络下可自动缓存完整听过的授权曲目
-- Windows 系统托盘、任务栏缩略图和系统媒体键
-- Android 后台播放、通知栏控制与耳机断开自动暂停
-- 应用内检查更新，Windows 与 Android 支持下载安装和 SHA-256 校验
+- 扫码登录、手机号短信验证码登录与多账号安全切换
+- Windows DPAPI / Android Keystore 本地加密保护登录凭证
+- 断点续播与队列记忆（最多 1,000 首），非计费网络自动缓存完整听过的授权曲目
+- Android 后台播放、系统相册选图、通知栏控制与耳机断开自动暂停
+- 应用内检查更新、多线路下载与 SHA-256 完整性校验
 
 </td>
 </tr>
 </table>
 
-<details>
-<summary><b>常用操作</b></summary>
-
-- 窗口获得焦点时，按空格暂停或继续播放。
-- 全屏时按 <kbd>Esc</kbd> 可逐层返回，依次退出校准、主题面板和全屏。
-- Windows 关闭主窗口后默认收进系统托盘。右键托盘图标，选择「退出 Aonia」可彻底退出。
-- 更多操作与缓存、隐私说明见[使用指南](docs/guide.md)。
-
-</details>
+---
 
 ## 下载
 
-前往 [GitHub Releases](https://github.com/coferkim/Aonia/releases/latest) 下载对应设备的文件。大多数 Intel 或 AMD 电脑选 **Windows x64**，不确定 Android 设备架构时选 **通用 APK**。每个平台只需下载一种格式。
+推荐访问 **[Aonia 官方网站](https://coferkim.github.io/Aonia/#download)** 自动匹配你的设备，或前往 **[GitHub Releases (v1.7.3)](https://github.com/coferkim/Aonia/releases/tag/v1.7.3)** 直接下载。每个平台只需任选一种格式：
 
-| 平台 | 文件 |
+| 平台 | 推荐直链（v1.7.3） |
 |---|---|
-| Windows x64 | `Aonia-Windows-x64-Setup.exe` · `Aonia-Windows-x64.msi` · `Aonia-Windows-x64.zip` |
-| Windows ARM64 | `Aonia-Windows-arm64-Setup.exe` · `Aonia-Windows-arm64.msi` · `Aonia-Windows-arm64.zip` |
-| Android 通用 | `Aonia-Android.apk` |
-| Android 64 位 ARM | `Aonia-Android-arm64-v8a.apk` |
-| Android 32 位 ARM | `Aonia-Android-armeabi-v7a.apk` |
-| macOS（Intel 与 Apple Silicon） | `Aonia-macOS-universal.zip` |
-| Linux AMD64 | `Aonia-Linux-amd64.deb` · `Aonia-Linux-amd64.tar.gz` |
-| Linux ARM64 | `Aonia-Linux-arm64.deb` · `Aonia-Linux-arm64.tar.gz` |
+| **Windows x64**（大多数 Intel / AMD 电脑） | [Setup 安装向导](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64-Setup.exe) · [MSI 安装包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64.msi) · [ZIP 便携版](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64.zip) |
+| **Windows ARM64** | [Setup 安装向导](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64-Setup.exe) · [MSI 安装包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64.msi) · [ZIP 便携版](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64.zip) |
+| **Android** | [通用 APK（推荐）](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android.apk) · [arm64-v8a](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android-arm64-v8a.apk) · [armeabi-v7a](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android-armeabi-v7a.apk) |
+| **macOS**（Apple Silicon 与 Intel） | [Universal ZIP](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-macOS-universal.zip) |
+| **Linux AMD64** | [DEB 安装包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-amd64.deb) · [tar.gz 压缩包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-amd64.tar.gz) |
+| **Linux ARM64** | [DEB 安装包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-arm64.deb) · [tar.gz 压缩包](https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-arm64.tar.gz) |
+| **完整性校验清单** | [SHA256SUMS.txt](https://github.com/coferkim/Aonia/releases/download/v1.7.3/SHA256SUMS.txt) |
 
-- **Windows** 可选 EXE 安装向导、MSI 安装包或 ZIP 便携版。使用便携版时请完整解压，保留 DLL 和 `data/`，再运行 `aonia.exe`。
-- **Android** 首次安装时系统可能询问是否允许当前应用安装 APK。覆盖升级需要相同包名和签名。
-- **macOS** 解压后把 `aonia.app` 移到「应用程序」。此版本尚未经过 Apple 公证。
-- **Linux** 在 Ubuntu 22.04 或兼容系统上可以用 `sudo apt install ./Aonia-Linux-amd64.deb` 安装，ARM64 设备请换成对应文件名。使用压缩包时，解压后运行 `aonia/aonia`。需要 GTK 3、GStreamer 及音频解码插件。
-
-macOS 和 Linux 目前为实验性支持，应用内可以检查版本，更新包需要手动下载。
+- **Windows**：推荐使用 EXE 安装向导或 MSI 安装包；使用 ZIP 便携版时请完整解压并保留全部 DLL 与 `data/` 目录后运行 `aonia.exe`。
+- **Android**：不确定处理器架构时直接下载 `Aonia-Android.apk`；覆盖升级需保持相同签名。
+- **macOS**：解压后将 `aonia.app` 拖入「应用程序」（尚未经过 Apple 公证）。
+- **Linux**：Ubuntu 22.04 及兼容发行版可使用 `sudo apt install ./Aonia-Linux-amd64.deb` 安装，需 GTK 3 与 GStreamer 音频插件。
 
 <details>
-<summary><b>如何核对下载文件？</b></summary>
+<summary><b>校验下载文件的 SHA-256</b></summary>
 
-在同一版本的发布页下载 `SHA256SUMS.txt`，计算安装包的 SHA-256，再与清单中同名文件的值对照。在 Windows 的 PowerShell 中可运行以下命令。
+下载同版本的 [`SHA256SUMS.txt`](https://github.com/coferkim/Aonia/releases/download/v1.7.3/SHA256SUMS.txt)，在 Windows PowerShell 中计算本地文件哈希并核对：
 
 ```powershell
-Get-FileHash .\Aonia-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Aonia-Windows-x64-Setup.exe -Algorithm SHA256
 ```
-
-如果校验值不一致，请勿运行该文件，重新从项目发布页下载。
 
 </details>
 
-遇到问题或有建议，欢迎提交 [Issue](https://github.com/coferkim/Aonia/issues)。
+遇到问题或有功能建议，欢迎在 [Issues](https://github.com/coferkim/Aonia/issues) 反馈，或查阅 [使用指南](docs/guide.md)。
+
+---
 
 ## 构建
 
-项目使用 Flutter 3.50.1 和 Dart 3.14。在项目根目录安装锁定的依赖并运行检查。
+项目基于 Flutter 3.50.1 与 Dart 3.14。安装锁定依赖并运行静态分析与测试：
 
 ```sh
 flutter pub get --enforce-lockfile
@@ -215,49 +206,27 @@ flutter test --no-pub
 ```
 
 <details>
-<summary><b>Windows</b></summary>
+<summary><b>各平台打包命令</b></summary>
 
-安装 Visual Studio 的「使用 C++ 的桌面开发」工作负载。在 x64 环境下构建并打包便携版。
-
+**Windows（Visual Studio C++ 桌面开发工作负载）：**
 ```powershell
 flutter build windows --release
 ./tool/package_windows.ps1 -Architecture x64
 ```
 
-在 Windows ARM64 设备上使用原生 ARM64 Flutter 工具链，将打包参数改为 `-Architecture arm64`。
-
-</details>
-
-<details>
-<summary><b>Android</b></summary>
-
-使用 JDK 21、Android SDK 36 和 Build Tools 36.0.0。发布构建需要签名。将环境变量 `AONIA_ANDROID_SIGNING` 指向仓库外的 Java properties 文件，或使用本地的 `android/key.properties`。配置中需要 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。请勿提交密钥库或签名配置。
-
+**Android（JDK 21 + Android SDK 36，通过 `AONIA_ANDROID_SIGNING` 或 `android/key.properties` 提供签名）：**
 ```sh
 flutter build apk --release --target-platform=android-arm,android-arm64
 flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64
 ```
 
-</details>
-
-<details>
-<summary><b>Linux 与 macOS</b></summary>
-
-在 Linux 主机上构建应用、DEB 和压缩包。
-
+**Linux 与 macOS：**
 ```sh
-flutter build linux --release
-bash tool/package_linux.sh
+flutter build linux --release && bash tool/package_linux.sh
+flutter config --no-enable-macos-arm64-only && flutter build macos --release
 ```
 
-在安装了 Xcode 的 Mac 上构建通用应用。
-
-```sh
-flutter config --no-enable-macos-arm64-only
-flutter build macos --release
-```
-
-桌面构建环境与各平台检查步骤见 [GitHub Actions 工作流](.github/workflows/desktop-builds.yml)。
+完整自动化流水线见 [.github/workflows/desktop-builds.yml](.github/workflows/desktop-builds.yml)。
 
 </details>
 
@@ -267,14 +236,14 @@ flutter build macos --release
   <img src="https://contrib.rocks/image?repo=coferkim/Aonia" alt="贡献者">
 </a>
 
-感谢每一位参与开发、提交 PR 与反馈 Issue 的朋友。
+感谢每一位参与开发、提交 PR 与反馈建议的朋友。
 
 ## 致谢
 
-- [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) · 网易云音乐协议与接口适配参考
+- [NeteaseCloudMusicApiEnhanced/api-enhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) · 网易云音乐接口协议适配参考
 - [Flutter](https://flutter.dev) 与 [cupertino_ui](https://pub.dev/packages/cupertino_ui) · 跨平台渲染与界面基础
-- [audioplayers](https://pub.dev/packages/audioplayers) 与 [audio_service](https://pub.dev/packages/audio_service) · 音频播放与系统媒体会话支持
-- [nya-owo/cloudy](https://github.com/nya-owo/cloudy) · README 排版结构灵感参考
+- [audioplayers](https://pub.dev/packages/audioplayers) 与 [audio_service](https://pub.dev/packages/audio_service) · 音频播放与媒体会话支持
+- [nya-owo/cloudy](https://github.com/nya-owo/cloudy) · README 排版灵感参考
 
 ## 许可证
 
