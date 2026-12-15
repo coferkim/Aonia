@@ -2125,6 +2125,268 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'defaults to Graphite tint, middle Liquid Glass finish, and spatial under 实验与开发',
+    (tester) async {
+      final look = Appearance();
+      addTearDown(look.dispose);
+      expect(look.tint, StudioTint.graphite);
+      expect(
+        GlassFinish.values.map((f) => f.label).toList(),
+        const ['通透', '均衡', '浓郁'],
+      );
+      expect(look.finish, GlassFinish.airy);
+      expect(look.finish.index, 0);
+      expect(look.finish.liquid, isTrue);
+      expect(LyricScene.focus.label, '双句');
+
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: look,
+          child: ListenableBuilder(
+            listenable: look,
+            builder: (_, _) => CupertinoApp(home: AppearancePage(studio: studio)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Standalone 音效 section removed; 空间补算 & 补算歌单 now live in 实验与开发.
+      expect(find.text('音效'), findsNothing);
+      final scroll = find
+          .descendant(
+            of: keyed('settings-scroll'),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('实验与开发'),
+        240,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('实验与开发'), findsOneWidget);
+      expect(find.text('空间补算'), findsOneWidget);
+      expect(find.text('补算歌单'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'song cover app background mode renders live cover with blur and persists',
+    (tester) async {
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('aonia-cover-bg-'),
+      ))!;
+      addTearDown(() => root.delete(recursive: true));
+      final look = Appearance(directory: root);
+      addTearDown(look.dispose);
+      final coverBytes = Uint8List.fromList(const [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x60, 0xF8, 0x0F,
+        0x00, 0x01, 0x04, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+      look.setTrackCoverBackground('track-1', MemoryImage(coverBytes));
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: look,
+          child: ListenableBuilder(
+            listenable: look,
+            builder: (_, _) => CupertinoApp(
+              home: GlassPage(
+                color: const Color(0xfff6f7fa),
+                child: SafeArea(
+                  child: SingleChildScrollView(
+                    child: AppBackgroundEditor(model: look),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(keyed('app-background-layer'), findsNothing);
+
+      await tester.runAsync(() async {
+        look.setAppBackgroundMode(AppBackgroundMode.cover);
+        await look.settled;
+      });
+      await tester.pumpAndSettle();
+
+      expect(look.appBackgroundMode, AppBackgroundMode.cover);
+      expect(keyed('app-background-layer'), findsOneWidget);
+      expect(keyed('app-background-blur-slider'), findsOneWidget);
+
+      final restored = Appearance(directory: root);
+      addTearDown(restored.dispose);
+      await tester.runAsync(restored.restore);
+      expect(restored.appBackgroundMode, AppBackgroundMode.cover);
+    },
+  );
+
+  testWidgets(
+    'SearchPage runs debounced live search and suggestions as the user types',
+    (tester) async {
+      final suggested = <String>[];
+      final backend = TestStudio()
+        ..remoteSearch = (term) async {
+          return [
+            if (term.contains('长发'))
+              const StudioTrack(
+                id: 'cloud:999',
+                title: '长发女孩',
+                artist: '测试歌手',
+                duration: Duration(minutes: 3),
+              ),
+          ];
+        }
+        ..featureCall = (endpoint, args) async {
+          if (endpoint == NeteaseEndpoint.searchSuggest) {
+            suggested.add('${args['keywords']}');
+            return {
+              'status': 200,
+              'body': {
+                'code': 200,
+                'result': {
+                  'allMatch': [
+                    {'keyword': '长发女孩'},
+                  ],
+                },
+              },
+            };
+          }
+          return {
+            'status': 200,
+            'body': {'code': 200, 'result': {}},
+          };
+        };
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await tester.pumpWidget(CupertinoApp(home: SearchPage(studio: studio)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(keyed('search-input'), '长发');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(backend.terms, isEmpty);
+
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+
+      expect(backend.terms, ['长发']);
+      expect(suggested, ['长发']);
+      expect(keyed('search-suggestions'), findsOneWidget);
+      expect(find.text('长发女孩'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Dual-line focus lyrics render active and upcoming lines with tap-to-seek',
+    (tester) async {
+      final backend = TestStudio();
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      final lines = parseLyrics('[00:01.00]第一句风声\n[00:05.00]第二句海浪');
+
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: LyricView(
+              lines: lines,
+              studio: studio,
+              density: LyricDensity.focus,
+            ),
+          ),
+        ),
+      );
+      backend.output.positions.add(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(find.text('第一句风声'), findsOneWidget);
+      expect(find.text('第二句海浪'), findsOneWidget);
+      expect(find.byKey(const ValueKey(('focus-next-line', 1))), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey(('focus-next-line', 1))));
+      await tester.pumpAndSettle();
+      expect(backend.output.calls, contains('seek:5000'));
+    },
+  );
+
+  testWidgets(
+    'SyncedLyrics applies progressive depth-of-field blur above and below active line',
+    (tester) async {
+      final lines = parseLyrics(
+        '[00:00]远上第一行\n'
+        '[00:02]近上第二行\n'
+        '[00:04]当前高亮句\n'
+        '[00:06]近下第四行\n'
+        '[00:08]远下第五行',
+      );
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: SyncedLyrics(
+              lines: lines,
+              active: 2,
+              density: LyricDensity.standard,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      ImageFiltered blurFor(String text) => tester.widget<ImageFiltered>(
+        find
+            .ancestor(of: find.text(text), matching: find.byType(ImageFiltered))
+            .first,
+      );
+
+      expect(blurFor('当前高亮句').enabled, isFalse);
+      expect(blurFor('近上第二行').enabled, isTrue);
+      expect(blurFor('远上第一行').enabled, isTrue);
+      expect(blurFor('近下第四行').enabled, isTrue);
+      expect(blurFor('远下第五行').enabled, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Word-timed lyrics render continuous left-to-right karaoke sweep painter',
+    (tester) async {
+      final backend = TestStudio();
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      final lines = parseLyrics(
+        '[0,2400](0,1200,0)Angel (1200,1200,0)steps\n[2400,1200](2400,1200,0)next',
+      );
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: LyricView(
+              lines: lines,
+              studio: studio,
+              density: LyricDensity.standard,
+            ),
+          ),
+        ),
+      );
+      backend.output.positions.add(const Duration(milliseconds: 600));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+
+      expect(keyed('word-timed-lyric'), findsOneWidget);
+      expect(keyed('karaoke-sweep-paint'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _FxTestAudio extends TestAudio implements AudioFxOutput {

@@ -244,7 +244,10 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
         corners = BorderRadius.circular(widget.radius);
     final opening = widget.expansion;
     if (opening != null && !colors.high) {
-      final depth = AppearanceScope.of(context)?.finish.densityOffset ?? 0;
+      final glassFinish =
+          AppearanceScope.of(context)?.finish ?? GlassFinish.airy;
+      final isLiquid = glassFinish.liquid;
+      final depth = glassFinish.densityOffset;
       final density = (widget.density + depth + (colors.dark ? .06 : 0)).clamp(
         .40,
         .86,
@@ -301,37 +304,63 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
             borderRadius: corners,
             child: Stack(
               children: [
-                if (opacity < 1)
+                if (opacity < 1 && isLiquid) ...[
                   Positioned.fill(
                     child: BackdropFilter(
                       filter: ui.ImageFilter.blur(
-                        sigmaX: widget.diffusion,
-                        sigmaY: widget.diffusion,
+                        sigmaX: widget.scene == null ? 8 : 1.5,
+                        sigmaY: widget.scene == null ? 8 : 1.5,
                         tileMode: TileMode.clamp,
                       ),
                       child: const SizedBox.expand(),
                     ),
                   ),
-                Positioned.fill(child: DecoratedBox(decoration: glass)),
-                if (opacity < 1)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: CustomPaint(
-                        painter: _OpticalEdge(
+                        key: const ValueKey('player-liquid-glass'),
+                        painter: _PlayerLiquidLens(
                           pixels,
                           shader,
                           widget.radius,
                           colors,
-                          false,
-                          false,
-                        ),
-                        foregroundPainter: _PlayerBevel(
-                          colors.dark,
-                          widget.radius,
                         ),
                       ),
                     ),
                   ),
+                ] else ...[
+                  if (opacity < 1)
+                    Positioned.fill(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: widget.diffusion,
+                          sigmaY: widget.diffusion,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  Positioned.fill(child: DecoratedBox(decoration: glass)),
+                  if (opacity < 1)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _OpticalEdge(
+                            pixels,
+                            shader,
+                            widget.radius,
+                            colors,
+                            false,
+                            false,
+                          ),
+                          foregroundPainter: _PlayerBevel(
+                            colors.dark,
+                            widget.radius,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
                 if (opacity > 0)
                   Positioned.fill(
                     child: Opacity(
@@ -628,4 +657,94 @@ class _PlayerBevel extends CustomPainter {
   @override
   bool shouldRepaint(_PlayerBevel oldDelegate) =>
       oldDelegate.dark != dark || oldDelegate.radius != radius;
+}
+
+/// Full-capsule optical liquid glass lens matching [NavLens], giving the
+/// floating mini-player crystal-clear refraction, chromatic edge dispersion,
+/// and luminous specular highlights in [GlassFinish.airy] ("通透") mode.
+class _PlayerLiquidLens extends CustomPainter {
+  _PlayerLiquidLens(this.image, this.shader, this.radius, this.colors)
+    : super(repaint: image);
+  final ValueNotifier<ui.Image?> image;
+  final ui.FragmentShader? shader;
+  final double radius;
+  final StudioPalette colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final clampedRadius = math.min(radius, size.shortestSide / 2);
+    final capsule = RRect.fromRectAndRadius(
+      rect.deflate(.6),
+      Radius.circular(clampedRadius),
+    ).scaleRadii();
+    final program = shader, pixels = image.value;
+    if (!colors.high && pixels != null && program != null) {
+      bindGlass(
+        program,
+        size: size,
+        capture: size,
+        origin: Offset.zero,
+        padding: glassCapturePad,
+        corner: capsule.tlRadiusX,
+        dark: colors.dark,
+        image: pixels,
+        rail: true,
+        surface: 0,
+      );
+      canvas.drawRRect(capsule, Paint()..shader = program);
+    } else {
+      canvas.drawRRect(
+        capsule,
+        Paint()
+          ..color = colors.surface.withValues(alpha: colors.dark ? .34 : .20),
+      );
+    }
+    // Delicate specular glaze + bottom caustic accent without milky wash.
+    canvas.drawRRect(
+      capsule,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            white.withValues(alpha: colors.dark ? .11 : .20),
+            white.withValues(alpha: 0),
+            white.withValues(alpha: 0),
+            (colors.dark ? colors.accent : white).withValues(
+              alpha: colors.dark ? .10 : .15,
+            ),
+          ],
+          stops: const [0, .28, .72, 1],
+        ).createShader(rect),
+    );
+    // Prismatic liquid glass rim matching the navigation bar.
+    canvas.drawRRect(
+      capsule,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            white.withValues(alpha: colors.dark ? .52 : .94),
+            const Color(0xff9be7ff).withValues(alpha: colors.dark ? .26 : .44),
+            const Color(0xffffb3d9).withValues(alpha: colors.dark ? .22 : .36),
+            white.withValues(alpha: colors.dark ? .36 : .78),
+          ],
+          stops: const [0, .34, .68, 1],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PlayerLiquidLens old) =>
+      old.image != image ||
+      old.shader != shader ||
+      old.radius != radius ||
+      old.colors.dark != colors.dark ||
+      old.colors.high != colors.high ||
+      old.colors.accent != colors.accent;
 }

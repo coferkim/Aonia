@@ -687,22 +687,40 @@ class _SceneTypography extends CustomPainter {
         }
         break;
       case LyricScene.focus:
-        final center = Offset(80, 47 - 3 * phase);
+        final center = Offset(80, 38 - 3 * phase);
         canvas.drawCircle(
           center,
           36 + phase * 4,
-          paint..color = white.withValues(alpha: .14),
+          paint..color = white.withValues(alpha: .16),
         );
         canvas.drawCircle(
           center,
-          28 + phase * 5,
+          26 + phase * 5,
           paint..color = white.withValues(alpha: .28),
         );
-        words('听见微风', 80, center.dy, 20, const Color(0xff77423c));
+        words('听见微风', 80, center.dy, 18.5, const Color(0xff77423c));
         canvas.save();
         canvas.clipRect(Rect.fromLTWH(37, 0, 30 + phase * 56, 94));
-        words('听见微风', 80, center.dy, 20, const Color(0xffbc4945));
+        words('听见微风', 80, center.dy, 18.5, const Color(0xffbc4945));
         canvas.restore();
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(80, 54 - 2 * phase),
+              width: 26 + 10 * phase,
+              height: 1.4,
+            ),
+            const Radius.circular(2),
+          ),
+          paint..color = const Color(0xffbc4945).withValues(alpha: .42),
+        );
+        words(
+          '掠过远方海面',
+          80,
+          68 - 2 * phase,
+          11,
+          const Color(0xff77423c).withValues(alpha: .54),
+        );
         break;
       case LyricScene.orbit:
         for (int i = 0; i < 58; i++) {

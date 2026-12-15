@@ -68,6 +68,23 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.3': [
+    (
+      CupertinoIcons.music_note_2,
+      '双句歌词',
+      '原来的「单句」升级为「双句」。唱到哪一句，下一句就在下方等你。四种全屏主题的切换、队列和播放控件也放在了相同的位置。',
+    ),
+    (
+      CupertinoIcons.photo,
+      '让封面成为背景',
+      '在「显示与主题」里选择「软件背景」，让背景随歌曲封面切换，或选一张自己的图片。拖动滑块即可调整模糊程度。',
+    ),
+    (
+      CupertinoIcons.cloud_upload,
+      '上传到音乐云盘',
+      '登录后，在音乐云盘中选择音频文件或从本地曲库导入。也可以在本地音乐中多选歌曲，批量上传到云盘。',
+    ),
+  ],
   '1.7.2': [
     (
       CupertinoIcons.sparkles,

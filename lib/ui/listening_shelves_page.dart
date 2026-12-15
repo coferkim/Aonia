@@ -2,7 +2,11 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../features/service.dart';
 import '../features/social.dart';
+import '../library/local_music_library.dart';
+import '../library/native_audio.dart' show selectAudioFiles;
+import '../studio/cloud_upload.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'cloud_pages.dart';
@@ -10,6 +14,7 @@ import 'cover_shelf.dart';
 import 'artist_page.dart';
 import 'design.dart';
 import 'feature_account.dart';
+import 'glass_popover.dart';
 import 'record_widgets.dart';
 import 'recent_plays.dart';
 import 'room_destination.dart';
@@ -23,11 +28,13 @@ class ListeningShelvesPage extends StatefulWidget {
     required this.studio,
     required this.onPlaylist,
     this.showHeading = true,
+    this.pickAudio = selectAudioFiles,
   });
   final RoomDestination destination;
   final StudioController studio;
   final ValueChanged<SocialPlaylist> onPlaylist;
   final bool showHeading;
+  final Future<List<AudioImport>> Function() pickAudio;
   @override
   State<ListeningShelvesPage> createState() => _ListeningShelvesPageState();
 }
@@ -107,7 +114,10 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
                           statistic: dest == RoomDestination.recent,
                           padding: EdgeInsets.fromLTRB(
                             side,
-                            dest == RoomDestination.recent ? 56 : 12,
+                            dest == RoomDestination.recent ||
+                                    dest == RoomDestination.cloud
+                                ? 56
+                                : 12,
                             side,
                             bottom,
                           ),
@@ -145,9 +155,12 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
                       uid: result.data!.id,
                       bottom: bottom,
                     ),
-                    RoomDestination.cloud => tracks(
-                      api.cloudTracks,
-                      '音乐云盘里还没有歌曲',
+                    RoomDestination.cloud => _CloudDiskShelf(
+                      studio: studio,
+                      api: api,
+                      bottom: bottom,
+                      trackEntrance: _entrance,
+                      pickAudio: widget.pickAudio,
                     ),
                     _ => throw StateError('Not a listening shelf: $dest'),
                   },
@@ -188,6 +201,392 @@ class _ListeningShelvesPageState extends State<ListeningShelvesPage> {
             ),
           ),
         Expanded(child: softSwap(context, expand: true, child: body())),
+      ],
+    );
+  }
+}
+
+class _CloudDiskShelf extends StatefulWidget {
+  const _CloudDiskShelf({
+    required this.studio,
+    required this.api,
+    required this.bottom,
+    required this.trackEntrance,
+    required this.pickAudio,
+  });
+
+  final StudioController studio;
+  final SocialApi api;
+  final double bottom;
+  final TrackListEntrance trackEntrance;
+  final Future<List<AudioImport>> Function() pickAudio;
+
+  @override
+  State<_CloudDiskShelf> createState() => _CloudDiskShelfState();
+}
+
+class _CloudDiskShelfState extends State<_CloudDiskShelf> {
+  bool _uploading = false;
+  double _progress = 0;
+  String _status = '';
+  String _fileName = '';
+  int _revision = 0;
+
+  Future<void> _importFiles() async {
+    if (_uploading) return;
+    setState(() {
+      _uploading = true;
+      _progress = 0;
+      _fileName = '';
+      _status = '选择要导入到云盘的音频文件…';
+    });
+    try {
+      final picked = await widget.pickAudio();
+      if (!mounted) return;
+      if (picked.isEmpty) {
+        setState(() {
+          _uploading = false;
+          _status = '';
+        });
+        return;
+      }
+      setState(() {
+        _status = '正在上传到音乐云盘（0/${picked.length}）…';
+      });
+      final summary = await importAudioFilesToCloud(
+        widget.studio,
+        picked,
+        refreshLibrary: false,
+        onProgress: (done, total, name) {
+          if (!mounted) return;
+          setState(() {
+            _progress = total > 0 ? done / total : 0;
+            _fileName = name;
+            _status = done < total
+                ? '正在上传到音乐云盘（${done + 1}/$total）…'
+                : '正在同步音乐云盘…';
+          });
+        },
+      );
+      if (!mounted) return;
+      final message = summary.describe();
+      widget.studio.notifyUser(message);
+      setState(() {
+        _uploading = false;
+        _progress = 1;
+        _fileName = '';
+        _status = message;
+        if (summary.uploaded > 0) _revision++;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FeatureFailure
+          ? error.message
+          : '导入到云盘失败，请稍后重试';
+      widget.studio.notifyUser(message);
+      setState(() {
+        _uploading = false;
+        _fileName = '';
+        _status = message;
+      });
+    }
+  }
+
+  Future<void> _importFromLocal(BuildContext button) async {
+    final library = widget.studio.localLibrary;
+    if (library == null || _uploading) return;
+    final anchor = anchorRect(button);
+    final locals = await library.tracks();
+    if (!mounted) return;
+    final tracks = [
+      for (final item in locals) ?StudioTrack.fromCloud(item.song),
+    ];
+    if (tracks.isEmpty) {
+      widget.studio.notifyUser('本地音乐里还没有可上传的歌曲');
+      return;
+    }
+    final chosen = await glassPopover<List<StudioTrack>>(
+      context,
+      anchor,
+      title: '从本地音乐上传到云盘',
+      width: 300,
+      maxHeight: 420,
+      compact: true,
+      builder: (panel) => _LocalCloudPicker(tracks: tracks),
+    );
+    if (!mounted || chosen == null || chosen.isEmpty) return;
+    setState(() {
+      _uploading = true;
+      _progress = 0;
+      _fileName = '';
+      _status = '正在上传到音乐云盘（0/${chosen.length}）…';
+    });
+    try {
+      final summary = await uploadLocalTracksToCloud(
+        widget.studio,
+        chosen,
+        refreshLibrary: false,
+        onProgress: (done, total, name) {
+          if (!mounted) return;
+          setState(() {
+            _progress = total > 0 ? done / total : 0;
+            _fileName = name;
+            _status = done < total
+                ? '正在上传到音乐云盘（${done + 1}/$total）…'
+                : '正在同步音乐云盘…';
+          });
+        },
+      );
+      if (!mounted) return;
+      final message = summary.describe();
+      widget.studio.notifyUser(message);
+      setState(() {
+        _uploading = false;
+        _progress = 1;
+        _fileName = '';
+        _status = message;
+        if (summary.uploaded > 0) _revision++;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FeatureFailure
+          ? error.message
+          : '上传到云盘失败，请稍后重试';
+      widget.studio.notifyUser(message);
+      setState(() {
+        _uploading = false;
+        _fileName = '';
+        _status = message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final studio = widget.studio;
+    final hasLocal = studio.localLibrary != null;
+    final showBanner = _uploading || _status.isNotEmpty;
+    return SocialFeed<StudioTrack>(
+      key: ValueKey(('cloud', _revision)),
+      trackEntrance: widget.trackEntrance,
+      bottom: widget.bottom,
+      load: (offset, _) => widget.api.cloudTracks(offset),
+      identity: (track) => track.id,
+      empty: '音乐云盘里还没有歌曲',
+      emptyActionLabel: '导入歌曲到云盘',
+      onEmptyAction: _uploading ? null : _importFiles,
+      loading: const TrackListSkeleton(count: 8),
+      loadingMore: const TrackListSkeleton(count: 2),
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 6,
+            children: [
+              _CloudHeaderAction(
+                key: const ValueKey('cloud-import-files'),
+                label: '导入歌曲',
+                icon: CupertinoIcons.cloud_upload,
+                color: colors.lyricInk,
+                onTap: _uploading ? null : _importFiles,
+              ),
+              if (hasLocal)
+                Builder(
+                  builder: (button) => _CloudHeaderAction(
+                    key: const ValueKey('cloud-import-local'),
+                    label: '从本地曲库导入',
+                    icon: CupertinoIcons.folder,
+                    color: colors.muted,
+                    onTap: _uploading ? null : () => _importFromLocal(button),
+                  ),
+                ),
+            ],
+          ),
+          if (showBanner)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 8),
+              child: Container(
+                key: const ValueKey('cloud-upload-banner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.fill,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: colors.rule),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        if (_uploading)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 8),
+                            child: CupertinoActivityIndicator(radius: 8),
+                          ),
+                        Expanded(
+                          child: Text(
+                            _fileName.isEmpty
+                                ? _status
+                                : '$_status · $_fileName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(13, color: colors.ink),
+                          ),
+                        ),
+                        if (!_uploading)
+                          SpringTap(
+                            label: '关闭提示',
+                            hint: false,
+                            radius: 10,
+                            onTap: () => setState(() => _status = ''),
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                CupertinoIcons.xmark,
+                                size: 14,
+                                color: colors.muted,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (_uploading && _progress > 0) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          height: 4,
+                          color: colors.ink.withValues(alpha: .10),
+                          alignment: Alignment.centerLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: _progress.clamp(0.0, 1.0),
+                            child: ColoredBox(color: colors.accent),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+      row: (track, tracks) => TrackRow(
+        track: track,
+        order: tracks.indexOf(track),
+        studio: studio,
+        playlist: tracks,
+        onlineArt: true,
+      ),
+    );
+  }
+}
+
+class _CloudHeaderAction extends StatelessWidget {
+  const _CloudHeaderAction({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = onTap == null
+        ? palette(context).muted.withValues(alpha: .6)
+        : color;
+    return SpringTap(
+      label: label,
+      onTap: onTap,
+      radius: 13,
+      hint: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 17, color: foreground),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: type(13, weight: FontWeight.w600, color: foreground),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalCloudPicker extends StatefulWidget {
+  const _LocalCloudPicker({required this.tracks});
+  final List<StudioTrack> tracks;
+
+  @override
+  State<_LocalCloudPicker> createState() => _LocalCloudPickerState();
+}
+
+class _LocalCloudPickerState extends State<_LocalCloudPicker> {
+  final _selected = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final chosen = [
+      for (final song in widget.tracks)
+        if (_selected.contains(song.id)) song,
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final song in widget.tracks)
+          MenuLine(
+            song.title,
+            _selected.contains(song.id)
+                ? CupertinoIcons.checkmark_circle_fill
+                : CupertinoIcons.circle,
+            () => setState(() {
+              if (!_selected.remove(song.id)) _selected.add(song.id);
+            }),
+            selected: _selected.contains(song.id),
+            trailing: song.artist.isEmpty ? null : song.artist,
+            compact: true,
+          ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '已选 ${chosen.length} 首',
+                style: type(12, color: colors.muted),
+              ),
+            ),
+            ActionPill(
+              '上传到云盘',
+              key: const ValueKey('cloud-picker-confirm'),
+              primary: true,
+              onTap: chosen.isEmpty ? null : () => Navigator.pop(context, chosen),
+            ),
+          ],
+        ),
       ],
     );
   }

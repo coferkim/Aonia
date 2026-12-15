@@ -439,9 +439,11 @@ class _SearchPageState extends State<SearchPage> {
   late final api = SocialApi(widget.studio.backend.runFeature);
   final _text = TextEditingController();
   final _focus = FocusNode();
-  int _request = 0, selected = 0;
+  Timer? _debounce;
+  int _request = 0, _suggestSerial = 0, selected = 0;
   bool picked = false;
   String query = '';
+  List<String> suggestions = const [];
   List<String> history = const [];
   final chosen = <String>{};
   bool managing = false;
@@ -494,8 +496,13 @@ class _SearchPageState extends State<SearchPage> {
     }
   }
 
-  void _reset() {
+  void _reset({bool clearSuggestions = true}) {
+    _debounce?.cancel();
     _request++;
+    if (clearSuggestions) {
+      _suggestSerial++;
+      suggestions = const [];
+    }
     pending.clear();
     errors.clear();
     query = '';
@@ -506,13 +513,42 @@ class _SearchPageState extends State<SearchPage> {
     people = const SocialPage([]);
   }
 
-  Future<void> _submit() async {
-    FocusScope.of(context).unfocus();
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    final term = value.trim();
+    if (term.isEmpty) {
+      setState(_reset);
+      return;
+    }
+    // Debounce live search & suggestions so typing (e.g. "长发") immediately
+    // surfaces matches (e.g. "长发女孩") without clicking the Search button,
+    // while keeping focus active and avoiding stale responses.
+    _debounce = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted || _text.text.trim() != term) return;
+      unawaited(_loadSuggestions(term));
+      unawaited(_submit(live: true));
+    });
+  }
+
+  Future<void> _loadSuggestions(String term) async {
+    final serial = ++_suggestSerial;
+    final items = await api.searchSuggestions(term);
+    if (!mounted || serial != _suggestSerial || _text.text.trim() != term) {
+      return;
+    }
+    setState(() => suggestions = items.take(8).toList());
+  }
+
+  Future<void> _submit({bool live = false}) async {
+    _debounce?.cancel();
+    if (!live) FocusScope.of(context).unfocus();
     final term = _text.text.trim();
     if (term.isEmpty) return;
-    unawaited(_editHistory(() => widget.studio.searchHistory.add(term)));
+    if (!live) {
+      unawaited(_editHistory(() => widget.studio.searchHistory.add(term)));
+    }
     setState(() {
-      _reset();
+      _reset(clearSuggestions: !live);
       managing = false;
       chosen.clear();
       query = term;
@@ -565,6 +601,7 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _focus.dispose();
     _text.dispose();
     super.dispose();
@@ -630,7 +667,7 @@ class _SearchPageState extends State<SearchPage> {
                                     placeholder: '搜索歌曲、歌手或用户',
                                     decoration: fieldDecoration(context),
                                     textInputAction: TextInputAction.search,
-                                    onChanged: (_) => setState(_reset),
+                                    onChanged: _onQueryChanged,
                                     onSubmitted: (_) => _submit(),
                                     suffix: value.text.isEmpty
                                         ? null
@@ -664,6 +701,80 @@ class _SearchPageState extends State<SearchPage> {
                           ),
                         ),
                       ),
+                    ),
+                    reveal(
+                      context,
+                      suggestions.isEmpty
+                          ? null
+                          : Padding(
+                              key: const ValueKey('search-suggestions'),
+                              padding: EdgeInsets.fromLTRB(side, 6, side, 2),
+                              child: SizedBox(
+                                height: 32,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: suggestions.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, index) {
+                                    final item = suggestions[index];
+                                    final colors = palette(context);
+                                    return SpringTap(
+                                      key: ValueKey('search-suggest-$index'),
+                                      label: '搜索建议 $item',
+                                      radius: 16,
+                                      onTap: () {
+                                        _text.value = TextEditingValue(
+                                          text: item,
+                                          selection: TextSelection.collapsed(
+                                            offset: item.length,
+                                          ),
+                                        );
+                                        unawaited(_submit());
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: colors.ink.withValues(
+                                            alpha: colors.dark ? .10 : .055,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                          border: Border.all(
+                                            color: colors.rule,
+                                            width: .7,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              CupertinoIcons.search,
+                                              size: 12,
+                                              color: colors.muted,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              item,
+                                              maxLines: 1,
+                                              style: type(
+                                                12.5,
+                                                color: colors.ink,
+                                                weight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                     ),
                     reveal(
                       context,
@@ -1748,13 +1859,13 @@ class _ProgressState extends State<PlayerProgress>
                   children: [
                     Text(
                       clockText(Duration(milliseconds: position.round())),
-                      style: mono(11),
+                      style: mono(11, color: palette(context).muted),
                     ),
                     Flexible(
                       child: Text(
                         endLabel,
                         textAlign: TextAlign.end,
-                        style: mono(11),
+                        style: mono(11, color: palette(context).muted),
                       ),
                     ),
                   ],

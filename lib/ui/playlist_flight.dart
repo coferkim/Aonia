@@ -99,10 +99,7 @@ class _PlaylistWorkspaceState extends State<PlaylistWorkspace>
     final origin = previous?.playlist.id == list.id
         ? previous!.pose
         : _measure(list.id, current == null);
-    if (origin == null ||
-        (current == null && _measure(list.id, false) == null)) {
-      return;
-    }
+    if (origin == null) return;
     _transfer = _Transfer(list, current != null, origin);
     _motion.duration = Duration(milliseconds: current != null ? 445 : 365);
     _motion.forward(from: 0);

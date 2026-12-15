@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
@@ -10,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/song_download.dart';
+import '../studio/still_artwork.dart';
 import '../studio/together.dart';
 import 'account_manager_page.dart';
 import 'ad_rewards.dart';
@@ -19,6 +21,7 @@ import 'design.dart';
 import 'feature_center.dart' show FeatureCenter;
 import 'feature_layout.dart';
 import 'lyric_artwork.dart';
+import 'photo_picker.dart';
 import 'refresh_rate.dart';
 import 'release_settings.dart';
 import 'spatial_playlists_page.dart';
@@ -83,6 +86,9 @@ class AppearancePage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 17),
+                  const _SettingLabel('软件背景'),
+                  AppBackgroundEditor(model: model),
+                  const SizedBox(height: 17),
                   _RefreshRateSetting(model),
                   const SizedBox(height: 14),
                   StudioRow(
@@ -130,60 +136,6 @@ class AppearancePage extends StatelessWidget {
               _SettingsSection('自动缓存', child: CacheSettings(cache)),
             if (studio case final controller?)
               _SettingsSection('下载', child: _DownloadSection(controller)),
-            if (studio case final controller?)
-              _SettingsSection(
-                '音效',
-                child: ListenableBuilder(
-                  listenable: controller.spatial ?? controller,
-                  builder: (context, _) {
-                    final spatial = controller.spatial;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const _SettingLabel('实验项目'),
-                        StudioRow(
-                          title: '空间补算',
-                          detail: spatial?.statusText ?? '仅支持桌面端',
-                          leading: Icon(
-                            CupertinoIcons.waveform,
-                            color: palette(context).muted,
-                          ),
-                          trailing: CupertinoSwitch(
-                            value: controller.spatialEnabled,
-                            activeTrackColor: palette(context).accent,
-                            onChanged: spatial == null || !spatial.supported
-                                ? null
-                                : (value) {
-                                    model.setSpatial(value);
-                                    controller.setSpatial(value);
-                                  },
-                          ),
-                        ),
-                        const _SettingDivider(),
-                        StudioRow(
-                          title: '补算歌单',
-                          detail: model.spatialPlaylists.isEmpty
-                              ? '未选择 · 仅补算当前播放队列'
-                              : '已选择 ${model.spatialPlaylists.length} 个歌单',
-                          leading: Icon(
-                            CupertinoIcons.music_note_list,
-                            color: palette(context).muted,
-                          ),
-                          onTap: spatial == null || !spatial.supported
-                              ? null
-                              : () => Navigator.push(
-                                  context,
-                                  featureRoute(
-                                    context,
-                                    SpatialPlaylistsPage(studio: controller),
-                                  ),
-                                ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
             _CustomAppearance(model),
             if (studio case final controller?)
               _SettingsSection('账号', child: _AccountSection(controller)),
@@ -196,7 +148,60 @@ class AppearancePage extends StatelessWidget {
               _SettingsSection(
                 '实验与开发',
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    ListenableBuilder(
+                      listenable: controller.spatial ?? controller,
+                      builder: (context, _) {
+                        final spatial = controller.spatial;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            StudioRow(
+                              title: '空间补算',
+                              detail: spatial?.statusText ?? '仅支持桌面端',
+                              leading: Icon(
+                                CupertinoIcons.waveform,
+                                color: palette(context).muted,
+                              ),
+                              trailing: CupertinoSwitch(
+                                value: controller.spatialEnabled,
+                                activeTrackColor: palette(context).accent,
+                                onChanged: spatial == null || !spatial.supported
+                                    ? null
+                                    : (value) {
+                                        model.setSpatial(value);
+                                        controller.setSpatial(value);
+                                      },
+                              ),
+                            ),
+                            const _SettingDivider(),
+                            StudioRow(
+                              title: '补算歌单',
+                              detail: model.spatialPlaylists.isEmpty
+                                  ? '未选择 · 仅补算当前播放队列'
+                                  : '已选择 ${model.spatialPlaylists.length} 个歌单',
+                              leading: Icon(
+                                CupertinoIcons.music_note_list,
+                                color: palette(context).muted,
+                              ),
+                              onTap: spatial == null || !spatial.supported
+                                  ? null
+                                  : () => Navigator.push(
+                                      context,
+                                      featureRoute(
+                                        context,
+                                        SpatialPlaylistsPage(
+                                          studio: controller,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const _SettingDivider(),
                     ListenableBuilder(
                       listenable: controller.together,
                       builder: (context, _) {
@@ -1436,6 +1441,240 @@ class _ContributorCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class AppBackgroundEditor extends StatefulWidget {
+  const AppBackgroundEditor({
+    super.key,
+    required this.model,
+    this.pick = pickPhoto,
+  });
+  final Appearance model;
+  final Future<XFile?> Function() pick;
+
+  @override
+  State<AppBackgroundEditor> createState() => _AppBackgroundEditorState();
+}
+
+class _AppBackgroundEditorState extends State<AppBackgroundEditor> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _edit({bool reset = false}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (reset) {
+        await widget.model.resetAppBackground();
+      } else {
+        final file = await widget.pick();
+        if (file == null || !mounted) return;
+        if (await file.length() > maxArtworkBytes) {
+          throw const FormatException('请选择 20 MB 以内的图片');
+        }
+        final bytes = await file.readAsBytes();
+        if (mounted) await widget.model.importAppBackground(bytes);
+      }
+    } catch (failure) {
+      if (mounted) {
+        _error = failure is FormatException
+            ? failure.message
+            : reset
+            ? '恢复默认失败，请重试'
+            : '导入失败，请检查图片或本地存储空间';
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final model = widget.model;
+    final mode = model.appBackgroundMode;
+    final customBg = model.appBackground;
+    final activeBg = model.activeAppBackground;
+    final blur = model.appBackgroundBlur;
+    final previewBlur = (blur * .22).clamp(0.0, 8.0);
+    final showBlurSlider =
+        mode == AppBackgroundMode.cover ||
+        (mode == AppBackgroundMode.custom && customBg != null);
+
+    Widget thumb = activeBg == null
+        ? ColoredBox(
+            color: colors.ink.withValues(alpha: .07),
+            child: Center(
+              child: Icon(
+                mode == AppBackgroundMode.cover
+                    ? CupertinoIcons.music_albums
+                    : CupertinoIcons.photo_on_rectangle,
+                color: colors.muted,
+                size: 19,
+              ),
+            ),
+          )
+        : Image(
+            key: ValueKey(activeBg),
+            image: activeBg,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            excludeFromSemantics: true,
+          );
+    if (activeBg != null && previewBlur > .1) {
+      thumb = ImageFiltered(
+        imageFilter: ImageFilter.blur(
+          sigmaX: previewBlur,
+          sigmaY: previewBlur,
+          tileMode: TileMode.clamp,
+        ),
+        child: thumb,
+      );
+    }
+
+    final title = switch (mode) {
+      AppBackgroundMode.none => '默认主题渐变',
+      AppBackgroundMode.cover => '跟随当前歌曲封面',
+      AppBackgroundMode.custom =>
+        customBg == null ? '未选择自定义图片' : '自定义背景图',
+    };
+    final subtitle = switch (mode) {
+      AppBackgroundMode.none => '柔和主题渐变，也可切换歌曲封面或本地图片',
+      AppBackgroundMode.cover =>
+        activeBg == null
+            ? '播放歌曲后自动同步封面作为全局背景'
+            : blur <= .1
+            ? '原图清晰 · 切歌自动平滑过渡'
+            : '模糊强度 ${blur.round()} · 切歌自动平滑过渡',
+      AppBackgroundMode.custom =>
+        customBg == null
+            ? '选择本地图片作为全局背景'
+            : blur <= .1
+            ? '原图清晰 · 可在下方调节模糊'
+            : '模糊强度 ${blur.round()} · 支持实时调节',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ModeSelector(
+          AppBackgroundMode.values.map((item) => item.label).toList(),
+          mode.index,
+          (index) {
+            final next = AppBackgroundMode.values[index];
+            model.setAppBackgroundMode(next);
+            if (next == AppBackgroundMode.custom &&
+                model.appBackground == null &&
+                !_busy) {
+              unawaited(_edit());
+            }
+          },
+          key: const ValueKey('app-background-mode'),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: colors.ink.withValues(alpha: .045),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: colors.high ? colors.ink : colors.rule,
+              width: colors.high ? 1 : .8,
+            ),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(width: 66, height: 42, child: thumb),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(14, color: colors.ink, weight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(12, color: colors.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (mode == AppBackgroundMode.custom && customBg != null) ...[
+                RoundTool(
+                  key: const ValueKey('app-background-reset'),
+                  label: '恢复默认背景',
+                  icon: CupertinoIcons.arrow_counterclockwise,
+                  iconSize: 16,
+                  size: 34,
+                  color: colors.ink,
+                  onTap: _busy ? null : () => _edit(reset: true),
+                ),
+                const SizedBox(width: 6),
+              ],
+              if (mode != AppBackgroundMode.cover)
+                ActionPill(
+                  _busy ? '处理中' : (customBg == null ? '添加' : '替换'),
+                  key: const ValueKey('app-background-pick'),
+                  icon: customBg == null
+                      ? CupertinoIcons.photo
+                      : CupertinoIcons.arrow_2_circlepath,
+                  onTap: _busy ? null : _edit,
+                ),
+            ],
+          ),
+        ),
+        if (showBlurSlider) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text('背景模糊程度', style: type(13, color: colors.muted)),
+              const Spacer(),
+              Text(
+                blur <= .1 ? '清晰 (0)' : '${blur.round()}',
+                key: const ValueKey('app-background-blur-value'),
+                style: mono(13, color: colors.lyricInk),
+              ),
+            ],
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: CupertinoSlider(
+              key: const ValueKey('app-background-blur-slider'),
+              value: blur,
+              min: 0,
+              max: 36,
+              activeColor: colors.lyricInk,
+              onChanged: (value) =>
+                  model.setAppBackgroundBlur(value, persist: false),
+              onChangeEnd: (value) =>
+                  model.setAppBackgroundBlur(value, persist: true),
+            ),
+          ),
+        ],
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(_error!, style: type(13, color: colors.error)),
+          ),
+      ],
     );
   }
 }

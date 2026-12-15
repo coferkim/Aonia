@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:aonia/studio/controller.dart';
 import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/appearance_page.dart';
+import 'package:aonia/ui/design.dart';
 import 'package:aonia/ui/full_player.dart';
 import 'package:aonia/ui/lyric_artwork.dart';
+import 'package:aonia/ui/window_chrome.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -361,4 +363,93 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'custom app background imports, adjusts blur live, persists, and resets cleanly',
+    (tester) async {
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('aonia-app-bg-'),
+      ))!;
+      addTearDown(() => root.delete(recursive: true));
+      final look = Appearance(directory: root);
+      addTearDown(look.dispose);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: look,
+          child: ListenableBuilder(
+            listenable: look,
+            builder: (_, _) => CupertinoApp(
+              home: WindowChrome(
+                child: GlassPage(
+                  color: const Color(0xfff6f7fa),
+                  child: SafeArea(
+                    child: SingleChildScrollView(
+                      child: AppBackgroundEditor(
+                        model: look,
+                        pick: () async => XFile.fromData(
+                          photo(160, width: 320),
+                          name: 'wall.png',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('app-background-layer')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('app-background-blur-slider')),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('app-background-pick')));
+      await tester.pump();
+      await pumpUntil(tester, () => look.appBackground != null);
+
+      // Wallpaper renders seamlessly across both WindowChrome (titlebar) and page.
+      expect(
+        find.byKey(const ValueKey('app-background-layer')),
+        findsNWidgets(2),
+      );
+      expect(
+        find.byKey(const ValueKey('app-background-blur')),
+        findsNWidgets(2),
+      );
+      expect(
+        find.byKey(const ValueKey('app-background-blur-slider')),
+        findsOneWidget,
+      );
+
+      await tester.runAsync(() async {
+        look.setAppBackgroundBlur(26.0);
+        await look.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('26'), findsOneWidget);
+
+      final restored = Appearance(directory: root);
+      addTearDown(restored.dispose);
+      await tester.runAsync(restored.restore);
+      expect(restored.appBackground, isNotNull);
+      expect(restored.appBackgroundBlur, closeTo(26.0, .01));
+
+      await tester.runAsync(() async {
+        look.setAppBackgroundBlur(0.0);
+        await look.settled;
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-background-blur')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('app-background-reset')));
+      await tester.pump();
+      await pumpUntil(tester, () => look.appBackground == null);
+      expect(find.byKey(const ValueKey('app-background-layer')), findsNothing);
+    },
+  );
 }

@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 
+import '../features/service.dart';
 import '../library/local_music_library.dart';
 import '../library/native_audio.dart';
+import '../studio/cloud_upload.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
 import 'design.dart';
@@ -39,7 +41,7 @@ class LocalMusicPage extends StatefulWidget {
   State<LocalMusicPage> createState() => _LocalMusicPageState();
 }
 
-enum _LibraryWork { picking, scanning, importing, enriching, batching }
+enum _LibraryWork { picking, scanning, importing, enriching, uploading, batching }
 
 enum _LocalSongOrder {
   original('默认顺序'),
@@ -64,6 +66,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
       _scanning ||
       _work == _LibraryWork.importing ||
       _work == _LibraryWork.enriching ||
+      _work == _LibraryWork.uploading ||
       _work == _LibraryWork.batching;
   bool _cancelRequested = false;
   bool _autoEnriched = false;
@@ -511,6 +514,47 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     }
   }
 
+  Future<void> _batchUploadToCloud(List<StudioTrack> chosen) async {
+    if (_library == null || chosen.isEmpty || _work != null) return;
+    setState(() {
+      _work = _LibraryWork.uploading;
+      _message = '正在上传 ${chosen.length} 首歌曲到音乐云盘…';
+      _progress = 0;
+      _fileName = '';
+    });
+    try {
+      final summary = await uploadLocalTracksToCloud(
+        widget.studio,
+        chosen,
+        onProgress: (done, total, name) {
+          if (!mounted) return;
+          setState(() {
+            _progress = total > 0 ? done / total : 0;
+            _fileName = name;
+            _message = done < total
+                ? '正在上传到音乐云盘（${done + 1}/$total）…'
+                : '正在同步音乐云盘…';
+          });
+        },
+      );
+      if (!mounted) return;
+      final message = summary.describe();
+      widget.studio.notifyUser(message);
+      _editing = false;
+      _selected.clear();
+      _message = message;
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FeatureFailure
+          ? error.message
+          : '上传到云盘失败，请稍后重试';
+      widget.studio.notifyUser(message);
+      _message = message;
+    } finally {
+      _endWork();
+    }
+  }
+
   Future<void> _batchDelete(List<StudioTrack> chosen) async {
     if (chosen.isEmpty || _work != null) return;
     final confirmed = await confirmFeature(
@@ -871,6 +915,17 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                         onTap: _busy || chosen.isEmpty
                                             ? null
                                             : () => _batchEnrich(chosen),
+                                      ),
+                                    if (_library != null)
+                                      RoundTool(
+                                        key: const ValueKey(
+                                          'local-batch-cloud-upload',
+                                        ),
+                                        label: '批量上传到云盘',
+                                        icon: CupertinoIcons.cloud_upload,
+                                        onTap: _busy || chosen.isEmpty
+                                            ? null
+                                            : () => _batchUploadToCloud(chosen),
                                       ),
                                     RoundTool(
                                       key: const ValueKey('local-batch-delete'),

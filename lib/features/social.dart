@@ -755,6 +755,34 @@ class SocialApi {
     await _body(NeteaseEndpoint.follow, {'id': uid, 't': value ? 1 : 0});
   }
 
+  Future<List<String>> searchSuggestions(String term) async {
+    final clean = term.trim();
+    if (clean.isEmpty) return const [];
+    try {
+      final body = await _body(NeteaseEndpoint.searchSuggest, {
+        'keywords': clean,
+        'type': 'mobile',
+      });
+      final result = _map(body['result']);
+      final out = <String>[];
+      final seen = <String>{};
+      for (final item in _list(result['allMatch'])) {
+        final keyword = _text(_map(item)['keyword']);
+        if (keyword.isNotEmpty && seen.add(keyword)) out.add(keyword);
+      }
+      if (out.isNotEmpty) return out;
+      for (final key in const ['songs', 'artists', 'albums']) {
+        for (final item in _list(result[key])) {
+          final name = _text(_map(item)['name']);
+          if (name.isNotEmpty && seen.add(name)) out.add(name);
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<SocialPage<SocialUser>> findUsers(String term, int offset) async {
     if (term.trim().isEmpty) return const SocialPage([]);
     final data = _map(

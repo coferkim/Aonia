@@ -249,28 +249,159 @@ class GlassPage extends StatelessWidget {
     required this.child,
     required this.color,
     this.embedded = false,
+    this.allowBackground = true,
   });
   final Widget child;
   final Color color;
   final bool embedded;
+  final bool allowBackground;
   @override
-  Widget build(BuildContext context) => embedded
-      ? child
-      : AnimatedContainer(
-          duration: motionTime(context, 260),
-          decoration: BoxDecoration(
-            color: color,
-            gradient: palette(context).background,
-          ),
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
+  Widget build(BuildContext context) {
+    if (embedded) return child;
+    final colors = palette(context);
+    final look = allowBackground ? AppearanceScope.of(context) : null;
+    final wallpaper = look?.activeAppBackground;
+    final blur = look?.appBackgroundBlur ?? 0.0;
+    final captionOffset = BrandInCaption.of(context) ? windowCaptionHeight : 0.0;
+    final body = Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: child,
+      ),
+    );
+    if (wallpaper != null && !colors.high) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: AppWallpaperBackdrop(
+                image: wallpaper,
+                blur: blur,
+                colors: colors,
+                captionOffset: captionOffset,
+              ),
             ),
-            child: MediaQuery.removeViewInsets(
-              context: context,
-              removeBottom: true,
-              child: child,
-            ),
           ),
-        );
+          body,
+        ],
+      );
+    }
+    return AnimatedContainer(
+      duration: motionTime(context, 260),
+      decoration: BoxDecoration(color: color, gradient: colors.background),
+      child: body,
+    );
+  }
+}
+
+/// Seamless cached wallpaper layer shared by the Windows titlebar, main
+/// workspace, and pushed pages. Shifting by [captionOffset] below the titlebar
+/// keeps the wallpaper unbroken from the very top edge of the window.
+class AppWallpaperBackdrop extends StatelessWidget {
+  const AppWallpaperBackdrop({
+    super.key,
+    required this.image,
+    required this.blur,
+    required this.colors,
+    this.captionOffset = 0,
+  });
+  final ImageProvider image;
+  final double blur;
+  final StudioPalette colors;
+  final double captionOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = colors.dark;
+    final veil = colors.paper;
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final w = bounds.maxWidth;
+          final h = bounds.maxHeight;
+          if (w <= 0 || h <= 0) return ColoredBox(color: veil);
+          final fullH = h + captionOffset;
+          Widget picture = softSwap(
+            context,
+            millis: 360,
+            expand: true,
+            child: Image(
+              key: ValueKey(image),
+              image: image,
+              fit: BoxFit.cover,
+              width: w,
+              height: fullH,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => DecoratedBox(
+                decoration: BoxDecoration(
+                  color: veil,
+                  gradient: colors.background,
+                ),
+              ),
+            ),
+          );
+          if (blur > .1) {
+            picture = ClipRect(
+              child: ImageFiltered(
+                key: const ValueKey('app-background-blur'),
+                imageFilter: ImageFilter.blur(
+                  sigmaX: blur,
+                  sigmaY: blur,
+                  tileMode: TileMode.clamp,
+                ),
+                child: picture,
+              ),
+            );
+          }
+          final content = SizedBox(
+            width: w,
+            height: fullH,
+            child: Stack(
+              key: const ValueKey('app-background-layer'),
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: veil),
+                picture,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color.lerp(veil, colors.accent, dark ? .06 : .03)!
+                            .withValues(alpha: dark ? .50 : .56),
+                        veil.withValues(alpha: dark ? .60 : .64),
+                        Color.lerp(veil, colors.accent, dark ? .09 : .05)!
+                            .withValues(alpha: dark ? .56 : .60),
+                      ],
+                      stops: const [0, .52, 1],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+          if (captionOffset <= 0) return content;
+          return ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topCenter,
+              minWidth: w,
+              maxWidth: w,
+              minHeight: fullH,
+              maxHeight: fullH,
+              child: Transform.translate(
+                offset: Offset(0, -captionOffset),
+                child: content,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart' show Ticker;
 
 import '../studio/controller.dart';
 import 'design.dart';
@@ -32,6 +33,8 @@ class RecordSleeve extends StatelessWidget {
       final radius = (edge * .12).clamp(11.0, 30.0);
       return PlaybackScale(
         playing: playing,
+        playMs: 420,
+        pauseMs: 380,
         child: TiltSurface(
           angle: .065,
           child: Stack(
@@ -41,8 +44,8 @@ class RecordSleeve extends StatelessWidget {
               if (vinyl)
                 TweenAnimationBuilder<double>(
                   tween: Tween(end: playing && !quiet(context) ? .29 : .205),
-                  duration: motionTime(context, 330),
-                  curve: cleanEase,
+                  duration: motionTime(context, 500),
+                  curve: Curves.easeOutCubic,
                   builder: (_, amount, child) => Transform.translate(
                     offset: Offset(edge * amount, 0),
                     child: Transform.scale(scale: .92, child: child),
@@ -105,6 +108,8 @@ class VinylDisc extends StatelessWidget {
     if (size < 3) return const SizedBox.shrink();
     return PlaybackScale(
       playing: playing,
+      playMs: 420,
+      pauseMs: 380,
       child: DecoratedBox(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
@@ -165,15 +170,18 @@ class PlaybackScale extends StatelessWidget {
     required this.playing,
     required this.child,
     this.paused = .93,
+    this.playMs = 145,
+    this.pauseMs = 120,
   });
   final bool playing;
   final double paused;
+  final int playMs, pauseMs;
   final Widget child;
   @override
   Widget build(BuildContext context) => AnimatedScale(
     scale: playing || quiet(context) ? 1 : paused,
-    duration: motionTime(context, playing ? 145 : 120),
-    curve: cleanEase,
+    duration: motionTime(context, playing ? playMs : pauseMs),
+    curve: playMs >= 300 ? Curves.easeOutCubic : cleanEase,
     child: child,
   );
 }
@@ -203,9 +211,13 @@ class RecordRotation extends StatefulWidget {
 
 class _RecordRotationState extends State<RecordRotation>
     with SingleTickerProviderStateMixin {
-  late final AnimationController turns = AnimationController.unbounded(
-    vsync: this,
-  );
+  // Drive rotation from one uninterrupted vsync Ticker with a rolling coast
+  // window instead of restarting AnimationController.animateTo on every
+  // audio sample (which stalled 1–2 frames ~8x/sec and stuttered on mobile).
+  late final Ticker _ticker = createTicker(_onTick);
+  final ValueNotifier<double> _turns = ValueNotifier<double>(0.0);
+  Duration _lastElapsed = Duration.zero;
+  int _remainingUs = 0;
   late Duration previous;
   bool visible = false, reduced = false;
   late final AppLifecycleListener lifecycle;
@@ -221,8 +233,30 @@ class _RecordRotationState extends State<RecordRotation>
       };
 
   void reset() {
-    turns.stop();
+    _remainingUs = 0;
+    if (_ticker.isActive) _ticker.stop();
+    _lastElapsed = Duration.zero;
     previous = current;
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!active) {
+      reset();
+      return;
+    }
+    final dtUs = (elapsed - _lastElapsed).inMicroseconds;
+    _lastElapsed = elapsed;
+    if (dtUs <= 0) return;
+    // Cap per-tick step to 250ms so a long pause/resume gap never snaps wildly
+    // while still honoring normal 120ms frame steps cleanly.
+    final stepUs = dtUs > 250000 ? 250000 : dtUs;
+    _turns.value += stepUs / (widget.periodMs * 1000.0);
+    _remainingUs -= stepUs;
+    if (_remainingUs <= 0) {
+      _remainingUs = 0;
+      _ticker.stop();
+      _lastElapsed = Duration.zero;
+    }
   }
 
   @override
@@ -251,18 +285,25 @@ class _RecordRotationState extends State<RecordRotation>
     final next = current;
     final ms = (next - previous).inMilliseconds;
     previous = next;
-    if (!active || ms <= 0 || ms > 500) {
-      turns.stop();
+    if (!active) {
+      reset();
       return;
     }
-    // The mini-player gets ~120 ms ticks and detached windows get ~250 ms.
-    // Extend each segment through ordinary delivery jitter with the same speed.
-    final span = (ms + 42).clamp(90, 350);
-    turns.animateTo(
-      turns.value + span / widget.periodMs,
-      duration: Duration(milliseconds: span),
-      curve: Curves.linear,
-    );
+    // Duplicate position samples (ms == 0) are common on Android audio outputs;
+    // keep coasting smoothly instead of hard-stopping the disc mid-spin.
+    if (ms == 0 && _ticker.isActive) return;
+    if (ms <= 0 || ms > 1000) {
+      reset();
+      return;
+    }
+    // Extend the rolling coast window smoothly through delivery jitter without
+    // restarting the active Ticker.
+    final budgetUs = (ms + 320).clamp(360, 680) * 1000;
+    if (budgetUs > _remainingUs) _remainingUs = budgetUs;
+    if (!_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
+    }
   }
 
   @override
@@ -283,17 +324,18 @@ class _RecordRotationState extends State<RecordRotation>
   void dispose() {
     lifecycle.dispose();
     widget.timeline?.removeListener(update);
-    turns.dispose();
+    _ticker.dispose();
+    _turns.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: turns,
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+    valueListenable: _turns,
     child: RepaintBoundary(child: widget.child),
-    builder: (_, child) => Transform.rotate(
+    builder: (_, turns, child) => Transform.rotate(
       key: widget.rotationKey,
-      angle: reduced ? 0 : turns.value * 2 * math.pi,
+      angle: reduced ? 0 : turns * 2 * math.pi,
       child: child,
     ),
   );

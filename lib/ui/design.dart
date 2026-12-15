@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
@@ -47,11 +48,23 @@ String get systemFace => switch (defaultTargetPlatform) {
   _ => 'sans-serif',
 };
 
+const windowCaptionHeight = 36.0;
+
+class BrandInCaption extends InheritedWidget {
+  const BrandInCaption({super.key, required this.shown, required super.child});
+  final bool shown;
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BrandInCaption>()?.shown ??
+      false;
+  @override
+  bool updateShouldNotify(BrandInCaption oldWidget) => shown != oldWidget.shown;
+}
+
 class StudioPalette {
   const StudioPalette(
     this.dark,
     this.high, [
-    this.tint = StudioTint.rose,
+    this.tint = StudioTint.graphite,
     this.rgb,
   ]);
   final int? rgb;
@@ -125,18 +138,18 @@ class StudioScrollBehavior extends CupertinoScrollBehavior {
   };
 }
 
-/// Desktop scrollbar with a generous, always-grabbable thumb and hover
-/// expansion so mouse users can reliably click and drag without hunting for a
-/// 3px fading sliver.
+/// Sleek floating desktop scrollbar that blends tracklessly into the surface
+/// at rest and smoothly expands with a fluid transition only when the pointer
+/// enters the scrollbar edge zone or drags the thumb.
 class _StudioDesktopScrollbar extends RawScrollbar {
   const _StudioDesktopScrollbar({required super.child, super.controller})
     : super(
         thumbVisibility: true,
         interactive: true,
-        thickness: 8.5,
+        thickness: 4.5,
         radius: const Radius.circular(6),
         crossAxisMargin: 4,
-        mainAxisMargin: 6,
+        mainAxisMargin: 8,
         minThumbLength: 44,
       );
 
@@ -147,6 +160,17 @@ class _StudioDesktopScrollbar extends RawScrollbar {
 
 class _StudioDesktopScrollbarState
     extends RawScrollbarState<_StudioDesktopScrollbar> {
+  static const double _restThickness = 4.5;
+  static const double _hoverThickness = 9.5;
+  static const double _dragThickness = 10.5;
+  static const double _hoverZoneWidth = 20.0;
+
+  late final AnimationController _expand = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 185),
+    reverseDuration: const Duration(milliseconds: 230),
+  )..addListener(updateScrollbarPainter);
+
   bool _hovered = false;
   bool _dragging = false;
 
@@ -156,30 +180,66 @@ class _StudioDesktopScrollbarState
   @override
   bool get enableGestures => true;
 
+  bool _inScrollbarZone(Offset globalPosition) {
+    final renderObject = context.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return false;
+    final local = renderObject.globalToLocal(globalPosition);
+    final size = renderObject.size;
+    if (local.dy < 0 || local.dy > size.height) return false;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final onLeft =
+        widget.scrollbarOrientation == ScrollbarOrientation.left ||
+        (widget.scrollbarOrientation == null && isRtl);
+    if (onLeft) {
+      return local.dx >= 0 && local.dx <= _hoverZoneWidth;
+    }
+    return local.dx >= size.width - _hoverZoneWidth && local.dx <= size.width;
+  }
+
+  void _syncExpand() {
+    final active = _hovered || _dragging;
+    if (quiet(context)) {
+      _expand.value = active ? 1.0 : 0.0;
+      updateScrollbarPainter();
+      return;
+    }
+    if (active) {
+      _expand.forward();
+    } else {
+      _expand.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _expand.dispose();
+    super.dispose();
+  }
+
   @override
   void updateScrollbarPainter() {
+    if (!mounted) return;
     final colors = palette(context);
-    final active = _hovered || _dragging;
-    final thumbAlpha = colors.high
-        ? (_dragging ? .92 : .72)
+    final t = Curves.easeOutCubic.transform(_expand.value);
+    final restAlpha = colors.high ? .56 : (colors.dark ? .22 : .16);
+    final hotAlpha = colors.high
+        ? (_dragging ? .92 : .78)
         : _dragging
-        ? (colors.dark ? .64 : .56)
-        : _hovered
-        ? (colors.dark ? .48 : .40)
-        : (colors.dark ? .26 : .22);
-    final trackAlpha = active
-        ? (colors.high ? .16 : (colors.dark ? .08 : .06))
-        : 0.0;
+        ? (colors.dark ? .68 : .56)
+        : (colors.dark ? .52 : .40);
+    final thumbAlpha = restAlpha + (hotAlpha - restAlpha) * t;
+    final targetThickness = _dragging ? _dragThickness : _hoverThickness;
+    final thickness = _restThickness + (targetThickness - _restThickness) * t;
     scrollbarPainter
       ..color = colors.ink.withValues(alpha: thumbAlpha)
-      ..trackColor = colors.ink.withValues(alpha: trackAlpha)
+      ..trackColor = clear
       ..trackBorderColor = clear
       ..textDirection = Directionality.of(context)
-      ..thickness = active ? 12.0 : 8.5
-      ..radius = Radius.circular(active ? 6.0 : 4.5)
-      ..trackRadius = const Radius.circular(6)
+      ..thickness = thickness
+      ..radius = Radius.circular(thickness / 2)
+      ..trackRadius = Radius.circular(thickness / 2)
       ..crossAxisMargin = 4
-      ..mainAxisMargin = 6
+      ..mainAxisMargin = 8
       ..minLength = 44
       ..minOverscrollLength = 24
       ..padding = MediaQuery.paddingOf(context)
@@ -190,14 +250,10 @@ class _StudioDesktopScrollbarState
   @override
   void handleHover(PointerHoverEvent event) {
     super.handleHover(event);
-    final over = isPointerOverScrollbar(
-      event.position,
-      event.kind,
-      forHover: true,
-    );
+    final over = _inScrollbarZone(event.position);
     if (_hovered != over) {
       _hovered = over;
-      updateScrollbarPainter();
+      _syncExpand();
     }
   }
 
@@ -206,7 +262,7 @@ class _StudioDesktopScrollbarState
     super.handleHoverExit(event);
     if (_hovered) {
       _hovered = false;
-      updateScrollbarPainter();
+      _syncExpand();
     }
   }
 
@@ -215,7 +271,7 @@ class _StudioDesktopScrollbarState
     super.handleThumbPressStart(localPosition);
     if (!_dragging) {
       _dragging = true;
-      updateScrollbarPainter();
+      _syncExpand();
     }
   }
 
@@ -224,7 +280,7 @@ class _StudioDesktopScrollbarState
     super.handleThumbPressEnd(localPosition, velocity);
     if (_dragging) {
       _dragging = false;
-      updateScrollbarPainter();
+      _syncExpand();
     }
   }
 }
@@ -232,7 +288,7 @@ class _StudioDesktopScrollbarState
 StudioPalette palette(BuildContext context) => StudioPalette(
   CupertinoTheme.brightnessOf(context) == Brightness.dark,
   MediaQuery.highContrastOf(context),
-  AppearanceScope.of(context)?.tint ?? StudioTint.rose,
+  AppearanceScope.of(context)?.tint ?? StudioTint.graphite,
   AppearanceScope.of(context)?.rgb,
 );
 

@@ -16,7 +16,7 @@ void main() {
   });
 
   testWidgets(
-    'artwork follows playback without moving the overlay or snapping on pause',
+    'artwork drifts gently even while paused without snapping on toggle or calm mode',
     (tester) async {
       const key = ValueKey('dynamic-backdrop-motion');
       Widget app({
@@ -45,12 +45,15 @@ void main() {
       expect(shifted.dx.abs(), lessThan(.02));
       expect(shifted.dy.abs(), lessThan(.02));
       await tester.pumpWidget(app(playing: false));
+      // Pausing keeps the ambient backdrop alive without snapping back to origin.
+      expect(location(), shifted);
       await tester.pump(const Duration(seconds: 4));
-      expect(location(), shifted);
+      final pausedDrift = location();
+      expect(pausedDrift, isNot(shifted));
       await tester.pumpWidget(app());
-      expect(location(), shifted);
+      expect(location(), pausedDrift);
       await tester.pump(const Duration(seconds: 2));
-      expect(location(), isNot(shifted));
+      expect(location(), isNot(pausedDrift));
       await tester.pumpWidget(app(calm: true));
       expect(find.byKey(key), findsNothing);
       await tester.pumpWidget(app(dynamicScene: false));

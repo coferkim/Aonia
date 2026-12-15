@@ -135,13 +135,15 @@ class _RenderScoreEdgeFade extends RenderProxyBox {
       return;
     }
     final edge = white.withValues(alpha: 1 - _strength);
-    final fraction = math.min(.12, 42 / size.height);
+    final mid = white.withValues(alpha: 1 - _strength * .42);
+    final fraction = math.min(.16, 56 / size.height);
+    final half = fraction * .45;
     final mask = (layer as ShaderMaskLayer? ?? ShaderMaskLayer())
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [edge, white, white, edge],
-        stops: [0, fraction, 1 - fraction, 1],
+        colors: [edge, mid, white, white, mid, edge],
+        stops: [0, half, fraction, 1 - fraction, 1 - half, 1],
       ).createShader(Offset.zero & size)
       ..maskRect = offset & size
       ..blendMode = BlendMode.dstIn;
@@ -203,7 +205,7 @@ class _ScorePosition extends ScrollPositionWithSingleContext {
         ? speed.clamp(-distance.abs() * 14, distance.abs() * 14)
         : 0.0;
     final spring = SpringDescription.withDurationAndBounce(
-      duration: Duration(milliseconds: wheel ? 185 : 345),
+      duration: Duration(milliseconds: wheel ? 210 : 580),
       bounce: 0,
     );
     beginActivity(

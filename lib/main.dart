@@ -10,6 +10,7 @@ import 'features/social.dart';
 import 'studio/controller.dart';
 import 'studio/system_playback.dart';
 import 'studio/together.dart';
+import 'studio/track.dart';
 import 'ui/cloud_pages.dart';
 import 'ui/appearance.dart';
 import 'ui/appearance_page.dart';
@@ -233,6 +234,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
   String? _message;
   Appearance? _look;
   String _spatialSignature = '';
+  String? _coverArtKey;
+  int _coverArtRequest = 0;
   final Set<String> _promptedInvites = {};
   bool _showingInviteDialog = false;
   @override
@@ -258,6 +261,51 @@ class _ListeningRoomState extends State<_ListeningRoom>
     _look = next;
     _look?.addListener(_syncSpatial);
     _syncSpatial();
+    _syncTrackCover();
+  }
+
+  void _syncTrackCover() {
+    final look = _look;
+    if (look == null) return;
+    final studio = _studio;
+    final track = studio?.current;
+    if (studio == null || track == null) {
+      if (_coverArtKey != null) {
+        _coverArtKey = null;
+        _coverArtRequest++;
+        look.setTrackCoverBackground(null, null);
+      }
+      return;
+    }
+    final key = '${track.id}|${track.art ?? ''}|${track.hasLocalCover}';
+    if (_coverArtKey == key) return;
+    _coverArtKey = key;
+    final request = ++_coverArtRequest;
+    final thumb = cloudImageCandidates(
+      cloudThumbnail(track.art, 1080),
+    ).firstOrNull;
+    final fallback = thumb == null
+        ? null
+        : NetworkImage(thumb, headers: cloudImageHeaders);
+    if (!track.isLocal) {
+      look.setTrackCoverBackground(key, fallback);
+      return;
+    }
+    unawaited(
+      studio.backend
+          .artwork(track, online: true)
+          .then((uri) {
+            if (!mounted || request != _coverArtRequest) return;
+            final ImageProvider? resolved = uri != null && uri.scheme == 'file'
+                ? FileImage(File.fromUri(uri))
+                : fallback;
+            _look?.setTrackCoverBackground(key, resolved);
+          })
+          .catchError((Object _) {
+            if (!mounted || request != _coverArtRequest) return;
+            _look?.setTrackCoverBackground(key, fallback);
+          }),
+    );
   }
 
   void _syncSpatial() {
@@ -313,6 +361,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
       studio.together.addListener(_onTogetherChanged);
       await studio.initialize();
       _syncSpatial();
+      _syncTrackCover();
       _onTogetherChanged();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -337,6 +386,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
         if (mounted) setState(() => _message = null);
       });
     }
+    _syncTrackCover();
     setState(() {});
   }
 
@@ -529,7 +579,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
                             morph,
                           )!;
                           return PlaylistWorkspace(
-                            selection: _librarySelection ? _collection : null,
+                            selection: _collection,
                             children: [
                               Positioned.fill(
                                 key: const ValueKey('workspace-content'),
@@ -538,15 +588,40 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
-                                      AnimatedContainer(
-                                        duration: motionTime(context, 260),
-                                        decoration: BoxDecoration(
-                                          gradient: colors.background,
-                                        ),
-                                        child: Padding(
-                                          padding: EdgeInsets.only(
-                                            left: contentLeft,
+                                      if (AppearanceScope.of(
+                                                context,
+                                              )?.activeAppBackground
+                                          case final wallpaper?
+                                          when !colors.high)
+                                        Positioned.fill(
+                                          child: RepaintBoundary(
+                                            child: AppWallpaperBackdrop(
+                                              image: wallpaper,
+                                              blur:
+                                                  AppearanceScope.of(
+                                                    context,
+                                                  )?.appBackgroundBlur ??
+                                                  0.0,
+                                              colors: colors,
+                                              captionOffset: brandInCaption
+                                                  ? windowCaptionHeight
+                                                  : 0.0,
+                                            ),
                                           ),
+                                        )
+                                      else
+                                        Positioned.fill(
+                                          child: AnimatedContainer(
+                                            duration: motionTime(context, 260),
+                                            decoration: BoxDecoration(
+                                              gradient: colors.background,
+                                            ),
+                                          ),
+                                        ),
+                                      Padding(
+                                        padding: EdgeInsets.only(
+                                          left: contentLeft,
+                                        ),
                                           child: PageBody(
                                             key: const ValueKey(
                                               'workspace-pane',
@@ -732,38 +807,6 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                   ),
                                                 ),
                                               ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (ready && morph < 1)
-                                        Positioned(
-                                          bottom: 0,
-                                          left: 0,
-                                          right: 0,
-                                          height: studio.current == null
-                                              ? 116
-                                              : 192,
-                                          child: IgnorePointer(
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                gradient: LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [
-                                                    colors.paper.withValues(
-                                                      alpha: 0,
-                                                    ),
-                                                    colors.paper.withValues(
-                                                      alpha: .96 * (1 - morph),
-                                                    ),
-                                                    colors.paper.withValues(
-                                                      alpha: 1 - morph,
-                                                    ),
-                                                  ],
-                                                  stops: const [0, .40, 1],
-                                                ),
-                                              ),
                                             ),
                                           ),
                                         ),

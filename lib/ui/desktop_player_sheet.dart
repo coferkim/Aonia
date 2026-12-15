@@ -103,8 +103,10 @@ class _DesktopPlayerSheet extends StatelessWidget {
           AnimatedPositioned.fromRect(
             key: ValueKey(name),
             rect: rect,
-            duration: resizing ? Duration.zero : motionTime(context, 260),
-            curve: stateEase,
+            duration: resizing
+                ? Duration.zero
+                : motionTime(context, idle ? 480 : 340),
+            curve: Curves.easeInOutCubic,
             child: child,
           );
       Widget show(
@@ -119,11 +121,12 @@ class _DesktopPlayerSheet extends StatelessWidget {
             excluding: !visible,
             child: AnimatedSlide(
               offset: visible ? Offset.zero : away,
-              duration: motionTime(context, 260),
-              curve: cleanEase,
+              duration: motionTime(context, visible ? 300 : 500),
+              curve: visible ? cleanEase : Curves.easeInOutCubic,
               child: AnimatedOpacity(
                 opacity: visible ? 1 : 0,
-                duration: motionTime(context, 200),
+                duration: motionTime(context, visible ? 240 : 500),
+                curve: Curves.easeInOutCubic,
                 child: child,
               ),
             ),

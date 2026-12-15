@@ -352,6 +352,8 @@ class SocialFeed<T> extends StatefulWidget {
     this.loading,
     this.loadingMore,
     this.trackEntrance,
+    this.emptyActionLabel,
+    this.onEmptyAction,
   });
   final Future<SocialPage<T>> Function(int page, String cursor) load;
   final String Function(T item) identity;
@@ -359,6 +361,8 @@ class SocialFeed<T> extends StatefulWidget {
   final int start;
   final double bottom;
   final String empty;
+  final String? emptyActionLabel;
+  final VoidCallback? onEmptyAction;
   final Widget? header, loading, loadingMore;
   final List<T> Function(List<T>)? order;
   final bool sliver;
@@ -438,7 +442,13 @@ class _SocialFeedState<T> extends State<SocialFeed<T>> {
     if (_next != null) {
       return Center(child: ActionPill('加载更多', onTap: _read));
     }
-    if (_items.isEmpty) return SocialNotice(widget.empty);
+    if (_items.isEmpty) {
+      return SocialNotice(
+        widget.empty,
+        label: widget.emptyActionLabel ?? '重试',
+        onAction: widget.onEmptyAction,
+      );
+    }
     return const SizedBox.shrink();
   }
 

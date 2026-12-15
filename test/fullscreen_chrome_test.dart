@@ -137,7 +137,7 @@ void main() {
         expect(tester.widget<Text>(title).data, studio.current!.title);
         expect(tester.widget<Text>(artist).data, studio.current!.credit);
         await tester.pump(const Duration(seconds: 3));
-        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 560));
         expect(_opacity(tester, title), 0);
         expect(_opacity(tester, artist), 0);
         await tester.pumpWidget(const SizedBox());
@@ -156,7 +156,7 @@ void main() {
           theme,
           progress,
           _tool(CupertinoIcons.pause_fill),
-          if (scene.isDynamic) _key('full-queue'),
+          _key('full-queue'),
           exit,
         ];
         expect(_key('full-focus-toggle'), findsNothing);
@@ -176,22 +176,22 @@ void main() {
         await tester.pump(const Duration(milliseconds: 2599));
         visible();
         await tester.pump(const Duration(milliseconds: 1));
-        await tester.pump(const Duration(milliseconds: 155));
+        await tester.pump(const Duration(milliseconds: 240));
         for (final control in controls) {
           expect(_opacity(tester, control), inExclusiveRange(0, 1));
         }
-        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 320));
         for (final control in controls) {
           expect(_opacity(tester, control), 0);
           expect(control.hitTestable(), findsNothing);
         }
         await mouse.moveTo(const Offset(25, 145));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 90));
+        await tester.pump(const Duration(milliseconds: 120));
         for (final control in controls) {
           expect(_opacity(tester, control), inExclusiveRange(0, 1));
         }
-        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pump(const Duration(milliseconds: 160));
         visible();
         await mouse.down(tester.getCenter(progress));
         await tester.pump(const Duration(seconds: 3));
@@ -297,16 +297,20 @@ void main() {
           ];
           Future<void> idle() async {
             await tester.pump(const Duration(seconds: 3));
-            await tester.pump(const Duration(milliseconds: 350));
+            await tester.pump(const Duration(milliseconds: 560));
           }
 
           expect(studio.lyricTranslation, isTrue);
+          final glassRect = tester.getRect(_key('theatre-glass'));
+          final playRect = tester.getRect(_tool(CupertinoIcons.pause_fill));
+          expect(playRect.top - glassRect.top, greaterThanOrEqualTo(6));
+          expect(glassRect.bottom - playRect.bottom, greaterThanOrEqualTo(6));
           await tester.pump(const Duration(seconds: 3));
-          await tester.pump(const Duration(milliseconds: 150));
+          await tester.pump(const Duration(milliseconds: 240));
           for (final control in controls) {
             expect(_opacity(tester, control), inExclusiveRange(0, 1));
           }
-          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pump(const Duration(milliseconds: 320));
           for (final control in controls) {
             expect(_opacity(tester, control), 0);
             expect(control.hitTestable(), findsNothing);

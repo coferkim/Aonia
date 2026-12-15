@@ -74,6 +74,7 @@ class _LyricArtworkState extends State<LyricArtwork> {
               key: ObjectKey(source),
               image: source,
               fit: BoxFit.cover,
+              filterQuality: FilterQuality.medium,
               excludeFromSemantics: true,
               errorBuilder: (context, _, _) => widget.fallback,
             ),

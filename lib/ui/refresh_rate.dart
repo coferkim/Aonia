@@ -89,10 +89,13 @@ class AoniaWidgetsBinding extends WidgetsFlutterBinding {
   @override
   void scheduleFrame() {
     if (hasScheduledFrame || !framesEnabled) return;
-    final delayUs = DisplayRefresh.instance.pacer.delayMicros(
+    final rawDelayUs = DisplayRefresh.instance.pacer.delayMicros(
       _clock.elapsedMicroseconds,
       _lastFrameUs,
     );
+    // Account for OS timer wakeup slack on Windows so the timer lands just
+    // before the target DWM vsync instead of overshooting and dropping to 30fps.
+    final delayUs = Platform.isWindows ? rawDelayUs - 1500 : rawDelayUs;
     if (delayUs <= 0) {
       _paceTimer?.cancel();
       _paceTimer = null;

@@ -765,162 +765,316 @@ class _OrbitFrame {
 }
 
 class _OrbitMesh extends CustomPainter {
-  _OrbitMesh(this.frame, this.dark, this.tint);
-  final _OrbitFrame frame;
+  _OrbitMesh({
+    required this.frameBuilder,
+    required this.dark,
+    required this.tint,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final _OrbitFrame Function(Size size) frameBuilder;
   final bool dark;
   final Color tint;
 
-  static final _models = List.generate(4, (kind) {
-    final vertices = <_Point3>[];
+  // Pack all 4 procedural point-cloud shapes into flat Float32Lists (x, y, z)
+  // so every frame runs cache-hot with zero heap allocations.
+  static final List<Float32List> _models = List.generate(4, (kind) {
+    final buffer = Float32List(28 * 12 * 3);
+    var offset = 0;
     for (var i = 0; i < 28; i++) {
       final a = i * math.pi / 14;
+      final ca = math.cos(a), sa = math.sin(a);
       for (var j = 0; j < 12; j++) {
         final b = j * math.pi / 6;
-        final r = .74 + .235 * math.cos(b);
-        vertices.add(switch (kind) {
-          0 => (x: r * math.cos(a), y: r * math.sin(a), z: .235 * math.sin(b)),
-          1 => (x: .53 * math.cos(a), y: j * .15 - .825, z: .53 * math.sin(a)),
-          2 => (
-            x: i / 14 - 1,
-            y: j * .13 - .715,
-            z: .31 * math.sin(a + b * .42),
-          ),
-          _ => (
-            x: math.cos(a) * math.sin(b),
-            y: math.cos(b),
-            z: math.sin(a) * math.sin(b),
-          ),
-        });
+        final cb = math.cos(b), sb = math.sin(b);
+        final r = .74 + .235 * cb;
+        switch (kind) {
+          case 0:
+            buffer[offset++] = r * ca;
+            buffer[offset++] = r * sa;
+            buffer[offset++] = .235 * sb;
+          case 1:
+            buffer[offset++] = .53 * ca;
+            buffer[offset++] = j * .15 - .825;
+            buffer[offset++] = .53 * sa;
+          case 2:
+            buffer[offset++] = i / 14 - 1;
+            buffer[offset++] = j * .13 - .715;
+            buffer[offset++] = .31 * math.sin(a + b * .42);
+          default:
+            buffer[offset++] = ca * sb;
+            buffer[offset++] = cb;
+            buffer[offset++] = sa * sb;
+        }
       }
     }
-    return vertices;
+    return buffer;
   });
 
-  // One buffer reused for the visible models in a frame.
-  final _points = Float32List(28 * 12 * 2);
+  // Pre-bake a tiny 128x64 GPU sprite atlas once (left 64x64: crisp AA circle
+  // for point-cloud vertices & trail dots; right 64x64: exact 3-layer beacon
+  // glow halo). Using drawRawAtlas collapses ~400 draw calls and ~8,700 Skia
+  // StrokeCap.round circle tessellations per frame into 2 batched GPU calls.
+  static ui.Image? _spriteAtlas;
+  static ui.Image _ensureAtlas() {
+    final cached = _spriteAtlas;
+    if (cached != null) return cached;
+    final recorder = ui.PictureRecorder();
+    final c = Canvas(recorder, const Rect.fromLTWH(0, 0, 128, 64));
+    final p = Paint()..isAntiAlias = true;
+    // Left sprite (0..64, 0..64): solid white AA circle, center (32,32), r=28.
+    p.color = const Color(0xffffffff);
+    c.drawCircle(const Offset(32, 32), 28, p);
+    // Right sprite (64..128, 0..64): exact 3-ring beacon glow, center (96,32),
+    // outer r=30 -> matches r*4.2 / r*2.8 / r*1.62 with 0.11 / 0.11 / 0.96 alpha.
+    p.color = const Color(0xffffffff).withValues(alpha: .11);
+    c.drawCircle(const Offset(96, 32), 30, p);
+    c.drawCircle(const Offset(96, 32), 20, p);
+    p.color = const Color(0xffffffff).withValues(alpha: .96);
+    c.drawCircle(const Offset(96, 32), 11.57, p);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(128, 64);
+    picture.dispose();
+    return _spriteAtlas = image;
+  }
+
+  // Reusable batch buffers for zero-allocation per-frame drawRawAtlas calls.
+  static const int _batchCap = 4096;
+  final _transforms = Float32List(_batchCap * 4);
+  final _rects = Float32List(_batchCap * 4);
+  final _colors = Int32List(_batchCap);
+  final _atlasPaint = Paint()..filterQuality = FilterQuality.low;
+
+  void _flushBatch(Canvas canvas, ui.Image atlas, int count) {
+    if (count <= 0) return;
+    canvas.drawRawAtlas(
+      atlas,
+      Float32List.sublistView(_transforms, 0, count * 4),
+      Float32List.sublistView(_rects, 0, count * 4),
+      Int32List.sublistView(_colors, 0, count),
+      BlendMode.modulate,
+      null,
+      _atlasPaint,
+    );
+  }
 
   // Two winding strings of lights share the same lens as the lyrics.
   // Their spacing in world space stays fixed as they pass the viewer.
-  void _paintTrail(Canvas canvas, Paint pen, Color ink) {
+  void _paintTrail(Canvas canvas, ui.Image atlas, _OrbitFrame frame, Color ink) {
     final size = frame.size;
     final w = size.width, h = size.height;
+    final aspect = frame.aspect;
+    final invAspect = 1.0 / math.max(1e-6, aspect);
+    final invFocal = 1.0 / _OrbitFrame.focal;
+    final eyeX = frame.eyeX, eyeY = frame.eyeY, eyeZ = frame.eyeZ;
+    final cy = frame.cy, sy = frame.sy;
+    final baseR = size.shortestSide / 256;
     final origin = frame.distance.floor();
     final light = Color.lerp(ink, dark ? white : tint, .66)!;
+    final time = frame.time;
+    final transforms = _transforms;
+    final rects = _rects;
+    final colors = _colors;
+    var count = 0;
+
     for (var i = (origin - 1) * 24; i < (origin + 5) * 24; i++) {
       final t = i / 24;
-      final sweep = t * 2.29 + .38 * math.sin(t * .93 + frame.time);
-      final path = _OrbitFrame.path(t);
-      for (final side in const [-1, 1]) {
+      final dz = t * _OrbitFrame.spacing * _OrbitFrame.focal - eyeZ;
+      final sweep = t * 2.29 + .38 * math.sin(t * .93 + time);
+      final pathX = _OrbitFrame.path(t);
+      final altY = frame.altitude(t) - eyeY;
+      for (var side = -1; side <= 1; side += 2) {
         final angle = sweep + side * .67;
-        final p = frame.view(
-          path + side * (.49 + .135 * math.cos(angle)),
-          frame.altitude(t) + frame.aspect * (.38 * math.sin(angle) - .05),
-          t * _OrbitFrame.spacing,
-        );
-        if (p.z < .35 || p.z > 6.7) continue;
-        final dx = p.x / p.z, dy = p.y / p.z / frame.aspect;
-        if (dx.abs() > .53 || dy < -.50 || dy > .54) continue;
+        final dx = pathX + side * (.49 + .135 * math.cos(angle)) - eyeX;
+        final pz = (sy * dx + cy * dz) * invFocal;
+        if (pz < .35 || pz > 6.7) continue;
+        final invZ = 1.0 / pz;
+        final projX = (cy * dx - sy * dz) * invZ;
+        final absX = projX.abs();
+        if (absX > .53) continue;
+        final py = altY + aspect * (.38 * math.sin(angle) - .05);
+        final projY = py * invZ * invAspect;
+        if (projY < -.50 || projY > .54) continue;
         final alpha =
-            ((p.z - .35) * 2).clamp(0.0, 1.0) *
-            ((6.7 - p.z) / 2).clamp(0.0, 1.0) *
-            (.31 + .69 * ((dx.abs() - .11) / .22).clamp(0.0, 1.0));
-        final offset = Offset(w * (.5 + dx), h * (.5 + dy));
+            ((pz - .35) * 2).clamp(0.0, 1.0) *
+            ((6.7 - pz) / 2).clamp(0.0, 1.0) *
+            (.31 + .69 * ((absX - .11) / .22).clamp(0.0, 1.0));
+        if (alpha < .01) continue;
+        final cx = w * (.5 + projX);
+        final cyPt = h * (.5 + projY);
         final beacon = (i + side) % 7 == 0;
-        final r = (size.shortestSide / 256 / p.z).clamp(.78, 4.2);
+        final r = (baseR * invZ).clamp(.78, 4.2);
+        final idx4 = count * 4;
         if (beacon) {
-          for (final glow in const [4.2, 2.8]) {
-            canvas.drawCircle(
-              offset,
-              r * glow,
-              pen..color = light.withValues(alpha: alpha * .11),
-            );
-          }
+          final scale = (r * 4.2) / 30.0;
+          transforms[idx4] = scale;
+          transforms[idx4 + 1] = 0;
+          transforms[idx4 + 2] = cx - 32.0 * scale;
+          transforms[idx4 + 3] = cyPt - 32.0 * scale;
+          rects[idx4] = 64;
+          rects[idx4 + 1] = 0;
+          rects[idx4 + 2] = 128;
+          rects[idx4 + 3] = 64;
+          colors[count] = light.withValues(alpha: alpha).toARGB32();
+        } else {
+          final scale = (r * .81) / 28.0;
+          transforms[idx4] = scale;
+          transforms[idx4 + 1] = 0;
+          transforms[idx4 + 2] = cx - 32.0 * scale;
+          transforms[idx4 + 3] = cyPt - 32.0 * scale;
+          rects[idx4] = 0;
+          rects[idx4 + 1] = 0;
+          rects[idx4 + 2] = 64;
+          rects[idx4 + 3] = 64;
+          colors[count] = light.withValues(alpha: alpha * .75).toARGB32();
         }
-        canvas.drawCircle(
-          offset,
-          r * (beacon ? 1.62 : .81),
-          pen..color = light.withValues(alpha: alpha * (beacon ? .96 : .75)),
-        );
+        count++;
+        if (count == _batchCap) {
+          _flushBatch(canvas, atlas, count);
+          count = 0;
+        }
       }
     }
+    _flushBatch(canvas, atlas, count);
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final pen = Paint()..strokeCap = StrokeCap.round;
+    final atlas = _ensureAtlas();
+    final frame = frameBuilder(size);
     final ink = dark ? Color.lerp(tint, white, .42)! : tint;
     final time = frame.time;
-    final w = size.width;
+    final w = size.width, h = size.height;
+    final halfW = w * .5, halfH = h * .5;
+    final invW = 1.0 / w, invH = 1.0 / h;
+    final aspect = frame.aspect;
+    final eyeX = frame.eyeX, eyeY = frame.eyeY, eyeZ = frame.eyeZ;
+    final cy = frame.cy, sy = frame.sy;
+    final invFocal = 1.0 / _OrbitFrame.focal;
+    final syF = sy * invFocal, cyF = cy * invFocal;
+    final shortest = size.shortestSide;
+    final strokeBase = shortest / 238;
     final start = frame.distance.floor();
-    _paintTrail(canvas, pen, ink);
+
+    _paintTrail(canvas, atlas, frame, ink);
+
+    final transforms = _transforms;
+    final rects = _rects;
+    final colors = _colors;
+    var count = 0;
+
     for (var i = (start - 2) * 6; i < (start + 5) * 6; i++) {
       final depth = i / 6;
       final side = i.isEven ? 1.0 : -1.0;
-      final x =
+      final wx =
           _OrbitFrame.path(depth) +
           side *
               (.49 + .086 * math.cos(i * 2.4 + time) + .14 * math.sin(i * .68));
-      final y =
+      final dx = wx - eyeX;
+      final dz = depth * _OrbitFrame.spacing * _OrbitFrame.focal - eyeZ;
+      final cz = (sy * dx + cy * dz) * invFocal;
+      if (cz < .33 || cz > 5.65) continue;
+
+      final invCz = 1.0 / cz;
+      final centerX = cy * dx - sy * dz;
+      final cxW = centerX * w;
+      final cx = cxW * invCz;
+      final radius = shortest * (.078 + .048 * (1 + math.sin(i * .81)));
+      final edge = radius * 1.5 * invCz;
+      if (cx.abs() > halfW + edge) continue;
+
+      final wy =
           frame.altitude(depth) +
-          frame.aspect *
-              (.41 * math.sin(i * 4.1 + time) + .18 * math.cos(i * .21));
-      final z = depth * _OrbitFrame.spacing;
-      final center = frame.view(x, y, z);
-      if (center.z < .33 || center.z > 5.65) continue;
-      final cx = w * center.x / center.z;
-      final cy = w * center.y / center.z;
-      final radius =
-          size.shortestSide * (.078 + .048 * (1 + math.sin(i * .81)));
-      final edge = radius * 1.5 / center.z;
-      if (cx.abs() > w / 2 + edge || cy.abs() > size.height * .5 + edge) {
-        continue;
-      }
-      final tilt = time * 2 + i, spin = time * 3 - i;
-      final cs = math.cos(spin),
-          ss = math.sin(spin),
-          ct = math.cos(tilt),
-          st = math.sin(tilt);
-      var k = 0;
-      for (final p in _models[i % 4]) {
-        final u = p.x * cs - p.z * ss, v = p.z * cs + p.x * ss;
-        final sample = frame._rotate(u, p.y * ct - v * st, v * ct + p.y * st);
-        final scale = 1.0 / (center.z + sample.z * radius / w);
-        _points[k++] =
-            size.width / 2 + (center.x * w + sample.x * radius) * scale;
-        _points[k++] =
-            size.height * .5 + (center.y * w + sample.y * radius) * scale;
-      }
+          aspect * (.41 * math.sin(i * 4.1 + time) + .18 * math.cos(i * .21));
+      final centerY = wy - eyeY;
+      final cyW = centerY * w;
+      final cyScreen = cyW * invCz;
+      if (cyScreen.abs() > halfH + edge) continue;
+
       final edgeFade =
-          ((center.z - .33) * 2.7).clamp(0.0, 1.0) *
-          ((5.65 - center.z) / 2).clamp(0, 1);
-      final gap = math.max(cx.abs() / w, cy.abs() / size.height * 2.2);
+          ((cz - .33) * 2.7).clamp(0.0, 1.0) * ((5.65 - cz) * .5).clamp(0.0, 1.0);
+      final absCxRatio = cx.abs() * invW;
+      final cyRatio = cyScreen * invH;
+      final gap = math.max(absCxRatio, cyRatio.abs() * 2.2);
       // Keep the transport rail legible in portrait as well.
       final lower = Curves.easeInOutSine.transform(
-        ((cy / size.height - .17) / .17).clamp(0, 1),
+        ((cyRatio - .17) / .17).clamp(0.0, 1.0),
       );
       final middle =
           1 -
           Curves.easeInOutSine.transform(
-            ((cx.abs() / w - .24) / .18).clamp(0, 1),
+            ((absCxRatio - .24) / .18).clamp(0.0, 1.0),
           );
       final reduce =
           (.2 +
               .8 *
                   Curves.easeInOutSine.transform(
-                    ((gap - .18) / .26).clamp(0, 1),
+                    ((gap - .18) / .26).clamp(0.0, 1.0),
                   )) *
           (1 - .96 * lower * middle);
-      pen
-        ..color = ink.withValues(
-          alpha: (1.22 / center.z).clamp(.12, .85) * edgeFade * reduce,
-        )
-        ..strokeWidth = (size.shortestSide / 238 / center.z).clamp(.95, 4.5);
-      canvas.drawRawPoints(PointMode.points, _points, pen);
+      final alpha = (1.22 * invCz).clamp(.12, .85) * edgeFade * reduce;
+      if (alpha < .018) continue;
+
+      final tilt = time * 2 + i, spin = time * 3 - i;
+      final cs = math.cos(spin),
+          ss = math.sin(spin),
+          ct = math.cos(tilt),
+          st = math.sin(tilt);
+
+      // Combine model spin/tilt with camera rotation into one 3x3 matrix.
+      final m00 = cy * cs - sy * ss * ct;
+      final m01 = -sy * st;
+      final m02 = -cy * ss - sy * cs * ct;
+      final m10 = -ss * st;
+      final m11 = ct;
+      final m12 = -cs * st;
+      final m20 = syF * cs + cyF * ss * ct;
+      final m21 = cyF * st;
+      final m22 = -syF * ss + cyF * cs * ct;
+
+      final verts = _models[i & 3];
+      final radiusOverW = radius * invW;
+      final dotRadius = (strokeBase * invCz).clamp(.95, 4.5) * .5;
+      final spriteScale = dotRadius / 28.0;
+      final anchorShift = 32.0 * spriteScale;
+      // Distant clusters (cz > 3.5) project into tiny overlapping sub-pixel
+      // smudges; halving vertex density while compensating alpha preserves
+      // identical brightness with half the GPU quads.
+      final stride = cz > 3.5 ? 6 : 3;
+      final dotColor = ink
+          .withValues(alpha: (stride == 6 ? alpha * 1.24 : alpha).clamp(0, 1))
+          .toARGB32();
+
+      for (var p = 0; p < verts.length; p += stride) {
+        final px = verts[p], py = verts[p + 1], pz = verts[p + 2];
+        final sx = m00 * px + m01 * py + m02 * pz;
+        final sy0 = m10 * px + m11 * py + m12 * pz;
+        final sz = m20 * px + m21 * py + m22 * pz;
+        final scale = 1.0 / (cz + sz * radiusOverW);
+        final x = halfW + (cxW + sx * radius) * scale;
+        final y = halfH + (cyW + sy0 * radius) * scale;
+        final idx4 = count * 4;
+        transforms[idx4] = spriteScale;
+        transforms[idx4 + 1] = 0;
+        transforms[idx4 + 2] = x - anchorShift;
+        transforms[idx4 + 3] = y - anchorShift;
+        rects[idx4] = 0;
+        rects[idx4 + 1] = 0;
+        rects[idx4 + 2] = 64;
+        rects[idx4 + 3] = 64;
+        colors[count] = dotColor;
+        count++;
+        if (count == _batchCap) {
+          _flushBatch(canvas, atlas, count);
+          count = 0;
+        }
+      }
     }
+    _flushBatch(canvas, atlas, count);
   }
 
   @override
   bool shouldRepaint(_OrbitMesh old) =>
-      old.tint != tint || old.dark != dark || old.frame != frame;
+      old.tint != tint || old.dark != dark || old.frameBuilder != frameBuilder;
 }

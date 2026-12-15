@@ -193,6 +193,8 @@ Future<Json> _cloudUpload(ModuleContext context, Json query) async {
     'songId': '0',
     'version': 1,
   }, options);
+  final checkCode = field(check['body'], 'code');
+  if (checkCode != null && checkCode != 200) return check;
   final metadata = {
     'bucket': '',
     'ext': file.extension,
@@ -207,6 +209,8 @@ Future<Json> _cloudUpload(ModuleContext context, Json query) async {
     metadata,
     options,
   );
+  final allocCode = field(allocation['body'], 'code');
+  if (allocCode != null && allocCode != 200) return allocation;
   final resourceId = field(field(allocation['body'], 'result'), 'resourceId');
   if (!truth(resourceId)) return failure(502, '无法获取云盘资源 ID');
   if (truth(check['body']['needUpload'])) {

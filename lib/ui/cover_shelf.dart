@@ -645,19 +645,29 @@ class CoverShelf<T> extends StatefulWidget {
     required this.empty,
     required this.tile,
     required this.bottom,
+    this.initialItems,
+    this.onLoaded,
   });
   final Future<SocialPage<T>> Function() read;
   final Widget Function(T item, int index) tile;
   final String empty;
   final double bottom;
+  final List<T>? initialItems;
+  final ValueChanged<List<T>>? onLoaded;
   @override
   State<CoverShelf<T>> createState() => _CoverShelfState<T>();
 }
 
 class _CoverShelfState<T> extends State<CoverShelf<T>> {
-  late Future<SocialPage<T>> data = widget.read();
+  late Future<SocialPage<T>> data = _load();
+  Future<SocialPage<T>> _load() async {
+    final page = await widget.read();
+    widget.onLoaded?.call(page.items);
+    return page;
+  }
+
   Future<void> refresh() async {
-    setState(() => data = widget.read());
+    setState(() => data = _load());
     await data.then<void>((_) {}, onError: (_) {});
   }
 
@@ -674,6 +684,9 @@ class _CoverShelfState<T> extends State<CoverShelf<T>> {
           padding: EdgeInsets.fromLTRB(side, 8, side, widget.bottom),
           sliver: FutureBuilder<SocialPage<T>>(
             future: data,
+            initialData: widget.initialItems != null
+                ? SocialPage<T>(widget.initialItems!)
+                : null,
             builder: (context, result) {
               final items = result.data?.items;
               if (!result.hasError && items != null && items.isNotEmpty) {

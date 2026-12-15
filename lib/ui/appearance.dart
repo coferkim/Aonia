@@ -38,13 +38,23 @@ enum StudioTint {
 }
 
 enum GlassFinish {
-  airy('通透', -.13),
-  balanced('均衡', 0),
-  rich('浓郁', .15);
+  airy('通透', -.22),
+  balanced('均衡', -.13),
+  rich('浓郁', 0);
 
   const GlassFinish(this.label, this.densityOffset);
   final String label;
   final double densityOffset;
+  bool get liquid => this == GlassFinish.airy;
+}
+
+enum AppBackgroundMode {
+  none('默认'),
+  cover('歌曲封面'),
+  custom('自定义');
+
+  const AppBackgroundMode(this.label);
+  final String label;
 }
 
 enum BuiltInFont {
@@ -70,7 +80,7 @@ enum FullVinylStyle {
 
 enum LyricScene {
   classic('逐行'),
-  focus('单句'),
+  focus('双句'),
   orbit('星轨'),
   chat('对话');
 
@@ -119,8 +129,8 @@ class Appearance extends ChangeNotifier {
   Future<Directory> get _support async =>
       directory ?? await studioSupportDirectory();
   Brightness? brightness;
-  StudioTint tint = StudioTint.rose;
-  GlassFinish finish = GlassFinish.balanced;
+  StudioTint tint = StudioTint.graphite;
+  GlassFinish finish = GlassFinish.airy;
   int? rgb;
   double fontScale = 1;
   FullVinylStyle fullVinyl = FullVinylStyle.classic;
@@ -130,6 +140,30 @@ class Appearance extends ChangeNotifier {
   LyricScene lyricScene = LyricScene.classic;
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
+  AppBackgroundMode appBackgroundMode = AppBackgroundMode.none;
+  bool _hasExplicitBackgroundMode = false;
+  double appBackgroundBlur = 14.0;
+
+  void setAppBackgroundMode(AppBackgroundMode mode) {
+    if (appBackgroundMode == mode && _hasExplicitBackgroundMode) return;
+    _hasExplicitBackgroundMode = true;
+    appBackgroundMode = mode;
+    save();
+  }
+
+  void setAppBackgroundBlur(double value, {bool persist = true}) {
+    final next = value.clamp(0.0, 36.0);
+    if ((next - appBackgroundBlur).abs() < 1e-4) {
+      if (persist) save();
+      return;
+    }
+    appBackgroundBlur = next;
+    if (persist) {
+      save();
+    } else {
+      notifyListeners();
+    }
+  }
 
   void setOrbitEffects({bool? glow, bool? blur, bool? echo, bool? sweep}) {
     orbitGlow = glow ?? orbitGlow;
@@ -141,12 +175,36 @@ class Appearance extends ChangeNotifier {
 
   final _lyricArt = <LyricArt, FileImage>{};
   final _editingArt = <LyricArt>{};
+  FileImage? _appBackground;
+  bool _editingAppBackground = false;
+  ImageProvider? _trackCoverBackground;
+  String? _trackCoverKey;
   FileImage? lyricArt(LyricArt slot) => _lyricArt[slot];
+  FileImage? get appBackground => _appBackground;
+  ImageProvider? get trackCoverBackground => _trackCoverBackground;
+  ImageProvider? get activeAppBackground => switch (appBackgroundMode) {
+    AppBackgroundMode.none => null,
+    AppBackgroundMode.cover => _trackCoverBackground,
+    AppBackgroundMode.custom => _appBackground,
+  };
+
+  void setTrackCoverBackground(String? key, ImageProvider? image) {
+    if (_closed) return;
+    if (_trackCoverKey == key && _trackCoverBackground == image) return;
+    _trackCoverKey = key;
+    _trackCoverBackground = image;
+    if (appBackgroundMode == AppBackgroundMode.cover) {
+      notifyListeners();
+    }
+  }
 
   // One private, bounded PNG per slot. Its presence is the preference, so
   // replacing or resetting an image can never leave a dangling JSON path.
   File _artFile(Directory root, LyricArt slot) =>
       File.fromUri(root.uri.resolve('lyric-artwork/${slot.name}.png'));
+
+  File _appBackgroundFile(Directory root) =>
+      File.fromUri(root.uri.resolve('lyric-artwork/appBackground.png'));
 
   Future<void> _restoreArt() async {
     try {
@@ -159,14 +217,29 @@ class Appearance extends ChangeNotifier {
           found[slot] = _ArtworkFile(file);
         }
       }
+      FileImage? foundBg;
+      final bgFile = _appBackgroundFile(root);
+      final bgSize = (await bgFile.stat()).size;
+      if (bgSize > 0 && bgSize <= maxArtworkBytes) {
+        foundBg = _ArtworkFile(bgFile);
+      }
       if (_closed) return;
       for (final slot in _editingArt) {
         found.remove(slot);
       }
+      var changed = false;
       if (found.isNotEmpty) {
         _lyricArt.addAll(found);
-        notifyListeners();
+        changed = true;
       }
+      if (!_editingAppBackground && foundBg != null) {
+        _appBackground = foundBg;
+        if (!_hasExplicitBackgroundMode) {
+          appBackgroundMode = AppBackgroundMode.custom;
+        }
+        changed = true;
+      }
+      if (changed) notifyListeners();
     } on FileSystemException {
       // An unavailable image folder must not prevent preference restoration.
     } on PlatformException {
@@ -180,6 +253,11 @@ class Appearance extends ChangeNotifier {
       _writeArt(slot, bytes);
 
   Future<void> resetLyricArt(LyricArt slot) => _writeArt(slot, null);
+
+  Future<void> importAppBackground(Uint8List bytes) =>
+      _writeAppBackground(bytes);
+
+  Future<void> resetAppBackground() => _writeAppBackground(null);
 
   Future<void> _artWrites = Future.value();
   Future<void> _writeArt(LyricArt slot, Uint8List? bytes) {
@@ -198,6 +276,37 @@ class Appearance extends ChangeNotifier {
       } else {
         _lyricArt[slot] = provider;
       }
+      notifyListeners();
+    });
+    _artWrites = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _writeAppBackground(Uint8List? bytes) {
+    _editingAppBackground = true;
+    final next = _artWrites.then((_) async {
+      final png = bytes == null
+          ? null
+          : await encodeStillArtwork(bytes, maxEdge: 2048);
+      final file = _appBackgroundFile(await _support);
+      await AtomicStore(file).write(png);
+      final provider = _ArtworkFile(file);
+      await provider.evict();
+      final nextMode = png != null
+          ? AppBackgroundMode.custom
+          : (appBackgroundMode == AppBackgroundMode.custom
+                ? AppBackgroundMode.none
+                : appBackgroundMode);
+      final modeChanged =
+          nextMode != appBackgroundMode || !_hasExplicitBackgroundMode;
+      if (modeChanged) {
+        appBackgroundMode = nextMode;
+        _hasExplicitBackgroundMode = true;
+        _revision++;
+        await _writeSettingsFile(_encodeSettings());
+      }
+      if (_closed) return;
+      _appBackground = png == null ? null : provider;
       notifyListeners();
     });
     _artWrites = next.catchError((Object _) {});
@@ -375,12 +484,12 @@ class Appearance extends ChangeNotifier {
           StudioTint.values
               .where((value) => value.name == data['tint'])
               .firstOrNull ??
-          StudioTint.rose;
+          StudioTint.graphite;
       finish =
           GlassFinish.values
               .where((value) => value.name == data['finish'])
               .firstOrNull ??
-          GlassFinish.balanced;
+          GlassFinish.airy;
       rgb = data['rgb'] is int && data['rgb'] >= 0 && data['rgb'] <= 0xffffff
           ? data['rgb']
           : null;
@@ -407,6 +516,20 @@ class Appearance extends ChangeNotifier {
       orbitBlur = data['orbitBlur'] != false;
       orbitEcho = data['orbitEcho'] != false;
       orbitSweep = data['orbitSweep'] != false;
+      appBackgroundBlur = data['appBackgroundBlur'] is num
+          ? (data['appBackgroundBlur'] as num).toDouble().clamp(0.0, 36.0)
+          : 14.0;
+      if (data['appBackgroundMode'] case final String modeName) {
+        final parsed = AppBackgroundMode.values
+            .where((mode) => mode.name == modeName)
+            .firstOrNull;
+        if (parsed != null) {
+          _hasExplicitBackgroundMode = true;
+          appBackgroundMode = parsed;
+        }
+      } else if (_appBackground != null) {
+        appBackgroundMode = AppBackgroundMode.custom;
+      }
       lyricTone = Brightness.values
           .where((tone) => tone.name == data['lyricTone'])
           .firstOrNull;
@@ -466,40 +589,48 @@ class Appearance extends ChangeNotifier {
     save();
   }
 
+  String _encodeSettings() => jsonEncode({
+    'brightness': brightness?.name,
+    'tint': tint.name,
+    'finish': finish.name,
+    'rgb': rgb,
+    'fontScale': fontScale,
+    'fullVinyl': fullVinyl.name,
+    'refreshRate': refreshRate,
+    'spatial': spatial,
+    'reduceMotion': reduceMotion,
+    'focusLyrics': focusLyrics,
+    'lyricScene': lyricScene.name,
+    'lyricTone': lyricTone?.name,
+    'orbitGlow': orbitGlow,
+    'orbitBlur': orbitBlur,
+    'orbitEcho': orbitEcho,
+    'orbitSweep': orbitSweep,
+    'appBackgroundMode': appBackgroundMode.name,
+    'appBackgroundBlur': appBackgroundBlur,
+    'spatialPlaylists': spatialPlaylists,
+    'fontId': fontId,
+    'fontName': fontName,
+    'importedFontId': _importedId,
+    'importedFontName': _importedName,
+  });
+
+  Future<void> _writeSettingsFile(String json) async {
+    try {
+      final file = await _file();
+      await file.parent.create(recursive: true);
+      final stage = File('${file.path}.tmp');
+      await stage.writeAsString(json, flush: true);
+      await stage.rename(file.path);
+    } catch (_) {}
+  }
+
   void save() {
     _revision++;
     notifyListeners();
-    final json = jsonEncode({
-      'brightness': brightness?.name,
-      'tint': tint.name,
-      'finish': finish.name,
-      'rgb': rgb,
-      'fontScale': fontScale,
-      'fullVinyl': fullVinyl.name,
-      'refreshRate': refreshRate,
-      'spatial': spatial,
-      'reduceMotion': reduceMotion,
-      'focusLyrics': focusLyrics,
-      'lyricScene': lyricScene.name,
-      'lyricTone': lyricTone?.name,
-      'orbitGlow': orbitGlow,
-      'orbitBlur': orbitBlur,
-      'orbitEcho': orbitEcho,
-      'orbitSweep': orbitSweep,
-      'spatialPlaylists': spatialPlaylists,
-      'fontId': fontId,
-      'fontName': fontName,
-      'importedFontId': _importedId,
-      'importedFontName': _importedName,
-    });
+    final json = _encodeSettings();
     _writes = _writes
-        .then((_) async {
-          final file = await _file();
-          await file.parent.create(recursive: true);
-          final stage = File('${file.path}.tmp');
-          await stage.writeAsString(json, flush: true);
-          await stage.rename(file.path);
-        })
+        .then((_) => _writeSettingsFile(json))
         .catchError((Object _) {});
   }
 

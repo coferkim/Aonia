@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show ImageFilter, PointMode;
+import 'dart:ui' as ui;
+import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -289,7 +290,7 @@ class _LyricViewState extends State<LyricView> {
         );
       } else {
         content = _FocusLyrics(
-          line: widget.lines[index],
+          lines: widget.lines,
           index: index,
           studio: widget.studio,
           showTranslation: showTranslation,
@@ -439,6 +440,9 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     final activeTransHalo = lyricTranslationHalo(colors, active: true);
     final inactiveTransHalo = lyricTranslationHalo(colors, active: false);
     final inset = compact ? 2.0 : 10.0, textInset = compact ? 7.0 : 5.0;
+    final showCueBar =
+        !widget.centered && !compact && !colors.high && !widget.textHitOnly;
+    final cueBarSpace = showCueBar ? 15.5 : 0.0;
     final defaults = DefaultTextStyle.of(context);
     final boldText = MediaQuery.boldTextOf(context);
     final style = defaults.style
@@ -471,7 +475,10 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     scroll.reduceMotion = reduced;
     return LayoutBuilder(
       builder: (context, box) {
-        final width = math.max(1.0, box.maxWidth - 2 * (inset + textInset));
+        final width = math.max(
+          1.0,
+          box.maxWidth - 2 * (inset + textInset) - cueBarSpace,
+        );
         final spec = (
           width: width,
           style: style,
@@ -575,16 +582,28 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                   );
             final words = TweenAnimationBuilder<double>(
               tween: Tween(end: distance),
-              curve: cleanEase,
-              duration: motionTime(context, 275),
+              curve: Curves.easeOutCubic,
+              duration: motionTime(context, 480),
               builder: (_, depth, child) {
-                final defocus = math.max(0.0, depth - 1.75);
-                final sigma = defocus * defocus * (compact ? .11 : .16);
+                // Progressive optical depth-of-field blur: razor sharp on the
+                // active line and smoothly blurrier the farther above/below.
+                final sigma = depth <= .01
+                    ? 0.0
+                    : (math.pow(depth, 1.12) * (compact ? 1.15 : 1.38))
+                          .clamp(0.0, 6.0)
+                          .toDouble();
                 return Opacity(
-                  opacity: 1 - .93 * math.pow(depth / 5, 1.45),
+                  opacity: (1 - .76 * math.pow(depth / 5, 1.12)).clamp(
+                    .14,
+                    1.0,
+                  ),
                   child: ImageFiltered(
-                    enabled: sigma > .01,
-                    imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                    enabled: sigma > .05,
+                    imageFilter: ImageFilter.blur(
+                      sigmaX: sigma,
+                      sigmaY: sigma,
+                      tileMode: TileMode.decal,
+                    ),
                     child: child,
                   ),
                 );
@@ -597,8 +616,8 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                 vertical: verticalPadding,
               ),
               child: TweenAnimationBuilder<double>(
-                duration: motionTime(context, 240),
-                curve: cleanEase,
+                duration: motionTime(context, 440),
+                curve: Curves.easeOutCubic,
                 tween: Tween(end: selected ? 1 : 0),
                 builder: (context, emphasis, child) => Transform.translate(
                   offset: Offset(
@@ -606,22 +625,66 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                             ? 0
                             : compact
                             ? 4
-                            : 8) *
+                            : 10) *
                         (1 - emphasis),
                     0,
                   ),
                   child: Transform.scale(
-                    scale: reduced ? 1 : .89 + .11 * emphasis,
+                    scale: reduced ? 1 : .90 + .10 * emphasis,
                     alignment: widget.centered
                         ? Alignment.center
                         : Alignment.centerLeft,
-                    child: child,
+                    child: showCueBar
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Opacity(
+                                opacity: emphasis.clamp(0.0, 1.0),
+                                child: Transform.scale(
+                                  scaleY: .35 + .65 * emphasis,
+                                  child: Container(
+                                    width: 3.5,
+                                    height: (density.fontSize * .78).clamp(
+                                      18.0,
+                                      30.0,
+                                    ),
+                                    margin: const EdgeInsets.only(right: 12),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          colors.accent.withValues(alpha: .42),
+                                          colors.lyricInk,
+                                          colors.accent.withValues(alpha: .42),
+                                        ],
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: colors.accent.withValues(
+                                            alpha: colors.dark ? .55 : .32,
+                                          ),
+                                          blurRadius: 10,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(child: child!),
+                            ],
+                          )
+                        : child,
                   ),
                 ),
                 child: AnimatedDefaultTextStyle(
-                  duration: motionTime(context, 220),
+                  duration: motionTime(context, 400),
                   curve: stateEase,
                   style: style.copyWith(
+                    fontWeight: selected
+                        ? FontWeight.w700
+                        : (boldText ? FontWeight.w600 : FontWeight.w500),
                     color: selected ? emphasisInk : colors.muted,
                     shadows: selected ? activeHalo : inactiveHalo,
                   ),

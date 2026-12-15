@@ -55,14 +55,26 @@ class _WordLightState extends State<_WordLight>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_onTick);
   final _repaint = ValueNotifier<int>(0);
+  final _sweepTick = ValueNotifier<int>(0);
+  final _cache = _KaraokeLayoutCache();
   Duration _lastTick = Duration.zero;
   late Float64List _glow;
   late Float64List _sung;
   int active = -1, done = 0;
   int? _lastNowMs;
+  double _sampleMs = 0;
+  double _playMs = 0;
   bool _playing = false;
 
   ValueNotifier<Timeline> get _clock => widget.studio.lyricTimeline;
+
+  double get _lineEndMs {
+    final words = widget.line.words;
+    if (words.isEmpty) return 0;
+    final last = words.last;
+    return (last.startMs + (last.durationMs > 0 ? last.durationMs : 120))
+        .toDouble();
+  }
 
   void _initBuffers() {
     final count = widget.line.words.length;
@@ -108,6 +120,7 @@ class _WordLightState extends State<_WordLight>
         oldWidget.line.text != widget.line.text ||
         oldWidget.line.time != widget.line.time) {
       _initBuffers();
+      _cache.invalidate();
       _lastNowMs = null;
       sync(initial: true);
     } else {
@@ -128,10 +141,8 @@ class _WordLightState extends State<_WordLight>
     }
   }
 
-  // Smoothly blend word illumination across syllables: incoming words ease from
-  // upcoming -> highlight instead of snapping to 75%, while outgoing words
-  // release with a soft afterglow so rapid English or Chinese phrases glide
-  // continuously instead of strobing word-by-word.
+  // Smoothly drive both continuous left-to-right karaoke fill (_playMs) and
+  // word glow release tails across syllables at vsync rate.
   void sync({bool initial = false}) {
     final now = _clock.value.position.inMilliseconds;
     final playing = widget.studio.playing;
@@ -147,6 +158,7 @@ class _WordLightState extends State<_WordLight>
     final count = finished ? i + 1 : math.max(i, 0);
     final prevNow = _lastNowMs;
     _lastNowMs = now;
+    _sampleMs = now.toDouble();
 
     final continuous =
         !initial &&
@@ -155,6 +167,14 @@ class _WordLightState extends State<_WordLight>
         now >= prevNow &&
         now - prevNow <= 480 &&
         count >= done;
+
+    if (!continuous) {
+      _playMs = _sampleMs;
+      _sweepTick.value++;
+    } else if (_sampleMs > _playMs + 220 || _sampleMs < _playMs - 140) {
+      _playMs = _sampleMs;
+      _sweepTick.value++;
+    }
 
     if (!initial && active == next && done == count) {
       if (playing && !_ticker.isActive && _needsMoreFrames()) {
@@ -176,7 +196,11 @@ class _WordLightState extends State<_WordLight>
 
     if (!continuous && !enteringFirst) {
       _snapState();
-      if (!initial) _repaint.value++;
+      if (playing && _needsSweepFrames()) _ensureTicking();
+      if (!initial) {
+        _repaint.value++;
+        _sweepTick.value++;
+      }
       return;
     }
 
@@ -194,10 +218,24 @@ class _WordLightState extends State<_WordLight>
       }
     }
     _ensureTicking();
-    if (!initial) _repaint.value++;
+    if (!initial) {
+      _repaint.value++;
+      _sweepTick.value++;
+    }
+  }
+
+  bool _needsSweepFrames() {
+    if (!_playing || widget.line.words.isEmpty) return false;
+    final firstStart = widget.line.words.first.startMs.toDouble();
+    final finishEnd = _lineEndMs + 130.0;
+    // Allow at most 150ms lookahead beyond the last audio sample so stalled
+    // streams or test pumpAndSettle settle promptly without runaway tickers.
+    final capMs = math.min(finishEnd, _sampleMs + 150.0);
+    return _playMs >= firstStart - 80.0 && _playMs < capMs - .5;
   }
 
   bool _needsMoreFrames() {
+    if (_needsSweepFrames()) return true;
     for (var i = 0; i < _glow.length; i++) {
       final targetGlow = i == active ? 1.0 : 0.0;
       final targetSung = (i < done || i == active) ? 1.0 : 0.0;
@@ -221,7 +259,29 @@ class _WordLightState extends State<_WordLight>
     final speed = widget.studio.effectiveSpeed;
     final words = widget.line.words;
     var anyPending = false;
-    var changed = false;
+    var spanChanged = false;
+    var sweepChanged = false;
+
+    // Advance continuous karaoke clock smoothly on vsync, gently converging
+    // toward audio samples while capping lookahead to 150ms.
+    if (words.isNotEmpty) {
+      final finishEnd = _lineEndMs + 130.0;
+      final capMs = math.min(finishEnd, _sampleMs + 150.0);
+      if (_playMs < capMs - .5) {
+        final advance = dt * 1000.0 * speed;
+        var nextPlay = _playMs + advance;
+        final lag = _sampleMs - nextPlay;
+        if (lag > 18) {
+          nextPlay += lag * (1 - math.exp(-dt * 12));
+        }
+        nextPlay = math.min(nextPlay, capMs);
+        if ((nextPlay - _playMs).abs() > .05) {
+          _playMs = nextPlay;
+          sweepChanged = true;
+        }
+        if (_playMs < capMs - .5) anyPending = true;
+      }
+    }
 
     for (var i = 0; i < _glow.length; i++) {
       final isActive = i == active;
@@ -245,10 +305,10 @@ class _WordLightState extends State<_WordLight>
         } else {
           anyPending = true;
         }
-        changed = true;
+        spanChanged = true;
       } else if (_glow[i] != targetGlow) {
         _glow[i] = targetGlow;
-        changed = true;
+        spanChanged = true;
       }
 
       final sGap = targetSung - _sung[i];
@@ -259,14 +319,15 @@ class _WordLightState extends State<_WordLight>
         } else {
           anyPending = true;
         }
-        changed = true;
+        spanChanged = true;
       } else if (_sung[i] != targetSung) {
         _sung[i] = targetSung;
-        changed = true;
+        spanChanged = true;
       }
     }
 
-    if (changed) _repaint.value++;
+    if (spanChanged) _repaint.value++;
+    if (sweepChanged || spanChanged) _sweepTick.value++;
     if (!anyPending) _ticker.stop();
   }
 
@@ -276,6 +337,8 @@ class _WordLightState extends State<_WordLight>
     widget.studio.removeListener(_onStudio);
     _ticker.dispose();
     _repaint.dispose();
+    _sweepTick.dispose();
+    _cache.dispose();
     super.dispose();
   }
 
@@ -322,23 +385,24 @@ class _WordLightState extends State<_WordLight>
                 ]
               : [
                   Shadow(
-                    color: highlight.withValues(
-                      alpha: (colors.dark ? .57 : .30) * effective,
+                    color: (colors.dark ? highlight : colors.accent).withValues(
+                      alpha: (colors.dark ? .57 : .18) * effective,
                     ),
-                    blurRadius: widget.spotlight ? 10 : 6,
+                    blurRadius: widget.spotlight
+                        ? (colors.dark ? 10 : 5)
+                        : (colors.dark ? 6 : 4),
                   ),
-                  Shadow(
-                    color: highlight.withValues(
-                      alpha: (colors.dark ? .29 : .12) * effective,
+                  if (colors.dark)
+                    Shadow(
+                      color: highlight.withValues(alpha: .29 * effective),
+                      blurRadius: widget.spotlight ? 23 : 13,
                     ),
-                    blurRadius: widget.spotlight ? 23 : 13,
-                  ),
                 ],
         ),
       );
     }
 
-    return AnimatedBuilder(
+    final richText = AnimatedBuilder(
       animation: _repaint,
       builder: (_, _) {
         final children = <InlineSpan>[];
@@ -400,18 +464,507 @@ class _WordLightState extends State<_WordLight>
         );
       },
     );
+
+    if (reduced || colors.high) return richText;
+
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final sweepUnsung = widget.orbit
+        ? sung.withValues(alpha: colors.dark ? .44 : .40)
+        : sung.withValues(alpha: colors.dark ? .36 : .34);
+    final sweepLit = widget.orbit
+        ? Color.lerp(sung, highlight, colors.dark ? .32 : .48)!
+        : colors.dark
+        ? Color.lerp(white, highlight, .24)!
+        : Color.lerp(highlight, sung, .18)!;
+    final sweepShadows = !glow
+        ? const <Shadow>[]
+        : widget.orbit
+        ? [
+            Shadow(
+              color: Color.lerp(
+                highlight,
+                white,
+                colors.dark ? .28 : .72,
+              )!.withValues(alpha: colors.dark ? .44 : .34),
+              blurRadius: 14,
+            ),
+          ]
+        : colors.dark
+        ? [
+            Shadow(
+              color: highlight.withValues(alpha: .52),
+              blurRadius: widget.spotlight ? 14 : 8,
+            ),
+            Shadow(
+              color: colors.accent.withValues(alpha: .28),
+              blurRadius: widget.spotlight ? 26 : 16,
+            ),
+          ]
+        : [
+            Shadow(
+              color: white.withValues(alpha: .65),
+              blurRadius: widget.spotlight ? 10 : 6,
+            ),
+            Shadow(
+              color: colors.accent.withValues(alpha: .16),
+              blurRadius: widget.spotlight ? 7 : 5,
+            ),
+          ];
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Preserve exact layout bounds, semantics, and word-timed span metadata
+        // while skipping its paint (opacity: 0) in favor of the smooth
+        // per-pixel left-to-right karaoke gradient sweep painted above.
+        FadeTransition(opacity: kAlwaysDismissedAnimation, child: richText),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: CustomPaint(
+                key: const ValueKey('karaoke-sweep-paint'),
+                painter: _KaraokeSweepPainter(
+                  cache: _cache,
+                  line: widget.line,
+                  style: baseStyle,
+                  align: widget.align,
+                  direction: Directionality.of(context),
+                  scaler: MediaQuery.textScalerOf(context),
+                  unsungColor: sweepUnsung,
+                  litColor: sweepLit,
+                  litShadows: sweepShadows,
+                  playMs: () => _playMs,
+                  repaint: _sweepTick,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
+}
+
+typedef _WordSegment = ({
+  int wordIndex,
+  int startMs,
+  int durationMs,
+  double left,
+  double right,
+  double top,
+  double bottom,
+});
+
+typedef _SweepLineBand = ({
+  double top,
+  double bottom,
+  double left,
+  double right,
+  List<_WordSegment> segments,
+});
+
+/// Caches shaped unsung & lit TextPainters plus per-word bounding boxes so the
+/// 60/120fps left-to-right karaoke wipe runs with zero per-frame text shaping.
+class _KaraokeLayoutCache {
+  String? _text;
+  TextStyle? _style;
+  TextAlign? _align;
+  TextDirection? _direction;
+  TextScaler? _scaler;
+  Color? _unsungColor;
+  Color? _litColor;
+  int _shadowHash = 0;
+  double _width = -1;
+
+  TextPainter? basePainter;
+  TextPainter? litPainter;
+  List<_SweepLineBand> bands = const [];
+  bool isVertical = false;
+  double fontSize = 24;
+
+  void invalidate() {
+    _text = null;
+  }
+
+  void ensure({
+    required LyricLine line,
+    required TextStyle style,
+    required TextAlign align,
+    required TextDirection direction,
+    required TextScaler scaler,
+    required Color unsungColor,
+    required Color litColor,
+    required List<Shadow> litShadows,
+    required double width,
+  }) {
+    final sHash = Object.hashAll(litShadows);
+    if (_text == line.text &&
+        _style == style &&
+        _align == align &&
+        _direction == direction &&
+        _scaler == scaler &&
+        _unsungColor == unsungColor &&
+        _litColor == litColor &&
+        _shadowHash == sHash &&
+        (_width - width).abs() < .25 &&
+        basePainter != null &&
+        litPainter != null) {
+      return;
+    }
+    basePainter?.dispose();
+    litPainter?.dispose();
+
+    _text = line.text;
+    _style = style;
+    _align = align;
+    _direction = direction;
+    _scaler = scaler;
+    _unsungColor = unsungColor;
+    _litColor = litColor;
+    _shadowHash = sHash;
+    _width = width;
+    fontSize = scaler.scale(style.fontSize ?? 24.0);
+
+    final base = TextPainter(
+      text: TextSpan(
+        text: line.text,
+        style: style.copyWith(color: unsungColor, shadows: const []),
+      ),
+      textAlign: align,
+      textDirection: direction,
+      textScaler: scaler,
+    )..layout(minWidth: width, maxWidth: width);
+
+    final lit = TextPainter(
+      text: TextSpan(
+        text: line.text,
+        style: style.copyWith(color: litColor, shadows: litShadows),
+      ),
+      textAlign: align,
+      textDirection: direction,
+      textScaler: scaler,
+    )..layout(minWidth: width, maxWidth: width);
+
+    basePainter = base;
+    litPainter = lit;
+
+    final metrics = base.computeLineMetrics();
+    final rawLines = line.text.split('\n');
+    final avgNonEmpty = rawLines.isEmpty
+        ? 0.0
+        : rawLines.fold<int>(0, (s, r) => s + r.trim().length) /
+              rawLines.length;
+    isVertical =
+        rawLines.length >= 3 && avgNonEmpty > 0 && avgNonEmpty <= 2.2;
+
+    final lineBands = <_SweepLineBand>[];
+    for (final m in metrics) {
+      final top = m.baseline - m.ascent;
+      final bottom = top + m.height;
+      lineBands.add((
+        top: top,
+        bottom: bottom,
+        left: m.left,
+        right: m.left + m.width,
+        segments: <_WordSegment>[],
+      ));
+    }
+
+    var offset = 0;
+    final words = line.words;
+    var aligned = true;
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (!line.text.startsWith(w.text, offset)) {
+        aligned = false;
+        break;
+      }
+      final start = offset;
+      final end = offset + w.text.length;
+      offset = end;
+      if (w.text.isEmpty) continue;
+      final boxes = base.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: end),
+      );
+      final dur = w.durationMs > 0 ? w.durationMs : 120;
+      for (final b in boxes) {
+        final rect = b.toRect();
+        if (rect.width <= 0 && rect.height <= 0) continue;
+        final cy = rect.center.dy;
+        var bestIdx = 0;
+        var bestDist = double.infinity;
+        for (var li = 0; li < lineBands.length; li++) {
+          final mid = (lineBands[li].top + lineBands[li].bottom) * .5;
+          final d = (cy - mid).abs();
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = li;
+          }
+        }
+        if (bestIdx < lineBands.length) {
+          lineBands[bestIdx].segments.add((
+            wordIndex: i,
+            startMs: w.startMs,
+            durationMs: dur,
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+          ));
+        }
+      }
+    }
+
+    // Fallback: if word texts didn't line up with line.text verbatim, divide
+    // each line proportionally across words so the wipe still sweeps smoothly.
+    if (!aligned && lineBands.isNotEmpty && words.isNotEmpty) {
+      for (final b in lineBands) {
+        b.segments.clear();
+      }
+      final first = words.first;
+      final last = words.last;
+      final totalSpan = math.max(
+        120,
+        last.startMs + (last.durationMs > 0 ? last.durationMs : 120) -
+            first.startMs,
+      );
+      final totalW = lineBands.fold<double>(
+        0,
+        (sum, b) => sum + math.max(1.0, b.right - b.left),
+      );
+      var accW = 0.0;
+      for (var li = 0; li < lineBands.length; li++) {
+        final b = lineBands[li];
+        final bw = math.max(1.0, b.right - b.left);
+        final segStart = first.startMs + (totalSpan * (accW / totalW)).round();
+        final segDur = math.max(80, (totalSpan * (bw / totalW)).round());
+        accW += bw;
+        b.segments.add((
+          wordIndex: li,
+          startMs: segStart,
+          durationMs: segDur,
+          left: b.left,
+          right: b.right,
+          top: b.top,
+          bottom: b.bottom,
+        ));
+      }
+    }
+
+    bands = lineBands;
+  }
+
+  void dispose() {
+    basePainter?.dispose();
+    litPainter?.dispose();
+    basePainter = null;
+    litPainter = null;
+  }
+}
+
+class _KaraokeSweepPainter extends CustomPainter {
+  _KaraokeSweepPainter({
+    required this.cache,
+    required this.line,
+    required this.style,
+    required this.align,
+    required this.direction,
+    required this.scaler,
+    required this.unsungColor,
+    required this.litColor,
+    required this.litShadows,
+    required this.playMs,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final _KaraokeLayoutCache cache;
+  final LyricLine line;
+  final TextStyle style;
+  final TextAlign align;
+  final TextDirection direction;
+  final TextScaler scaler;
+  final Color unsungColor;
+  final Color litColor;
+  final List<Shadow> litShadows;
+  final double Function() playMs;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    cache.ensure(
+      line: line,
+      style: style,
+      align: align,
+      direction: direction,
+      scaler: scaler,
+      unsungColor: unsungColor,
+      litColor: litColor,
+      litShadows: litShadows,
+      width: size.width,
+    );
+    final base = cache.basePainter;
+    final lit = cache.litPainter;
+    if (base == null || lit == null) return;
+
+    // 1. Paint crisp unsung base layer once.
+    base.paint(canvas, Offset.zero);
+
+    final now = playMs();
+    final bands = cache.bands;
+    if (bands.isEmpty) return;
+
+    const glowPad = 32.0;
+    final feather = (cache.fontSize * .56).clamp(16.0, 48.0);
+
+    if (cache.isVertical) {
+      // Top-to-bottom continuous sweep for vertical Orbit lyric columns.
+      double? sweepY;
+      var allDone = true;
+      var anyStarted = false;
+      var lastEndMs = 0.0;
+      for (final band in bands) {
+        for (final seg in band.segments) {
+          final end = (seg.startMs + seg.durationMs).toDouble();
+          if (end > lastEndMs) lastEndMs = end;
+          if (now <= seg.startMs) {
+            allDone = false;
+          } else if (now >= end) {
+            anyStarted = true;
+            sweepY = sweepY == null ? seg.bottom : math.max(sweepY, seg.bottom);
+          } else {
+            anyStarted = true;
+            allDone = false;
+            final p = ((now - seg.startMs) / seg.durationMs).clamp(0.0, 1.0);
+            final y = seg.top + (seg.bottom - seg.top) * p;
+            sweepY = sweepY == null ? y : math.max(sweepY, y);
+          }
+        }
+      }
+      if (!anyStarted) return;
+      final bounds = Rect.fromLTRB(
+        -glowPad,
+        -glowPad,
+        size.width + glowPad,
+        size.height + glowPad,
+      );
+      if (allDone && now >= lastEndMs + 110) {
+        lit.paint(canvas, Offset.zero);
+        return;
+      }
+      final tail = allDone
+          ? ((now - lastEndMs) / 110.0).clamp(0.0, 1.0) * feather * .65
+          : 0.0;
+      final front = (sweepY ?? 0.0) + tail;
+      final fadeStart = front - feather * .55;
+      final fadeEnd = front + feather * .45;
+      canvas.saveLayer(bounds, Paint());
+      lit.paint(canvas, Offset.zero);
+      canvas.drawRect(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(
+            Offset(0, fadeStart),
+            Offset(0, fadeEnd),
+            const [Color(0xffffffff), Color(0x00ffffff)],
+          ),
+      );
+      canvas.restore();
+      return;
+    }
+
+    // 2. Paint each visual line left-to-right with feathered gradient front.
+    for (final band in bands) {
+      final segs = band.segments;
+      if (segs.isEmpty) continue;
+      double? sweepX;
+      var allDone = true;
+      var anyStarted = false;
+      var firstStartMs = double.infinity;
+      var lastEndMs = 0.0;
+
+      for (final seg in segs) {
+        final start = seg.startMs.toDouble();
+        final end = (seg.startMs + seg.durationMs).toDouble();
+        if (start < firstStartMs) firstStartMs = start;
+        if (end > lastEndMs) lastEndMs = end;
+        if (now <= start) {
+          allDone = false;
+        } else if (now >= end) {
+          anyStarted = true;
+          sweepX = sweepX == null ? seg.right : math.max(sweepX, seg.right);
+        } else {
+          anyStarted = true;
+          allDone = false;
+          final p = ((now - start) / seg.durationMs).clamp(0.0, 1.0);
+          final x = seg.left + (seg.right - seg.left) * p;
+          sweepX = sweepX == null ? x : math.max(sweepX, x);
+        }
+      }
+
+      if (!anyStarted) continue;
+      final vPad = math.min(glowPad, (band.bottom - band.top) * .45);
+      final bandRect = Rect.fromLTRB(
+        -glowPad,
+        band.top - vPad,
+        size.width + glowPad,
+        band.bottom + vPad,
+      );
+
+      if (allDone && now >= lastEndMs + 100) {
+        // Fast path: already-sung line stays 100% lit with zero saveLayer cost.
+        canvas.save();
+        canvas.clipRect(bandRect);
+        lit.paint(canvas, Offset.zero);
+        canvas.restore();
+        continue;
+      }
+
+      // Smoothly finish clearing the final character's right edge after endMs.
+      final tail = allDone
+          ? ((now - lastEndMs) / 100.0).clamp(0.0, 1.0) * feather * .65
+          : 0.0;
+      final ramp = ((now - firstStartMs) / 80.0).clamp(0.0, 1.0);
+      final front = (sweepX ?? band.left) + tail;
+      final fadeStart = front - feather * .58;
+      final fadeEnd = front + feather * .42 * ramp;
+
+      canvas.saveLayer(bandRect, Paint());
+      canvas.clipRect(bandRect);
+      lit.paint(canvas, Offset.zero);
+      canvas.drawRect(
+        bandRect,
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = ui.Gradient.linear(
+            Offset(fadeStart, 0),
+            Offset(math.max(fadeStart + .5, fadeEnd), 0),
+            const [Color(0xffffffff), Color(0x00ffffff)],
+          ),
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_KaraokeSweepPainter old) =>
+      old.line != line ||
+      old.style != style ||
+      old.align != align ||
+      old.unsungColor != unsungColor ||
+      old.litColor != litColor ||
+      old.scaler != scaler;
 }
 
 class _FocusLyrics extends StatelessWidget {
   const _FocusLyrics({
-    required this.line,
+    required this.lines,
     required this.index,
     required this.studio,
     required this.showTranslation,
   });
 
-  final LyricLine line;
+  final List<LyricLine> lines;
   final int index;
   final StudioController studio;
   final bool showTranslation;
@@ -419,96 +972,196 @@ class _FocusLyrics extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final line = lines[index];
+    final upcoming = index + 1 < lines.length ? lines[index + 1] : null;
     final translation = showTranslation ? line.translation : null;
+    final nextTranslation = showTranslation ? upcoming?.translation : null;
     final reduced = colors.high || quiet(context);
     return LayoutBuilder(
       builder: (context, box) {
+        final wide = box.maxWidth >= 680;
+        final compact = box.maxHeight < 340;
         final ideal = math
-            .min(box.maxWidth / 15, box.maxHeight / 4.4)
-            .clamp(27.0, 74.0);
+            .min(box.maxWidth / (wide ? 16.5 : 13.5), box.maxHeight / 5.4)
+            .clamp(24.0, 62.0);
         // Give medium-length lines a little room before falling back to
         // wrapping. Keep enlarged accessibility text at its requested scale.
         final scaler = MediaQuery.textScalerOf(context);
         var size = ideal;
-        if (ideal >= 34 && scaler.scale(ideal) <= ideal) {
+        if (ideal >= 30 && scaler.scale(ideal) <= ideal) {
           final probe = TextPainter(
             text: TextSpan(
               text: line.text,
               style: type(
                 ideal,
-                weight: FontWeight.w600,
-              ).copyWith(letterSpacing: ideal * .022),
+                weight: FontWeight.w700,
+              ).copyWith(letterSpacing: ideal * .016),
             ),
             textDirection: Directionality.of(context),
             textScaler: scaler,
           )..layout();
-          final fit = box.maxWidth / math.max(1, probe.width);
-          if (fit < 1 && fit > .75) size = ideal * fit * .986;
+          final fit = (box.maxWidth * .94) / math.max(1, probe.width);
+          if (fit < 1 && fit > .72) size = ideal * fit * .985;
           probe.dispose();
         }
         final style =
             type(
               size,
-              weight: FontWeight.w600,
+              weight: FontWeight.w700,
               color: colors.ink,
-              height: 1.34,
+              height: 1.28,
             ).copyWith(
-              letterSpacing: size * .022,
+              letterSpacing: size * .016,
               shadows: colors.high
                   ? null
-                  : [
+                  : colors.dark
+                  ? [
                       Shadow(
-                        color: colors.paper.withValues(alpha: .30),
-                        blurRadius: 17,
+                        color: colors.accent.withValues(alpha: .44),
+                        blurRadius: 20,
                       ),
                       if (line.words.isEmpty)
-                        const Shadow(color: Color(0x42ffda8d), blurRadius: 27),
+                        Shadow(
+                          color: Color.lerp(
+                            colors.accent,
+                            const Color(0xffffe2a8),
+                            .45,
+                          )!.withValues(alpha: .30),
+                          blurRadius: 28,
+                        ),
+                    ]
+                  : [
+                      Shadow(
+                        color: white.withValues(alpha: .72),
+                        blurRadius: 12,
+                      ),
+                      Shadow(
+                        color: colors.accent.withValues(alpha: .14),
+                        blurRadius: 6,
+                      ),
                     ],
             );
-        final span = line.words.isEmpty
-            ? 3600
-            : line.words.last.startMs +
+        final nextSize = (size * .56).clamp(17.0, 34.0);
+        final nextStyle = type(
+          nextSize,
+          weight: FontWeight.w500,
+          color: colors.high
+              ? colors.muted
+              : colors.ink.withValues(alpha: colors.dark ? .46 : .42),
+          height: 1.38,
+        ).copyWith(letterSpacing: nextSize * .012);
+        final span = line.words.isNotEmpty
+            ? line.words.last.startMs +
                   line.words.last.durationMs -
-                  line.words.first.startMs;
+                  line.words.first.startMs
+            : (upcoming?.time != null && line.time != null
+                  ? (upcoming!.time! - line.time!).inMilliseconds
+                  : 3600);
         final duration = motionTime(
           context,
-          (span * .42).round().clamp(180, 560),
+          (span * .40).round().clamp(210, 560),
         );
         final caption = translation != null && translation.isNotEmpty
             ? Padding(
-                padding: EdgeInsets.only(top: size * .45),
+                padding: EdgeInsets.only(top: (size * .26).clamp(8.0, 18.0)),
                 child: Text(
                   translation,
                   textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: type(
-                    (size * .39).clamp(15, 28),
-                    height: 1.5,
+                    (size * .37).clamp(14.5, 24.0),
+                    weight: FontWeight.w500,
+                    height: 1.44,
                     color: colors.high
                         ? colors.ink
-                        : colors.ink.withValues(alpha: .80),
+                        : colors.ink.withValues(alpha: colors.dark ? .78 : .74),
                   ),
                 ),
               )
             : null;
+        Widget primaryWords = DefaultTextStyle(
+          style: style,
+          textAlign: TextAlign.center,
+          child: _TimedWords(
+            line: line,
+            studio: studio,
+            align: TextAlign.center,
+            spotlight: true,
+          ),
+        );
+        if (line.words.isEmpty && !reduced && line.time != null) {
+          primaryWords = _LineSheen(
+            clock: studio.lyricTimeline,
+            start: line.time!.inMilliseconds,
+            span: span.clamp(700, 7500),
+            child: primaryWords,
+          );
+        }
+        final dividerGap = (size * .34).clamp(12.0, 26.0);
+        final upcomingWidget = upcoming == null
+            ? null
+            : SpringTap(
+                key: ValueKey(('focus-next-line', index + 1)),
+                label: '跳转到下一句：${upcoming.text}',
+                hint: false,
+                hoverTint: false,
+                radius: 16,
+                onTap: upcoming.time == null
+                    ? null
+                    : () => studio.seekLyric(upcoming.time!),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        upcoming.text,
+                        textAlign: TextAlign.center,
+                        maxLines: compact ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: nextStyle,
+                      ),
+                      if (!compact &&
+                          nextTranslation != null &&
+                          nextTranslation.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          nextTranslation,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(
+                            (nextSize * .62).clamp(12.0, 16.5),
+                            color: colors.high
+                                ? colors.muted
+                                : colors.ink.withValues(
+                                    alpha: colors.dark ? .34 : .32,
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
         final phrase = SingleChildScrollView(
           key: ValueKey(('focus-line', index)),
           primary: false,
+          clipBehavior: reduced ? Clip.hardEdge : Clip.none,
+          padding: reduced
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           physics: const ClampingScrollPhysics(),
           child: Semantics(
             liveRegion: true,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DefaultTextStyle(
-                  style: style,
-                  textAlign: TextAlign.center,
-                  child: _TimedWords(
-                    line: line,
-                    studio: studio,
-                    align: TextAlign.center,
-                    spotlight: true,
-                  ),
-                ),
+                primaryWords,
                 AnimatedSize(
                   duration: motionTime(context, 235),
                   curve: cleanEase,
@@ -526,52 +1179,116 @@ class _FocusLyrics extends StatelessWidget {
                           builder: (_, t, child) => Opacity(
                             opacity: t,
                             child: Transform.translate(
-                              offset: Offset(0, (1 - t) * size * .28),
+                              offset: Offset(0, (1 - t) * size * .22),
                               child: child,
                             ),
                           ),
                         ),
                 ),
+                if (upcomingWidget != null) ...[
+                  SizedBox(height: dividerGap),
+                  // Slender luminous editorial divider separating the active
+                  // line from the upcoming companion line.
+                  if (reduced)
+                    Container(
+                      width: 64,
+                      height: 1.5,
+                      color: colors.rule,
+                    )
+                  else
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: duration,
+                      curve: const Interval(.14, .92, curve: Curves.easeOutCubic),
+                      builder: (_, t, _) => Transform.scale(
+                        scaleX: .35 + .65 * t,
+                        child: Container(
+                          width: wide ? 92 : 68,
+                          height: 2,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            gradient: LinearGradient(
+                              colors: [
+                                clear,
+                                colors.accent.withValues(
+                                  alpha: (colors.dark ? .62 : .48) *
+                                      (.25 + .65 * t),
+                                ),
+                                clear,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  SizedBox(height: dividerGap * .85),
+                  if (reduced)
+                    upcomingWidget
+                  else
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: duration,
+                      curve: const Interval(.22, 1, curve: Curves.easeOutCubic),
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: .45,
+                          sigmaY: .45,
+                          tileMode: TileMode.decal,
+                        ),
+                        child: upcomingWidget,
+                      ),
+                      builder: (_, t, child) => FadeTransition(
+                        opacity: AlwaysStoppedAnimation<double>(t),
+                        child: Transform.translate(
+                          offset: Offset(0, (1 - t) * nextSize * .48),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),
         );
-        if (reduced) return Center(child: phrase);
-        return Center(
-          child: AnimatedSwitcher(
-            duration: duration,
-            reverseDuration: Duration(
-              milliseconds: math.min(230, duration.inMilliseconds ~/ 2),
-            ),
-            transitionBuilder: (entry, animation) =>
-                _turnPhrase(entry, animation, ideal),
-            layoutBuilder: (current, previous) {
-              // Preserve element identity as the line moves into the outgoing
-              // slot. Rapid seeks should never stack up a pile of past lines.
-              Widget slot(Widget item, bool old) => ExcludeSemantics(
-                key: item.key,
-                excluding: old,
-                child: IgnorePointer(ignoring: old, child: item),
+        final stage = reduced
+            ? Center(child: phrase)
+            : Center(
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  reverseDuration: Duration(
+                    milliseconds: math.min(260, duration.inMilliseconds ~/ 2),
+                  ),
+                  transitionBuilder: (entry, animation) =>
+                      _turnPhrase(entry, animation, ideal),
+                  layoutBuilder: (current, previous) {
+                    // Preserve element identity as the line moves into the outgoing
+                    // slot. Rapid seeks should never stack up a pile of past lines.
+                    Widget slot(Widget item, bool old) => ExcludeSemantics(
+                      key: item.key,
+                      excluding: old,
+                      child: IgnorePointer(ignoring: old, child: item),
+                    );
+                    return Stack(
+                      alignment: Alignment.center,
+                      clipBehavior: Clip.none,
+                      children: [
+                        if (previous.isNotEmpty) slot(previous.last, true),
+                        if (current != null) slot(current, false),
+                      ],
+                    );
+                  },
+                  child: phrase,
+                ),
               );
-              return Stack(
-                alignment: Alignment.center,
-                clipBehavior: Clip.none,
-                children: [
-                  if (previous.isNotEmpty) slot(previous.last, true),
-                  if (current != null) slot(current, false),
-                ],
-              );
-            },
-            child: phrase,
-          ),
-        );
+        return stage;
       },
     );
   }
 }
 
-/// A short upward exit clears the baseline before the incoming words settle
-/// into focus. On interruption DualTransitionBuilder retraces the active arc.
+/// A fluid upward exit clears the baseline while the incoming pair ascends
+/// from the companion slot into radiant focus. On interruption
+/// DualTransitionBuilder retraces the active arc cleanly.
 Widget _turnPhrase(Widget phrase, Animation<double> animation, double size) {
   Widget turn(Animation<double> clock, Widget? child, bool entering) =>
       AnimatedBuilder(
@@ -582,17 +1299,17 @@ Widget _turnPhrase(Widget phrase, Animation<double> animation, double size) {
           final distance = entering
               ? 1 -
                     const Interval(
-                      .12,
+                      .08,
                       1,
-                      curve: Cubic(.22, .58, .22, 1),
+                      curve: Cubic(.19, .68, .20, 1),
                     ).transform(t)
               : Curves.easeOutSine.transform(t);
           final opacity = entering
-              ? const Interval(0, .48, curve: Curves.easeOutCubic).transform(t)
-              : 1 - const Interval(0, .94, curve: stateEase).transform(t);
+              ? const Interval(0, .52, curve: Curves.easeOutCubic).transform(t)
+              : 1 - const Interval(0, .92, curve: stateEase).transform(t);
           final amount = entering ? distance : -distance;
-          final zoom = 1 - distance * (entering ? .062 : .044);
-          final sigma = distance * (entering ? 4.2 : 5.0);
+          final zoom = 1 - distance * (entering ? .075 : .052);
+          final sigma = distance * (entering ? 4.8 : 5.4);
           return Opacity(
             opacity: opacity,
             child: Transform(
@@ -601,15 +1318,19 @@ Widget _turnPhrase(Widget phrase, Animation<double> animation, double size) {
                 ..setEntry(3, 2, .001)
                 ..translateByDouble(
                   0,
-                  amount * size * (entering ? .86 : 1.07),
+                  amount * size * (entering ? .88 : 1.04),
                   0,
                   1,
                 )
-                ..rotateX(-.21 * amount)
+                ..rotateX(-.18 * amount)
                 ..scaleByDouble(zoom, zoom, 1, 1),
               child: ImageFiltered(
-                enabled: sigma > .1,
-                imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                enabled: sigma > .12,
+                imageFilter: ImageFilter.blur(
+                  sigmaX: sigma,
+                  sigmaY: sigma,
+                  tileMode: TileMode.decal,
+                ),
                 child: child,
               ),
             ),

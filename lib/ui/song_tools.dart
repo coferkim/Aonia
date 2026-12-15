@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../features/service.dart';
 import '../studio/audio_fx.dart';
 import '../studio/backend.dart';
+import '../studio/cloud_upload.dart';
 import '../studio/controller.dart';
 import '../studio/song_download.dart';
 import '../studio/stream_options.dart';
@@ -73,6 +74,14 @@ Future<void> songTools(
             CupertinoIcons.sparkles,
             () => Navigator.pop(context, 'enrich_local'),
             key: const ValueKey('tool-enrich-local'),
+            compact: true,
+          ),
+        if (track.isLocal && studio.localLibrary != null)
+          MenuLine(
+            '上传到云盘',
+            CupertinoIcons.cloud_upload,
+            () => Navigator.pop(context, 'upload_cloud'),
+            key: const ValueKey('tool-upload-cloud'),
             compact: true,
           ),
         if (playbackOptions) ...[
@@ -170,6 +179,14 @@ Future<void> songTools(
         studio.notifyUser('正在匹配封面与歌词…');
         final matched = await studio.enrichLocalTrack(track, force: true);
         studio.notifyUser(matched ? '已更新歌曲封面与歌词' : '未匹配到更多歌曲信息');
+      case 'upload_cloud':
+        if (await studio.viewer == null) {
+          studio.notifyUser('请先登录网易云后再上传到云盘');
+          return;
+        }
+        studio.notifyUser('正在上传《${track.title}》到音乐云盘…');
+        await uploadLocalTrackToCloud(studio, track);
+        studio.notifyUser('已上传《${track.title}》到音乐云盘');
       case 'fx':
         await pickAudioFx(context, studio, anchor);
       case 'quality':

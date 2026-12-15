@@ -3,8 +3,11 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'appearance.dart';
 import 'design.dart';
 import 'design_mode.dart';
+
+export 'design.dart' show BrandInCaption;
 
 const windowChannel = MethodChannel('aonia/window');
 
@@ -33,16 +36,6 @@ class WindowBrand extends StatelessWidget {
       ],
     ],
   );
-}
-
-class BrandInCaption extends InheritedWidget {
-  const BrandInCaption({super.key, required this.shown, required super.child});
-  final bool shown;
-  static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<BrandInCaption>()?.shown ??
-      false;
-  @override
-  bool updateShouldNotify(BrandInCaption oldWidget) => shown != oldWidget.shown;
 }
 
 class _ScrimSignal extends ChangeNotifier {
@@ -294,93 +287,114 @@ class _WindowChromeState extends State<WindowChrome>
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final look = AppearanceScope.of(context);
+    final wallpaper = fullscreen ? null : look?.activeAppBackground;
+    final blur = look?.appBackgroundBlur ?? 0.0;
+    final column = Column(
+      children: [
+        AnimatedBuilder(
+          animation: widget.scrim?._caption ?? kAlwaysDismissedAnimation,
+          builder: (context, caption) {
+            final reveal = widget.scrim?._caption.value;
+            final reserved = available && (!fullscreen || reveal != null);
+            final fraction = reveal ?? (fullscreen ? 0.0 : 1.0);
+            return IgnorePointer(
+              ignoring: fullscreen || fraction < 1,
+              child: ClipRect(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: reserved ? 1 : 0,
+                  child: Opacity(
+                    key: const ValueKey('window-caption-reveal'),
+                    opacity: fraction,
+                    child: SizedBox(height: windowCaptionHeight, child: caption),
+                  ),
+                ),
+              ),
+            );
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => windowChannel.invokeMethod('drag'),
+                      onDoubleTap: () =>
+                          windowChannel.invokeMethod('maximize'),
+                      child: const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: 17),
+                          child: WindowBrand(compact: true),
+                        ),
+                      ),
+                    ),
+                  ),
+                  for (final tool in [
+                    ('最小化', CupertinoIcons.minus, 'minimize'),
+                    (
+                      maximized ? '还原' : '最大化',
+                      maximized
+                          ? CupertinoIcons.square_on_square
+                          : CupertinoIcons.square,
+                      'maximize',
+                    ),
+                    ('关闭到托盘', CupertinoIcons.xmark, 'close'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: RoundTool(
+                        hint: false,
+                        label: tool.$1,
+                        icon: tool.$2,
+                        iconSize: 14,
+                        size: 34,
+                        onTap: () => windowChannel.invokeMethod(tool.$3),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+              if (widget.scrim case final scrim?)
+                IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey('window-caption-scrim'),
+                    painter: _WindowScrimPaint(scrim),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          key: const ValueKey('window-content'),
+          child: BrandInCaption(shown: available, child: widget.child),
+        ),
+      ],
+    );
+    if (wallpaper != null && !colors.high) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: AppWallpaperBackdrop(
+                image: wallpaper,
+                blur: blur,
+                colors: colors,
+              ),
+            ),
+          ),
+          column,
+        ],
+      );
+    }
     return AnimatedContainer(
       duration: motionTime(context, 260),
       decoration: BoxDecoration(gradient: colors.background),
-      child: Column(
-        children: [
-          AnimatedBuilder(
-            animation: widget.scrim?._caption ?? kAlwaysDismissedAnimation,
-            builder: (context, caption) {
-              final reveal = widget.scrim?._caption.value;
-              final reserved = available && (!fullscreen || reveal != null);
-              final fraction = reveal ?? (fullscreen ? 0.0 : 1.0);
-              return IgnorePointer(
-                ignoring: fullscreen || fraction < 1,
-                child: ClipRect(
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    heightFactor: reserved ? 1 : 0,
-                    child: Opacity(
-                      key: const ValueKey('window-caption-reveal'),
-                      opacity: fraction,
-                      child: SizedBox(height: 36, child: caption),
-                    ),
-                  ),
-                ),
-              );
-            },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onPanStart: (_) => windowChannel.invokeMethod('drag'),
-                        onDoubleTap: () =>
-                            windowChannel.invokeMethod('maximize'),
-                        child: const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: EdgeInsets.only(left: 17),
-                            child: WindowBrand(compact: true),
-                          ),
-                        ),
-                      ),
-                    ),
-                    for (final tool in [
-                      ('最小化', CupertinoIcons.minus, 'minimize'),
-                      (
-                        maximized ? '还原' : '最大化',
-                        maximized
-                            ? CupertinoIcons.square_on_square
-                            : CupertinoIcons.square,
-                        'maximize',
-                      ),
-                      ('关闭到托盘', CupertinoIcons.xmark, 'close'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: RoundTool(
-                          hint: false,
-                          label: tool.$1,
-                          icon: tool.$2,
-                          iconSize: 14,
-                          size: 34,
-                          onTap: () => windowChannel.invokeMethod(tool.$3),
-                        ),
-                      ),
-                    const SizedBox(width: 8),
-                  ],
-                ),
-                if (widget.scrim case final scrim?)
-                  IgnorePointer(
-                    child: CustomPaint(
-                      key: const ValueKey('window-caption-scrim'),
-                      painter: _WindowScrimPaint(scrim),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(
-            key: const ValueKey('window-content'),
-            child: BrandInCaption(shown: available, child: widget.child),
-          ),
-        ],
-      ),
+      child: column,
     );
   }
 }

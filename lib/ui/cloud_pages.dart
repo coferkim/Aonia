@@ -470,6 +470,9 @@ class _PlaylistShelf extends StatelessWidget {
   final StudioController studio;
   final bool charts;
   final ValueChanged<SocialPlaylist>? onOpen;
+
+  static final _chartsCache = Expando<List<SocialPlaylist>>('charts-cache');
+
   @override
   Widget build(BuildContext context) {
     final api = SocialApi(studio.backend.runFeature);
@@ -479,6 +482,12 @@ class _PlaylistShelf extends StatelessWidget {
         bottom: onOpen == null
             ? detailClearance(studio.current != null)
             : dockClearance(studio.current != null),
+        initialItems: charts ? _chartsCache[studio.backend] : null,
+        onLoaded: charts
+            ? (items) {
+                if (items.isNotEmpty) _chartsCache[studio.backend] = items;
+              }
+            : null,
         read: () => charts ? api.charts() : api.recommendations(),
         empty: charts ? '暂无排行榜' : '暂无推荐歌单',
         tile: (list, index) => Builder(
@@ -488,7 +497,11 @@ class _PlaylistShelf extends StatelessWidget {
             image: list.cover,
             trackCount: list.count,
             wrapArtwork: onOpen != null
-                ? null
+                ? (_, art) => PlaylistAnchor(
+                    id: list.id,
+                    radius: 18,
+                    child: art,
+                  )
                 : (_, art) => PlaylistRouteArt(
                     tag: ('shelf', index, list.id),
                     child: art,

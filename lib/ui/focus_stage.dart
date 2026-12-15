@@ -120,6 +120,106 @@ class _StageCredit extends StatelessWidget {
   }
 }
 
+class _StageFloatingDock extends StatelessWidget {
+  const _StageFloatingDock({
+    required this.studio,
+    required this.track,
+    required this.compact,
+    required this.narrow,
+  });
+
+  final StudioController studio;
+  final StudioTrack track;
+  final bool compact;
+  final bool narrow;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final info = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CoverSwipe.forStudio(
+          studio,
+          child: RecordArt(
+            track,
+            backend: studio.backend,
+            online: true,
+            size: compact ? 36 : 40,
+            radius: 10,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                track.title,
+                style: type(15, color: colors.ink, weight: FontWeight.w600),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                track.credit,
+                style: type(12, color: colors.muted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    final progress = PlayerProgress(
+      studio: studio,
+      compact: true,
+      controlKey: 'full-progress',
+      key: ValueKey(track.id),
+    );
+    final transport = TransportControls(
+      studio: studio,
+      fullscreen: true,
+      compact: true,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final showInfo = !narrow && box.maxWidth >= 380;
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 780),
+            child: LiquidSurface.player(
+              key: const ValueKey('theatre-glass'),
+              radius: 38,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  showInfo ? 18 : 12,
+                  compact ? 7 : 10,
+                  10,
+                  compact ? 7 : 10,
+                ),
+                child: Row(
+                  children: [
+                    if (showInfo) ...[
+                      Flexible(flex: 4, fit: FlexFit.tight, child: info),
+                      const SizedBox(width: 14),
+                    ],
+                    Expanded(flex: 5, child: progress),
+                    const SizedBox(width: 8),
+                    transport,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _FocusStage extends StatelessWidget {
   const _FocusStage({
     super.key,
@@ -145,57 +245,9 @@ class _FocusStage extends StatelessWidget {
     final colors = palette(context);
     return LayoutBuilder(
       builder: (context, bounds) {
-        final compact = bounds.maxHeight < 455;
+        final compact = bounds.maxHeight < 460;
         final narrow = bounds.maxWidth < 655;
         final inset = narrow ? 14.0 : 28.0;
-        final info = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CoverSwipe.forStudio(
-              studio,
-              child: RecordArt(
-                track,
-                backend: studio.backend,
-                online: true,
-                size: 40,
-                radius: 10,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    style: type(15, color: colors.ink, weight: FontWeight.w600),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    track.credit,
-                    style: type(12, color: colors.muted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
-        final transport = TransportControls(
-          studio: studio,
-          fullscreen: true,
-          compact: true,
-        );
-        final progress = PlayerProgress(
-          studio: studio,
-          compact: true,
-          controlKey: 'full-progress',
-          key: ValueKey(track.id),
-        );
         final immersive = scene.isDynamic;
         return Stack(
           fit: StackFit.expand,
@@ -208,18 +260,18 @@ class _FocusStage extends StatelessWidget {
                   ? EdgeInsets.only(right: panelInset)
                   : EdgeInsets.fromLTRB(
                       narrow ? 20 : (bounds.maxWidth - panelInset) * .115,
-                      compact ? 62 : 94,
+                      compact ? 62 : 90,
                       narrow
                           ? 20
                           : (bounds.maxWidth - panelInset) * .115 + panelInset,
-                      compact ? 75 : (narrow ? 163 : 123),
+                      compact ? 74 : 110,
                     ),
               child: AnimatedScale(
                 key: const ValueKey('theatre-playback-scale'),
                 scale: studio.playing || quiet(context) || colors.high
                     ? 1
                     : .965,
-                duration: motionTime(context, studio.playing ? 165 : 145),
+                duration: motionTime(context, studio.playing ? 380 : 340),
                 curve: Curves.easeOutCubic,
                 child: softSwap(
                   context,
@@ -246,165 +298,23 @@ class _FocusStage extends StatelessWidget {
               right: inset,
               child: _chrome(context, heading),
             ),
-            if (immersive)
-              Positioned(
-                bottom: bounds.maxHeight < 460 ? 5 : 20,
-                left: 12,
-                right: 12,
-                child: _chrome(
-                  context,
-                  _TheatreRail(
-                    progress: progress,
-                    transport: transport,
-                    studio: studio,
-                  ),
-                ),
-              )
-            else
-              Positioned(
-                left: inset,
-                right: math.max(inset, 68),
-                bottom: compact ? 6 : (narrow ? 18 : 30),
-                child: _chrome(
-                  context,
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 780),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (narrow && !compact) ...[
-                            info,
-                            const SizedBox(height: 18),
-                          ],
-                          LiquidSurface.player(
-                            radius: 38,
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                narrow ? 8 : 18,
-                                compact ? 4 : 10,
-                                10,
-                                compact ? 4 : 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  if (!narrow) ...[
-                                    Flexible(
-                                      flex: 4,
-                                      fit: FlexFit.tight,
-                                      child: info,
-                                    ),
-                                    const SizedBox(width: 14),
-                                  ],
-                                  Expanded(flex: 5, child: progress),
-                                  const SizedBox(width: 8),
-                                  transport,
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+            Positioned(
+              left: narrow ? 12 : 84,
+              right: narrow ? 64 : 84,
+              bottom: compact ? 6 : 24,
+              child: _chrome(
+                context,
+                _StageFloatingDock(
+                  studio: studio,
+                  track: track,
+                  compact: compact,
+                  narrow: narrow,
                 ),
               ),
+            ),
           ],
         );
       },
-    );
-  }
-}
-
-class _TheatreRail extends StatelessWidget {
-  const _TheatreRail({
-    required this.progress,
-    required this.transport,
-    required this.studio,
-  });
-  final Widget progress, transport;
-  final StudioController studio;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = palette(context);
-    final low = MediaQuery.sizeOf(context).height < 460;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 50),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 396),
-          child: LayoutBuilder(
-            builder: (context, space) {
-              final compact = space.maxWidth < 280;
-              final padding = compact ? 5.0 : 10.0;
-              Widget clock(bool elapsed) => Expanded(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 12),
-                  child: ValueListenableBuilder(
-                    valueListenable: studio.timeline,
-                    builder: (_, stamp, _) => FittedBox(
-                      alignment: elapsed
-                          ? Alignment.centerLeft
-                          : Alignment.centerRight,
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        clockText(elapsed ? stamp.position : stamp.total),
-                        key: ValueKey(
-                          elapsed ? 'theatre-position' : 'theatre-length',
-                        ),
-                        style:
-                            type(
-                              13,
-                              weight: FontWeight.w500,
-                              color: c.high
-                                  ? c.ink
-                                  : c.ink.withValues(alpha: .8),
-                            ).copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-              return LiquidSurface.player(
-                key: const ValueKey('theatre-glass'),
-                radius: low ? 23 : 28,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    padding,
-                    low ? 1 : 7,
-                    padding,
-                    low ? 1 : 5,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          if (!compact) clock(true),
-                          if (compact) const Spacer(),
-                          SizedBox(
-                            height: low ? 38 : 44,
-                            width: math.min(space.maxWidth - padding * 2, 144),
-                            child: transport,
-                          ),
-                          if (compact) const Spacer(),
-                          if (!compact) clock(false),
-                        ],
-                      ),
-                      progress,
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
     );
   }
 }

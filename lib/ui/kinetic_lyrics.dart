@@ -36,37 +36,20 @@ class _KineticLyrics extends StatelessWidget {
                 right: w < 580 ? 14 : w * .125,
                 top: tiny ? 50 : 60,
                 bottom: bottom + (translation == null ? (tiny ? 4 : 20) : 44),
-                child: AmbientMotion(
-                  enabled: studio.playing && !calm,
-                  period: const Duration(seconds: 10),
-                  builder: (_, phase) => AnimatedBuilder(
-                    animation: phase,
-                    child: _Dialogue(
-                      studio: studio,
-                      lines: lines,
-                      index: index,
-                      calm: calm,
-                      phase: phase,
-                      intro: intro,
-                    ),
-                    builder: (_, child) {
-                      final a = phase.value * math.pi * 2;
-                      return Transform.translate(
-                        offset: calm
-                            ? Offset.zero
-                            : Offset(
-                                math.sin(a) * math.min(18.0, w * .019),
-                                math.sin(2 * a + .42) *
-                                    math.min(13.0, h * .017),
-                              ),
-                        child: Transform.rotate(
-                          angle: calm
-                              ? 0
-                              : math.sin(a) * (w < 580 ? .014 : .021),
-                          child: child,
-                        ),
-                      );
-                    },
+                child: _DialogueCamera(
+                  playing: studio.playing,
+                  calm: calm,
+                  intro: intro,
+                  index: index,
+                  stageWidth: w,
+                  stageHeight: h,
+                  builder: (phase) => _Dialogue(
+                    studio: studio,
+                    lines: lines,
+                    index: index,
+                    calm: calm,
+                    phase: phase,
+                    intro: intro,
                   ),
                 ),
               )
@@ -136,7 +119,14 @@ class _FlyingLineState extends State<_FlyingLine>
   _OrbitStop get stop => route.stops[goal];
   late bool playing;
   late final Ticker _ticker = createTicker(_onTick);
+  late final AnimationController _idleBlend = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+    reverseDuration: const Duration(milliseconds: 420),
+  );
   final _frameTick = ValueNotifier<int>(0);
+  double _phaseOrigin = 0;
+  double _lastPhase = 0;
   Duration _lastFrame = Duration.zero;
   double _dist = 0, _distVel = 0;
   double _panX = 0, _panXVel = 0;
@@ -146,6 +136,54 @@ class _FlyingLineState extends State<_FlyingLine>
   bool _reanchoredBySeek = false;
   Size _stageSize = const Size(1280, 720);
   bool _hasStageSize = false;
+  final _glowAlpha = <int, ValueNotifier<double>>{};
+  static final _blurFilters = <int, ImageFilter>{};
+
+  static ImageFilter _cachedBlur(double sigma) {
+    final bucket = (sigma / .32).round().clamp(1, 16);
+    return _blurFilters.putIfAbsent(bucket, () {
+      final s = bucket * .32;
+      return ImageFilter.blur(sigmaX: s, sigmaY: s, tileMode: TileMode.decal);
+    });
+  }
+
+  double _glowValueFor(int stopIndex) {
+    final depth = stopIndex - distance;
+    final enter = Curves.easeInOutSine.transform(
+      ((1.12 - depth) / .73).clamp(0.0, 1.0),
+    );
+    final leave = Curves.easeInOutSine.transform(
+      ((depth + _OrbitFrame.fadeEnd) / .16).clamp(0.0, 1.0),
+    );
+    return enter * leave;
+  }
+
+  ValueNotifier<double> _glowNotifierFor(int stopIndex) => _glowAlpha
+      .putIfAbsent(stopIndex, () => ValueNotifier<double>(_glowValueFor(stopIndex)));
+
+  void _syncGlowNotifiers() {
+    for (final entry in _glowAlpha.entries) {
+      final next = _glowValueFor(entry.key);
+      final cur = entry.value.value;
+      if ((next == 0.0 && cur != 0.0) ||
+          (next == 1.0 && cur != 1.0) ||
+          (next - cur).abs() >= .004) {
+        entry.value.value = next;
+      }
+    }
+  }
+
+  void _pruneGlowNotifiers() {
+    final minKeep = math.max(0, goal - 2);
+    final maxKeep = goal + 4;
+    final stale = [
+      for (final key in _glowAlpha.keys)
+        if (key < minKeep || key > maxKeep) key,
+    ];
+    for (final key in stale) {
+      _glowAlpha.remove(key)?.dispose();
+    }
+  }
 
   double get distance => _dist;
 
@@ -221,6 +259,41 @@ class _FlyingLineState extends State<_FlyingLine>
     return stop.gazeSweep * (-.55 + 1.55 * p);
   }
 
+  void _syncIdleSway({bool snapZero = false}) {
+    if (snapZero || widget.calm) {
+      _idleBlend.stop();
+      _idleBlend.value = 0;
+      _phaseOrigin = _lastPhase;
+      return;
+    }
+    final shouldIdle = !playing && !_ticker.isActive && widget.studio.current != null;
+    if (shouldIdle) {
+      if (_idleBlend.value == 0 && _idleBlend.status != AnimationStatus.forward) {
+        _phaseOrigin = _lastPhase;
+      }
+      if (_idleBlend.status != AnimationStatus.forward && _idleBlend.value < 1) {
+        _idleBlend.forward();
+      }
+    } else if (_idleBlend.value > 0 &&
+        _idleBlend.status != AnimationStatus.reverse) {
+      _idleBlend.reverse();
+    }
+  }
+
+  ({double x, double y, double yaw}) _idleSway(double phaseValue) {
+    _lastPhase = phaseValue;
+    final raw = _idleBlend.value;
+    if (raw <= 0 || widget.calm) return (x: 0, y: 0, yaw: 0);
+    final b = const Interval(.22, 1.0, curve: Curves.easeInOutSine).transform(raw);
+    if (b <= 0) return (x: 0, y: 0, yaw: 0);
+    final a = (phaseValue - _phaseOrigin) * math.pi * 2;
+    return (
+      x: b * (.018 * math.sin(a * 2) + .007 * math.sin(a * 3)),
+      y: b * (.010 * math.sin(a * 2 + .8)),
+      yaw: b * (.016 * math.sin(a * 2)),
+    );
+  }
+
   void _reanchor(int nowMs) {
     _ticker.stop();
     _lastFrame = Duration.zero;
@@ -231,12 +304,16 @@ class _FlyingLineState extends State<_FlyingLine>
     _gaze = _gazeTargetFor(nowMs);
     _distVel = _panXVel = _panYVel = _gazeVel = 0;
     _lastPosMs = nowMs;
+    _syncGlowNotifiers();
+    _syncIdleSway(snapZero: true);
+    _syncIdleSway();
   }
 
   void _ensureTicking() {
     if (widget.calm || _ticker.isActive) return;
     _lastFrame = Duration.zero;
     _ticker.start();
+    _syncIdleSway();
   }
 
   bool _needsMotion(int nowMs) {
@@ -354,7 +431,9 @@ class _FlyingLineState extends State<_FlyingLine>
       _gaze = gazeGoal;
       _distVel = _panXVel = _panYVel = _gazeVel = 0;
       _ticker.stop();
+      _syncIdleSway();
     }
+    _syncGlowNotifiers();
     _frameTick.value++;
   }
 
@@ -392,13 +471,16 @@ class _FlyingLineState extends State<_FlyingLine>
         oldWidget.calm == widget.calm) {
       if (wasPlaying && !playing) {
         _ticker.stop();
-      } else if (!wasPlaying && playing && _needsMotion(nowMs)) {
-        _ensureTicking();
+        _syncIdleSway();
+      } else if (!wasPlaying && playing) {
+        _syncIdleSway();
+        if (_needsMotion(nowMs)) _ensureTicking();
       }
       return;
     }
     final previousGoal = goal;
     goal = next;
+    _pruneGlowNotifiers();
     final wasSeek = _reanchoredBySeek;
     _reanchoredBySeek = false;
     final jumped =
@@ -423,7 +505,12 @@ class _FlyingLineState extends State<_FlyingLine>
   void dispose() {
     widget.studio.lyricTimeline.removeListener(_onClock);
     _ticker.dispose();
+    _idleBlend.dispose();
     _frameTick.dispose();
+    for (final notifier in _glowAlpha.values) {
+      notifier.dispose();
+    }
+    _glowAlpha.clear();
     super.dispose();
   }
 
@@ -517,27 +604,21 @@ class _FlyingLineState extends State<_FlyingLine>
           if (glow && !cue && !widget.intro) {
             // Keep the emissive layer attached to the same world-space plane,
             // independently of which sentence currently owns the word clock.
+            // Driving Opacity from a per-stop ValueNotifier avoids invalidating
+            // distant or settled RepaintBoundary caches every frame.
+            final glowNotifier = _glowNotifierFor(route.stopFor[i]);
             text = Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: AnimatedBuilder(
-                    animation: _frameTick,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: glowNotifier,
                     child: _OrbitLight(row.text, font),
-                    builder: (context, child) {
-                      final depth = route.stopFor[i] - distance;
-                      final enter = Curves.easeInOutSine.transform(
-                        ((1.12 - depth) / .73).clamp(0.0, 1.0),
-                      );
-                      final leave = Curves.easeInOutSine.transform(
-                        ((depth + _OrbitFrame.fadeEnd) / .16).clamp(0.0, 1.0),
-                      );
-                      return Opacity(
-                        key: ValueKey(('orbit-glow', i)),
-                        opacity: enter * leave,
-                        child: child,
-                      );
-                    },
+                    builder: (context, opacity, child) => Opacity(
+                      key: ValueKey(('orbit-glow', i)),
+                      opacity: opacity,
+                      child: child,
+                    ),
                   ),
                 ),
                 text,
@@ -863,27 +944,19 @@ class _FlyingLineState extends State<_FlyingLine>
               );
             }
             if (glow && !widget.intro) {
+              final glowNotifier = _glowNotifierFor(route.stopFor[last]);
               body = Stack(
                 clipBehavior: Clip.none,
                 children: [
                   Positioned.fill(
-                    child: AnimatedBuilder(
-                      animation: _frameTick,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: glowNotifier,
                       child: layoutBody(emissive: true),
-                      builder: (context, child) {
-                        final depth = route.stopFor[last] - distance;
-                        final enter = Curves.easeInOutSine.transform(
-                          ((1.12 - depth) / .73).clamp(0.0, 1.0),
-                        );
-                        final leave = Curves.easeInOutSine.transform(
-                          ((depth + _OrbitFrame.fadeEnd) / .16).clamp(0.0, 1.0),
-                        );
-                        return Opacity(
-                          key: ValueKey(('orbit-glow', last)),
-                          opacity: enter * leave,
-                          child: child,
-                        );
-                      },
+                      builder: (context, opacity, child) => Opacity(
+                        key: ValueKey(('orbit-glow', last)),
+                        opacity: opacity,
+                        child: child,
+                      ),
                     ),
                   ),
                   body,
@@ -896,6 +969,26 @@ class _FlyingLineState extends State<_FlyingLine>
             );
           }
 
+          final boxWidget = SizedBox.fromSize(
+            key: ValueKey(('orbit-box', last)),
+            size: stopBox,
+            child: single
+                ? styledSingle()
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: cue ? 30 : 48,
+                        child: row(first, split),
+                      ),
+                      const Spacer(flex: 4),
+                      Expanded(
+                        flex: cue ? 66 : 48,
+                        child: row(split, last + 1),
+                      ),
+                    ],
+                  ),
+          );
           return SizedBox(
             width: math.min(size.width, stopBox.width),
             height: math.min(size.height, stopBox.height),
@@ -904,28 +997,13 @@ class _FlyingLineState extends State<_FlyingLine>
               maxWidth: stopBox.width,
               minHeight: stopBox.height,
               maxHeight: stopBox.height,
-              child: RepaintBoundary(
-                child: SizedBox.fromSize(
-                  key: ValueKey(('orbit-box', last)),
-                  size: stopBox,
-                  child: single
-                      ? styledSingle()
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              flex: cue ? 30 : 48,
-                              child: row(first, split),
-                            ),
-                            const Spacer(flex: 4),
-                            Expanded(
-                              flex: cue ? 66 : 48,
-                              child: row(split, last + 1),
-                            ),
-                          ],
-                        ),
-                ),
-              ),
+              // Only wrap inactive/distant planes in an outer RepaintBoundary;
+              // the active plane keeps separate boundaries on static _OrbitLight
+              // and live _TimedWords so 60fps word highlights never invalidate
+              // a giant 4000px offscreen texture every frame.
+              child: position == goal
+                  ? boxWidget
+                  : RepaintBoundary(child: boxWidget),
             ),
           );
         }
@@ -943,67 +1021,117 @@ class _FlyingLineState extends State<_FlyingLine>
         final captions = {for (int i = last; i >= first; i--) i: caption(i)};
         return IgnorePointer(
           child: AmbientMotion(
-            enabled: widget.studio.playing,
+            enabled: !widget.calm,
             period: const Duration(seconds: 26),
-            builder: (_, phase) => AnimatedBuilder(
-              animation: Listenable.merge([_frameTick, phase]),
-              builder: (_, _) {
-                final frame = _OrbitFrame(
-                  route,
-                  size,
-                  distance,
-                  phase.value * math.pi * 2,
-                  panX: _panX,
-                  panY: _panY,
-                  gaze: _gaze,
-                );
-                final planes = <Widget>[];
-                for (final entry in captions.entries) {
-                  final i = entry.key;
-                  final line = route.stops[i].last;
-                  final (matrix, alpha) = frame.plane(i);
-                  if (alpha < .005) continue;
-                  final depth = i - distance;
-                  final sigma =
-                      ((depth - .14) * 1.14).clamp(0.0, 3.2) *
-                      (w / 1240).clamp(.42, 1.6);
-                  planes.add(
-                    Transform(
-                      key: ValueKey(('orbit-plane', line)),
-                      alignment: Alignment.center,
-                      transform: matrix,
-                      child: Opacity(
-                        opacity: alpha,
-                        child: !blur
-                            ? entry.value
-                            : ImageFiltered(
-                                key: ValueKey(('orbit-blur', line)),
-                                enabled: sigma > .055,
-                                imageFilter: ImageFilter.blur(
-                                  sigmaX: sigma,
-                                  sigmaY: sigma,
-                                ),
-                                child: entry.value,
-                              ),
-                      ),
-                    ),
-                  );
-                }
-                return Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Positioned.fill(
+            builder: (_, phase) {
+              final idleActive = !playing && widget.studio.current != null;
+              final planeListenable = idleActive
+                  ? Listenable.merge([_frameTick, _idleBlend, phase])
+                  : Listenable.merge([_frameTick, _idleBlend]);
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  // Keep the 3D starfield and floating point clouds in their
+                  // own RepaintBoundary driven directly by CustomPainter.repaint
+                  // so ambient phase ticks keep background motion alive even
+                  // while paused without rebuilding lyric plane widgets during
+                  // active playback.
+                  Positioned.fill(
+                    child: RepaintBoundary(
                       child: CustomPaint(
                         key: const ValueKey('orbit-mesh'),
-                        painter: _OrbitMesh(frame, c.dark, c.lyricInk),
+                        painter: _OrbitMesh(
+                          dark: c.dark,
+                          tint: c.lyricInk,
+                          repaint: Listenable.merge([
+                            _frameTick,
+                            _idleBlend,
+                            phase,
+                          ]),
+                          frameBuilder: (paintSize) {
+                            final sway = _idleSway(phase.value);
+                            return _OrbitFrame(
+                              route,
+                              paintSize,
+                              distance,
+                              phase.value * math.pi * 2,
+                              panX: _panX + sway.x,
+                              panY: _panY + sway.y,
+                              gaze: _gaze + sway.yaw,
+                            );
+                          },
+                        ),
                         willChange: true,
                       ),
                     ),
-                    ...planes,
-                  ],
-                );
-              },
-            ),
+                  ),
+                  Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: planeListenable,
+                      builder: (_, _) {
+                        final sway = _idleSway(phase.value);
+                        final frame = _OrbitFrame(
+                          route,
+                          size,
+                          distance,
+                          0,
+                          panX: _panX + sway.x,
+                          panY: _panY + sway.y,
+                          gaze: _gaze + sway.yaw,
+                        );
+                        final planes = <Widget>[];
+                        for (final entry in captions.entries) {
+                          final i = entry.key;
+                          final line = route.stops[i].last;
+                          final (matrix, alpha) = frame.plane(i);
+                          if (alpha < .005) continue;
+                          final depth = i - distance;
+                          final sigma =
+                              ((depth - .14) * 1.14).clamp(0.0, 3.2) *
+                              (w / 1240).clamp(.42, 1.6);
+                          final blurActive = sigma > .055;
+                          final clampedAlpha = alpha >= .995 ? 1.0 : alpha;
+                          Widget planeContent = !blur
+                              ? entry.value
+                              : ImageFiltered(
+                                  key: ValueKey(('orbit-blur', line)),
+                                  enabled: blurActive,
+                                  imageFilter: blurActive
+                                      ? _cachedBlur(sigma)
+                                      : _cachedBlur(.32),
+                                  child: entry.value,
+                                );
+                          // Cache blurred distant planes inside a RepaintBoundary
+                          // so Skia reuses the blurred GPU texture across frames
+                          // instead of running 2-pass Gaussian blur 60x/sec.
+                          if (blur && blurActive && i != goal) {
+                            planeContent = RepaintBoundary(
+                              key: ValueKey(('orbit-blur-cache', line)),
+                              child: planeContent,
+                            );
+                          }
+                          planes.add(
+                            Transform(
+                              key: ValueKey(('orbit-plane', line)),
+                              alignment: Alignment.center,
+                              transform: matrix,
+                              child: Opacity(
+                                opacity: clampedAlpha,
+                                child: planeContent,
+                              ),
+                            ),
+                          );
+                        }
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: planes,
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         );
       },
@@ -1074,25 +1202,40 @@ class _GlyphEcho extends StatelessWidget {
   final TextStyle style;
   final Widget child;
   static final _letter = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final _latinWord = RegExp(r"[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*");
 
   @override
   Widget build(BuildContext context) {
     final seed = _phraseSeed(line);
+    // On English/Latin-dominant lines, echo the complete timed word instead of
+    // popping only its initial letter; keep single-grapheme echoes for CJK and
+    // mixed-script phrases so characters burst cleanly per syllable.
+    final wholeWordEcho = _cjkRatioOf(line.text) < .25;
     final candidates = <({int offset, String glyph, int onset})>[];
     var offset = 0;
     for (final word in line.words) {
       if (!line.text.startsWith(word.text, offset)) return child;
       // Several code points (or even multiple words) can share one onset.
-      // Keep a single complete grapheme at its original UTF-16 position.
+      // Keep a single complete grapheme (or full English word) at its original
+      // UTF-16 position.
       if ((candidates.isEmpty || candidates.last.onset != word.startMs) &&
           (endMs == null || endMs! - word.startMs >= 140)) {
-        var at = offset;
-        for (final glyph in word.text.characters) {
-          if (_letter.hasMatch(glyph)) {
-            candidates.add((offset: at, glyph: glyph, onset: word.startMs));
-            break;
+        final latin = wholeWordEcho ? _latinWord.firstMatch(word.text) : null;
+        if (latin != null) {
+          candidates.add((
+            offset: offset + latin.start,
+            glyph: latin[0]!,
+            onset: word.startMs,
+          ));
+        } else {
+          var at = offset;
+          for (final glyph in word.text.characters) {
+            if (_letter.hasMatch(glyph)) {
+              candidates.add((offset: at, glyph: glyph, onset: word.startMs));
+              break;
+            }
+            at += glyph.length;
           }
-          at += glyph.length;
         }
       }
       offset += word.text.length;
@@ -1117,10 +1260,19 @@ class _GlyphEcho extends StatelessWidget {
         ),
       );
       if (boxes.isEmpty) continue;
-      final rect = boxes.first.toRect();
+      var rect = boxes.first.toRect();
+      for (var b = 1; b < boxes.length; b++) {
+        rect = rect.expandToInclude(boxes[b].toRect());
+      }
+      final spanFactor = (height / math.max(height, rect.width * .65)).clamp(
+        .48,
+        1.0,
+      );
       final twist =
           ((seed + j).isOdd ? -1 : 1) *
-          (.134 + ((seed >> 5) + 37 * j) % 91 * .0028);
+          (.134 + ((seed >> 5) + 37 * j) % 91 * .0028) *
+          spanFactor;
+      final driftSpan = math.min(rect.width, height * 1.45);
       final lift = .49 + ((seed >> 2) + j * 11) % 14 / 100;
       final lifetime = 690 + (seed + 73 * j) % 170;
       echoes.add(
@@ -1147,7 +1299,7 @@ class _GlyphEcho extends StatelessWidget {
                     );
                 return Transform.translate(
                   offset: Offset(
-                    rect.width * twist * rise * .53,
+                    driftSpan * twist * rise * .53,
                     -height * lift * rise,
                   ),
                   child: Transform.rotate(
@@ -1318,6 +1470,189 @@ class _LineSheen extends StatelessWidget {
   }
 }
 
+bool _chatMessageRight(int i) => i % 5 == 1 || i % 5 == 2 || i % 5 == 4;
+
+/// Smoothly dollies and zooms the dialogue camera partway toward the active
+/// lyric bubble so the currently playing line fills a noticeably larger area
+/// of the screen—without heavy 3D skew or hiding surrounding conversation
+/// context. Keeps gentle ambient breathing alive even when paused.
+class _DialogueCamera extends StatefulWidget {
+  const _DialogueCamera({
+    required this.playing,
+    required this.calm,
+    required this.intro,
+    required this.index,
+    required this.stageWidth,
+    required this.stageHeight,
+    required this.builder,
+  });
+  final bool playing, calm, intro;
+  final int index;
+  final double stageWidth, stageHeight;
+  final Widget Function(ValueListenable<double> phase) builder;
+
+  @override
+  State<_DialogueCamera> createState() => _DialogueCameraState();
+}
+
+class _DialogueCameraState extends State<_DialogueCamera>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker(_onTick);
+  final _tick = ValueNotifier<int>(0);
+  Duration _last = Duration.zero;
+  double _x = 0, _vx = 0;
+  double _y = 0, _vy = 0;
+  double _scale = 1, _vScale = 0;
+
+  ({double x, double y, double scale}) _target() {
+    if (widget.calm || widget.intro) {
+      return (x: 0, y: 0, scale: 1);
+    }
+    final right = _chatMessageRight(widget.index);
+    final dir = right ? -1.0 : 1.0;
+    final narrow = widget.stageWidth < 580;
+    // Push in cleanly (scale ~1.16x desktop / ~1.09x mobile) and glide the
+    // lens toward the active speaker so the sung lyric occupies a clearly
+    // larger portion of the screen while keeping older bubbles visible.
+    final shiftX = narrow
+        ? math.min(26.0, widget.stageWidth * .068)
+        : math.min(130.0, widget.stageWidth * .102);
+    final liftY = narrow
+        ? math.min(34.0, widget.stageHeight * .055)
+        : math.min(58.0, widget.stageHeight * .085);
+    final cadence = (widget.index.isOdd ? 1.0 : -1.0) * (narrow ? 3.0 : 5.0);
+    return (
+      x: dir * shiftX,
+      y: -liftY + cadence,
+      scale: narrow ? 1.095 : 1.16,
+    );
+  }
+
+  void _snap() {
+    _ticker.stop();
+    _last = Duration.zero;
+    final t = _target();
+    _x = t.x;
+    _y = t.y;
+    _scale = t.scale;
+    _vx = _vy = _vScale = 0;
+  }
+
+  void _ensureTicking() {
+    if (widget.calm || _ticker.isActive) return;
+    _last = Duration.zero;
+    _ticker.start();
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = ((elapsed - _last).inMicroseconds / 1e6).clamp(0.0, .25);
+    _last = elapsed;
+    if (dt <= 0) return;
+    final t = _target();
+    const omega = 4.2;
+    final (nx, nvx) = _FlyingLineState._stepSpring(_x, _vx, t.x, omega, dt);
+    final (ny, nvy) = _FlyingLineState._stepSpring(_y, _vy, t.y, omega, dt);
+    final (ns, nvs) = _FlyingLineState._stepSpring(
+      _scale,
+      _vScale,
+      t.scale,
+      omega,
+      dt,
+    );
+    _x = nx;
+    _vx = nvx;
+    _y = ny;
+    _vy = nvy;
+    _scale = ns;
+    _vScale = nvs;
+    final settled =
+        (_x - t.x).abs() <= .2 &&
+        _vx.abs() <= 1.0 &&
+        (_y - t.y).abs() <= .2 &&
+        _vy.abs() <= 1.0 &&
+        (_scale - t.scale).abs() <= 5e-4 &&
+        _vScale.abs() <= 2e-3;
+    if (settled) {
+      _x = t.x;
+      _y = t.y;
+      _scale = t.scale;
+      _vx = _vy = _vScale = 0;
+      _ticker.stop();
+    }
+    _tick.value++;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _snap();
+  }
+
+  @override
+  void didUpdateWidget(_DialogueCamera oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.calm ||
+        oldWidget.calm ||
+        (widget.index - oldWidget.index).abs() > 2) {
+      _snap();
+      return;
+    }
+    if (widget.index != oldWidget.index || widget.intro != oldWidget.intro) {
+      // Gentle forward-zoom impulse on arrival so each new line pulls focus
+      // cleanly without tilting or skewing the conversation.
+      _vScale += .12;
+      _vy -= 22;
+      _ensureTicking();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _tick.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.stageWidth, h = widget.stageHeight;
+    final calm = widget.calm;
+    return AmbientMotion(
+      enabled: !calm,
+      period: const Duration(seconds: 10),
+      builder: (_, phase) {
+        final dialogue = widget.builder(phase);
+        return AnimatedBuilder(
+          animation: Listenable.merge([phase, _tick]),
+          child: dialogue,
+          builder: (_, child) {
+            if (calm) {
+              return KeyedSubtree(
+                key: const ValueKey('chat-camera'),
+                child: child!,
+              );
+            }
+            final a = phase.value * math.pi * 2;
+            final ax = math.sin(a) * math.min(10.0, w * .011);
+            final ay = math.sin(2 * a + .42) * math.min(8.0, h * .010);
+            final aTilt = math.sin(a) * (w < 580 ? .0045 : .007);
+            final matrix = Matrix4.identity()
+              ..translateByDouble(_x + ax, _y + ay, 0, 1)
+              ..rotateZ(aTilt)
+              ..scaleByDouble(_scale, _scale, 1, 1);
+            return Transform(
+              key: const ValueKey('chat-camera'),
+              alignment: Alignment.center,
+              transform: matrix,
+              child: child,
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
 class _Dialogue extends StatefulWidget {
   const _Dialogue({
     required this.phase,
@@ -1405,7 +1740,7 @@ class _DialogueState extends State<_Dialogue> {
             : const Duration(milliseconds: 485);
         Widget message(int i) {
           final age = index - i;
-          final right = i % 5 == 1 || i % 5 == 2 || i % 5 == 4;
+          final right = _chatMessageRight(i);
           final active = age == 0;
           final row = lines[i];
           final ink = right ? const Color(0xff151821) : white;
@@ -1508,7 +1843,7 @@ class _DialogueState extends State<_Dialogue> {
                       ? 0
                       : active || pending || colors.high
                       ? 1
-                      : (.99 - age * .053).clamp(.60, 1),
+                      : (.82 - (age - 1) * .085).clamp(.45, .82),
                   child: GestureDetector(
                     onTap: () => studio.seekLyric(row.time!),
                     behavior: HitTestBehavior.opaque,

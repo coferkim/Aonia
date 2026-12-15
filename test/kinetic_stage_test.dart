@@ -167,10 +167,12 @@ void main() {
     expect(find.text('遥远星球'), findsNothing);
     await backend.output.pause();
     await tester.pump();
-    final frozen = gradient();
+    final paused = gradient();
     await tester.pump(const Duration(seconds: 1));
-    expect(gradient(), frozen);
+    // Ambient motion stays gently alive when paused while lyric progress waits.
+    expect(gradient(), isNot(paused));
     expect(hint, findsOneWidget);
+    expect(find.text('遥远星球'), findsNothing);
     at(2040);
     await tester.pumpAndSettle();
     expect(message(1), findsOneWidget);
@@ -709,11 +711,18 @@ void main() {
     await tester.pump();
     final frozen = projection();
     await tester.pump(const Duration(seconds: 2));
-    expect(projection().storage, orderedEquals(frozen.storage));
+    // Forward lyric depth stays locked on pause while gentle idle camera sway
+    // keeps the scene subtly alive without advancing to the next line.
+    final idling = projection();
+    expect(idling[15], closeTo(frozen[15], .015));
+    expect(
+      (idling[12] / idling[15] - frozen[12] / frozen[15]).abs() +
+          (idling[13] / idling[15] - frozen[13] / frozen[15]).abs(),
+      greaterThan(.5),
+    );
     await backend.output.resume();
     await tester.pump();
-    expect(projection().storage, orderedEquals(frozen.storage));
-    await tester.pump(const Duration(milliseconds: 140));
+    await tester.pump(const Duration(milliseconds: 180));
     expect(projection()[15], lessThan(frozen[15]));
     await tester.pumpWidget(const SizedBox());
   });
@@ -883,7 +892,14 @@ void main() {
     await tester.pump();
     final stopped = projected();
     await tester.pump(const Duration(seconds: 1));
-    expect(projected().storage, orderedEquals(stopped.storage));
+    // Forward lyric depth stays parked on pause while gentle idle sway lives.
+    final idling = projected();
+    expect(idling[15], closeTo(stopped[15], .015));
+    expect(
+      (idling[12] / idling[15] - stopped[12] / stopped[15]).abs() +
+          (idling[13] / idling[15] - stopped[13] / stopped[15]).abs(),
+      greaterThan(.5),
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1185,7 +1201,105 @@ void main() {
   );
 
   testWidgets(
-    'desktop scrollbar provides an always-visible grabbable thumb for mouse dragging',
+    'orbit echoes whole English words instead of only initial letters',
+    (tester) async {
+      setupStudio();
+      final rows = List.generate(12, (i) {
+        final t = i * 2400;
+        return LyricLine(
+          Duration(milliseconds: t),
+          "Sometimes don't know",
+          words: [
+            LyricWord('Sometimes ', t + 100, 320),
+            LyricWord("don't ", t + 420, 260),
+            LyricWord('know', t + 680, 320),
+          ],
+        );
+      });
+      await tester.pumpWidget(view(LyricDensity.orbit, rows: rows));
+      var checked = false;
+      for (var i = 0; i < rows.length; i++) {
+        final t = i * 2400;
+        at(t + 160);
+        await tester.pump();
+        if (find.byKey(ValueKey(('orbit-echo', i))).evaluate().isEmpty) {
+          continue;
+        }
+        // Advance through word onsets so echoes spawn for full words.
+        final spawned = <String>{};
+        for (final delta in [180, 500, 760]) {
+          at(t + delta);
+          await tester.pump();
+          for (final text in tester.widgetList<Text>(
+            find.descendant(
+              of: find.byKey(ValueKey(('orbit-echo', i))),
+              matching: find.byType(Text),
+            ),
+          )) {
+            if (text.data != null) spawned.add(text.data!);
+          }
+        }
+        expect(spawned, isNotEmpty);
+        expect(
+          spawned.any((w) => w == 'Sometimes' || w == "don't" || w == 'know'),
+          isTrue,
+        );
+        expect(spawned.contains('S'), isFalse);
+        expect(spawned.contains('d'), isFalse);
+        expect(spawned.contains('k'), isFalse);
+        checked = true;
+        break;
+      }
+      expect(checked, isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'dialogue gently shifts camera toward active speaker while keeping context',
+    (tester) async {
+      setupStudio();
+      await tester.binding.setSurfaceSize(const Size(1280, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      await tester.pumpWidget(view(LyricDensity.chat));
+      await tester.pump();
+
+      Matrix4 cameraMatrix() => tester
+          .widget<Transform>(find.byKey(const ValueKey('chat-camera')))
+          .transform;
+
+      // Line 0 is on the left speaker side -> camera zooms in cleanly and
+      // shifts clearly right (+X) with zero heavy 3D skew.
+      at(0);
+      await tester.pump();
+      final leftM = cameraMatrix();
+      expect(leftM.storage[12], greaterThan(80));
+      expect(leftM.storage[0], greaterThan(1.12));
+      expect(leftM.storage[8], 0);
+
+      // Line 1 is on the right speaker side -> camera glides smoothly left (-X)
+      // while keeping line 0 still mounted and visible in the conversation.
+      at(2000);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      final midX = cameraMatrix().storage[12];
+      expect(midX, lessThan(leftM.storage[12]));
+      for (var step = 0; step < 26; step++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final rightM = cameraMatrix();
+      expect(rightM.storage[12], lessThan(-80));
+      expect(leftM.storage[12] - rightM.storage[12], greaterThan(200));
+      expect(rightM.storage[8], 0);
+      expect(message(0), findsOneWidget);
+      expect(message(1), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'desktop scrollbar stays slim at rest, animates smoothly on edge hover, and drags cleanly',
     (tester) async {
       final controller = ScrollController();
       addTearDown(controller.dispose);
@@ -1205,23 +1319,49 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final scrollbar = tester.widget<RawScrollbar>(
-        find.bySubtype<RawScrollbar>(),
-      );
-      expect(scrollbar.thumbVisibility, isTrue);
-      expect(scrollbar.thickness, greaterThanOrEqualTo(8));
-      expect(controller.offset, 0);
 
-      final gesture = await tester.startGesture(
-        const Offset(791, 40),
-        kind: PointerDeviceKind.mouse,
-      );
+      ScrollbarPainter painter() {
+        final cp = tester.widget<CustomPaint>(
+          find
+              .descendant(
+                of: find.bySubtype<RawScrollbar>(),
+                matching: find.byType(CustomPaint),
+              )
+              .first,
+        );
+        return cp.foregroundPainter! as ScrollbarPainter;
+      }
+
+      // Trackless & slim at rest so it blends cleanly into the surface.
+      expect(painter().thickness, closeTo(4.5, .05));
+      expect(painter().trackColor.a, 0);
+
+      // Hovering over page content away from the right edge does NOT expand it.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(400, 200));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(painter().thickness, closeTo(4.5, .05));
+
+      // Moving into the right-edge scrollbar strip smoothly animates expansion.
+      await mouse.moveTo(const Offset(791, 40));
       await tester.pump();
-      await gesture.moveBy(const Offset(0, 180));
+      await tester.pump(const Duration(milliseconds: 80));
+      final midThickness = painter().thickness;
+      expect(midThickness, greaterThan(4.6));
+      expect(midThickness, lessThan(9.4));
+      await tester.pumpAndSettle();
+      expect(painter().thickness, closeTo(9.5, .1));
+      expect(painter().trackColor.a, 0);
+
+      // Mouse dragging scrolls smoothly and cleanly.
+      await mouse.down(const Offset(791, 40));
       await tester.pump();
-      await gesture.up();
+      await mouse.moveBy(const Offset(0, 180));
+      await tester.pump();
+      await mouse.up();
       await tester.pumpAndSettle();
       expect(controller.offset, greaterThan(400));
+      await mouse.removePointer();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );

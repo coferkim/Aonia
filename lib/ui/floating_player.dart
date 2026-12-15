@@ -367,12 +367,12 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
           StudioTint.values
               .where((tint) => tint.name == next.tint)
               .firstOrNull ??
-          StudioTint.rose;
+          StudioTint.graphite;
       look.finish =
           GlassFinish.values
               .where((finish) => finish.name == next.finish)
               .firstOrNull ??
-          GlassFinish.balanced;
+          GlassFinish.airy;
     }
     final observe = widget.onLinePresented;
     if (observe != null &&
