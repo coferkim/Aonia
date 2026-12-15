@@ -630,7 +630,12 @@ class _PreviewBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        LyricArtwork(slot: slot, fallback: base),
+        LyricArtwork(
+          slot: slot,
+          blurScale: .22,
+          syncedDefaultFallback: base,
+          fallback: base,
+        ),
         ColoredBox(
           color: colors.first.withValues(
             alpha: mode == LyricScene.orbit ? .49 : .27,

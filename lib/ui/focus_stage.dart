@@ -31,34 +31,48 @@ class _StageBackdropState extends State<_StageBackdrop> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: image,
-    builder: (context, snapshot) => AlbumBackdrop(
-      art: widget.track.art,
-      path:
-          image != null &&
-              snapshot.connectionState == ConnectionState.done &&
-              snapshot.data?.scheme == 'file'
-          ? snapshot.data!.toFilePath()
-          : null,
-      focus: widget.focusMode,
-      illustrated: widget.background != null,
-      artwork: widget.background != null
-          ? LyricArtwork(
-              slot: widget.background,
-              fallback: RecordArt(
-                widget.track,
-                backend: widget.studio.backend,
-                online: true,
-                size: 1180,
-                placeholder: const SizedBox.expand(),
-                radius: 0,
-              ),
-            )
-          : null,
-      playing: widget.studio.playing,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final look = AppearanceScope.of(context);
+    final slot = widget.background;
+    final syncingApp =
+        slot != null &&
+        look != null &&
+        look.canSyncLyricWithAppBackground &&
+        look.isLyricSyncingAppBackground(slot);
+    final showIllustrated =
+        slot != null &&
+        (!syncingApp ||
+            (look.appBackgroundMode == AppBackgroundMode.custom &&
+                look.appBackground != null));
+    return FutureBuilder(
+      future: image,
+      builder: (context, snapshot) => AlbumBackdrop(
+        art: widget.track.art,
+        path:
+            image != null &&
+                snapshot.connectionState == ConnectionState.done &&
+                snapshot.data?.scheme == 'file'
+            ? snapshot.data!.toFilePath()
+            : null,
+        focus: widget.focusMode,
+        illustrated: showIllustrated,
+        artwork: showIllustrated
+            ? LyricArtwork(
+                slot: slot,
+                fallback: RecordArt(
+                  widget.track,
+                  backend: widget.studio.backend,
+                  online: true,
+                  size: 1180,
+                  placeholder: const SizedBox.expand(),
+                  radius: 0,
+                ),
+              )
+            : null,
+        playing: widget.studio.playing,
+      ),
+    );
+  }
 }
 
 class _StageCredit extends StatelessWidget {
@@ -136,6 +150,10 @@ class _StageFloatingDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final mobile =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    final slim = mobile || compact;
     final info = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -145,7 +163,7 @@ class _StageFloatingDock extends StatelessWidget {
             track,
             backend: studio.backend,
             online: true,
-            size: compact ? 36 : 40,
+            size: compact ? 34 : 40,
             radius: 10,
           ),
         ),
@@ -183,36 +201,99 @@ class _StageFloatingDock extends StatelessWidget {
       studio: studio,
       fullscreen: true,
       compact: true,
+      slim: slim,
     );
     return LayoutBuilder(
       builder: (context, box) {
-        final showInfo = !narrow && box.maxWidth >= 380;
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 780),
-            child: LiquidSurface.player(
-              key: const ValueKey('theatre-glass'),
-              radius: 38,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  showInfo ? 18 : 12,
-                  compact ? 7 : 10,
-                  10,
-                  compact ? 7 : 10,
+        final showInfo = !slim && !narrow && box.maxWidth >= 460;
+        final radius = slim ? 24.0 : 38.0;
+        final corners = BorderRadius.circular(radius);
+        final maxWidth = slim ? (narrow ? 340.0 : 410.0) : 780.0;
+        final content = Padding(
+          padding: EdgeInsets.fromLTRB(
+            showInfo ? 18 : (slim ? 12 : 14),
+            slim ? 6 : 10,
+            slim ? 8 : 10,
+            slim ? 6 : 10,
+          ),
+          child: Row(
+            children: [
+              if (showInfo) ...[
+                Flexible(flex: 4, fit: FlexFit.tight, child: info),
+                const SizedBox(width: 14),
+              ],
+              Expanded(flex: 5, child: progress),
+              SizedBox(width: slim ? 6 : 8),
+              transport,
+            ],
+          ),
+        );
+        final Widget shell = colors.high
+            ? DecoratedBox(
+                key: const ValueKey('theatre-glass'),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: corners,
+                  border: Border.all(color: colors.ink, width: 1.5),
                 ),
-                child: Row(
-                  children: [
-                    if (showInfo) ...[
-                      Flexible(flex: 4, fit: FlexFit.tight, child: info),
-                      const SizedBox(width: 14),
-                    ],
-                    Expanded(flex: 5, child: progress),
-                    const SizedBox(width: 8),
-                    transport,
+                child: content,
+              )
+            : DecoratedBox(
+                key: const ValueKey('theatre-glass'),
+                decoration: BoxDecoration(
+                  borderRadius: corners,
+                  boxShadow: [
+                    BoxShadow(
+                      color: (colors.dark
+                              ? const Color(0xff020308)
+                              : const Color(0xff1b2538))
+                          .withValues(alpha: colors.dark ? .26 : .10),
+                      blurRadius: slim ? 14 : 22,
+                      offset: const Offset(0, 6),
+                      spreadRadius: -4,
+                    ),
                   ],
                 ),
-              ),
-            ),
+                child: ClipRRect(
+                  borderRadius: corners,
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: 16,
+                      sigmaY: 16,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: corners,
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: colors.dark
+                              ? [
+                                  colors.surface.withValues(alpha: .28),
+                                  colors.paper.withValues(alpha: .18),
+                                ]
+                              : [
+                                  white.withValues(alpha: .46),
+                                  colors.surface.withValues(alpha: .32),
+                                ],
+                        ),
+                        border: Border.all(
+                          color: white.withValues(
+                            alpha: colors.dark ? .20 : .58,
+                          ),
+                          width: .85,
+                        ),
+                      ),
+                      child: content,
+                    ),
+                  ),
+                ),
+              );
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: shell,
           ),
         );
       },
@@ -247,6 +328,9 @@ class _FocusStage extends StatelessWidget {
       builder: (context, bounds) {
         final compact = bounds.maxHeight < 460;
         final narrow = bounds.maxWidth < 655;
+        final mobile =
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
         final inset = narrow ? 14.0 : 28.0;
         final immersive = scene.isDynamic;
         return Stack(
@@ -260,11 +344,11 @@ class _FocusStage extends StatelessWidget {
                   ? EdgeInsets.only(right: panelInset)
                   : EdgeInsets.fromLTRB(
                       narrow ? 20 : (bounds.maxWidth - panelInset) * .115,
-                      compact ? 62 : 90,
+                      compact ? 58 : 90,
                       narrow
                           ? 20
                           : (bounds.maxWidth - panelInset) * .115 + panelInset,
-                      compact ? 74 : 110,
+                      compact ? 60 : (mobile ? 84 : 110),
                     ),
               child: AnimatedScale(
                 key: const ValueKey('theatre-playback-scale'),
@@ -300,8 +384,8 @@ class _FocusStage extends StatelessWidget {
             ),
             Positioned(
               left: narrow ? 12 : 84,
-              right: narrow ? 64 : 84,
-              bottom: compact ? 6 : 24,
+              right: narrow ? (mobile ? 60 : 64) : 84,
+              bottom: compact ? 8 : (mobile ? 14 : 24),
               child: _chrome(
                 context,
                 _StageFloatingDock(

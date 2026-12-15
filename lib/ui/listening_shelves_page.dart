@@ -820,12 +820,14 @@ class _FmCardFanState extends State<_FmCardFan>
         final wide = available >= 520;
         final cardWidth = wide
             ? math.min(292.0, available - 24.0).clamp(210.0, 292.0)
-            : (available * 0.74).clamp(210.0, 286.0);
+            : (available * 0.72).clamp(210.0, 282.0);
         final maxSpread = math.max(0.0, (available - cardWidth * 0.96) / 2);
-        final targetSpread = math.min(cardWidth * 0.78, maxSpread);
+        final targetSpread = math.min(
+          cardWidth * (wide ? 0.78 : 0.34),
+          maxSpread,
+        );
         final restSpread = targetSpread * 0.42;
-        const baseTiltRad =
-            0.125; // ~7.2 deg: bottom tilts inward toward center
+        final baseTiltRad = wide ? 0.125 : 0.075;
 
         return AnimatedBuilder(
           animation: _spread,
@@ -861,10 +863,9 @@ class _FmCardFanState extends State<_FmCardFan>
                   builder: (context, lift, child) {
                     final motion = quiet(context) ? 0.0 : lift;
                     final zoom = 1 + .05 * motion;
-                    final opacity = (0.72 + 0.21 * t + 0.07 * lift).clamp(
-                      0.0,
-                      1.0,
-                    );
+                    final opacity = hovered
+                        ? 1.0
+                        : (0.92 + 0.08 * t).clamp(0.0, 1.0);
                     return Transform(
                       transformHitTests: false,
                       alignment: Alignment.center,
@@ -902,6 +903,7 @@ class _FmCardFanState extends State<_FmCardFan>
                             isCenter: false,
                             hovered: hovered,
                             playing: false,
+                            showDetails: wide,
                             tag: tag,
                           ),
                         ),
@@ -982,6 +984,7 @@ class _FmTrackCard extends StatelessWidget {
     required this.hovered,
     required this.playing,
     required this.tag,
+    this.showDetails = true,
     this.onPlay,
     this.onRefresh,
   });
@@ -989,7 +992,7 @@ class _FmTrackCard extends StatelessWidget {
   final StudioTrack song;
   final StudioController studio;
   final double width;
-  final bool isCenter, hovered, playing;
+  final bool isCenter, hovered, playing, showDetails;
   final String tag;
   final VoidCallback? onPlay, onRefresh;
 
@@ -997,28 +1000,35 @@ class _FmTrackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = palette(context);
     final artSize = (width - 34).clamp(140.0, 258.0);
+    // Keep the front and fanned FM cards completely opaque so back cards never
+    // bleed through text or artwork when stacked on narrow mobile screens.
+    final cardColor = isCenter
+        ? colors.surface
+        : Color.lerp(
+            colors.surface,
+            colors.paper,
+            hovered ? .08 : (colors.dark ? .26 : .18),
+          )!;
     return AnimatedContainer(
       duration: motionTime(context, 220),
       curve: cleanEase,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colors.surface.withValues(
-          alpha: isCenter ? .88 : (hovered ? .86 : .78),
-        ),
+        color: cardColor,
         borderRadius: BorderRadius.circular(30),
         border: Border.all(
           color: colors.line.withValues(
-            alpha: hovered ? .78 : (isCenter ? .58 : .46),
+            alpha: hovered ? .82 : (isCenter ? .68 : .52),
           ),
         ),
         boxShadow: [
           BoxShadow(
             color: colors.ink.withValues(
               alpha: isCenter
-                  ? (hovered ? .11 : .075)
+                  ? (hovered ? .12 : .085)
                   : (hovered ? .095 : .055),
             ),
-            blurRadius: hovered ? 28 : (isCenter ? 22 : 16),
+            blurRadius: hovered ? 28 : (isCenter ? 24 : 16),
             offset: Offset(0, hovered ? 10 : 6),
           ),
         ],
@@ -1039,88 +1049,99 @@ class _FmTrackCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 15),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: isCenter ? 2 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type(isCenter ? 21 : 19, weight: FontWeight.w700),
-                ),
-                if (isCenter)
-                  ArtistByline(song, studio, size: 14)
-                else
+          Visibility(
+            visible: showDetails,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    song.credit,
-                    maxLines: 1,
+                    song.title,
+                    maxLines: isCenter ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
-                    style: type(13.5, color: colors.muted),
+                    style: type(
+                      isCenter ? 20 : 18,
+                      weight: FontWeight.w700,
+                      height: 1.24,
+                    ),
                   ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.heart_fill,
-                      color: colors.accent.withValues(
-                        alpha: isCenter ? 1 : .78,
-                      ),
-                      size: 14,
+                  const SizedBox(height: 4),
+                  if (isCenter)
+                    ArtistByline(song, studio, size: 14)
+                  else
+                    Text(
+                      song.credit,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(13.5, color: colors.muted),
                     ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        tag,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(13, color: colors.muted),
-                      ),
-                    ),
-                    if (isCenter) ...[
-                      RoundTool(
-                        label: playing ? '暂停' : '播放',
-                        key: const ValueKey('fm-play'),
-                        icon: playing
-                            ? CupertinoIcons.pause_fill
-                            : CupertinoIcons.play_fill,
-                        fill: colors.ink,
-                        color: colors.surface,
-                        size: 36,
-                        iconSize: 17,
-                        onTap: onPlay,
-                      ),
-                      const SizedBox(width: 6),
-                      RoundTool(
-                        label: '换一批',
-                        key: const ValueKey('fm-refresh'),
-                        icon: CupertinoIcons.refresh,
-                        size: 36,
-                        iconSize: 17,
-                        onTap: onRefresh,
-                      ),
-                    ] else
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: colors.ink.withValues(
-                            alpha: hovered ? .12 : .06,
-                          ),
-                          shape: BoxShape.circle,
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(
+                        CupertinoIcons.heart_fill,
+                        color: colors.accent.withValues(
+                          alpha: isCenter ? 1 : .78,
                         ),
-                        child: Icon(
-                          CupertinoIcons.play_fill,
-                          size: 14,
-                          color: colors.ink.withValues(
-                            alpha: hovered ? .9 : .65,
-                          ),
+                        size: 14,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          tag,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(13, color: colors.muted),
                         ),
                       ),
-                  ],
-                ),
-              ],
+                      if (isCenter) ...[
+                        RoundTool(
+                          label: playing ? '暂停' : '播放',
+                          key: const ValueKey('fm-play'),
+                          icon: playing
+                              ? CupertinoIcons.pause_fill
+                              : CupertinoIcons.play_fill,
+                          fill: colors.ink,
+                          color: colors.surface,
+                          size: 36,
+                          iconSize: 17,
+                          onTap: onPlay,
+                        ),
+                        const SizedBox(width: 6),
+                        RoundTool(
+                          label: '换一批',
+                          key: const ValueKey('fm-refresh'),
+                          icon: CupertinoIcons.refresh,
+                          size: 36,
+                          iconSize: 17,
+                          onTap: onRefresh,
+                        ),
+                      ] else
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: colors.ink.withValues(
+                              alpha: hovered ? .12 : .06,
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            CupertinoIcons.play_fill,
+                            size: 14,
+                            color: colors.ink.withValues(
+                              alpha: hovered ? .9 : .65,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ],

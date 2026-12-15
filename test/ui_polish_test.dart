@@ -2127,7 +2127,7 @@ void main() {
   );
 
   testWidgets(
-    'defaults to Graphite tint, middle Liquid Glass finish, and spatial under 实验与开发',
+    'defaults to Graphite tint, balanced glass finish, and spatial under 实验与开发',
     (tester) async {
       final look = Appearance();
       addTearDown(look.dispose);
@@ -2136,9 +2136,9 @@ void main() {
         GlassFinish.values.map((f) => f.label).toList(),
         const ['通透', '均衡', '浓郁'],
       );
-      expect(look.finish, GlassFinish.airy);
-      expect(look.finish.index, 0);
-      expect(look.finish.liquid, isTrue);
+      expect(look.finish, GlassFinish.balanced);
+      expect(look.finish.index, 1);
+      expect(look.finish.liquid, isFalse);
       expect(LyricScene.focus.label, '双句');
 
       final studio = StudioController(TestStudio());

@@ -68,6 +68,23 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.4': [
+    (
+      CupertinoIcons.slider_horizontal_3,
+      '更轻巧的移动端全屏悬浮条',
+      '移动端全屏底部进度与控制条收窄为更克制的半透明毛玻璃胶囊，减少遮挡，把更多空间留给歌词与背景画面。',
+    ),
+    (
+      CupertinoIcons.photo_on_rectangle,
+      '星轨与对话同步软件背景',
+      '当软件背景不是「歌曲封面」时，星轨和对话主题现在可以直接开启「同步软件背景」，并继承自定义背景与模糊设置。',
+    ),
+    (
+      CupertinoIcons.cloud,
+      '个人主页直达云盘与界面修复',
+      '在个人主页快捷栏加入「云盘歌曲」入口；修复「个人心动」卡片透底串字问题，并将玻璃浓度默认调回「均衡」。',
+    ),
+  ],
   '1.7.3': [
     (
       CupertinoIcons.music_note_2,

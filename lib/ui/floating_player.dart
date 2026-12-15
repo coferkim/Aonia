@@ -372,7 +372,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
           GlassFinish.values
               .where((finish) => finish.name == next.finish)
               .firstOrNull ??
-          GlassFinish.airy;
+          GlassFinish.balanced;
     }
     final observe = widget.onLinePresented;
     if (observe != null &&

@@ -1031,21 +1031,22 @@ class TransportControls extends StatelessWidget {
     this.fullscreen = false,
     this.dock = false,
     this.previous = true,
+    this.slim = false,
   });
   final StudioController studio;
-  final bool compact, fullscreen, dock, previous;
+  final bool compact, fullscreen, dock, previous, slim;
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
     final size = fullscreen
-            ? (compact ? 44.0 : 48.0)
+            ? (slim ? 32.0 : (compact ? 44.0 : 48.0))
             : compact
             ? dock
                   ? 36.0
                   : 32.0
             : 44.0,
         icon = fullscreen
-            ? (compact ? 17.0 : 24.0)
+            ? (slim ? 14.5 : (compact ? 17.0 : 24.0))
             : compact
             ? 16.0
             : 21.0;
@@ -1055,6 +1056,8 @@ class TransportControls extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: fullscreen && !compact
             ? 12
+            : slim
+            ? 4
             : compact
             ? 6
             : 8,
@@ -1072,7 +1075,7 @@ class TransportControls extends StatelessWidget {
             key: dock ? const ValueKey('mini-play') : null,
             label: studio.playing ? '暂停播放' : '继续播放',
             size: size,
-            iconSize: icon + 3,
+            iconSize: icon + (slim ? 2 : 3),
             fill: fullscreen || dock ? colors.ink : null,
             color: fullscreen || dock ? colors.paper : null,
             icon: studio.playing

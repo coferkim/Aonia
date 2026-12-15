@@ -15,10 +15,12 @@ import 'cover_shelf.dart';
 import 'feature_account.dart';
 import 'feature_layout.dart';
 import 'listening_archive.dart';
+import 'listening_shelves_page.dart';
 import 'local_music_page.dart';
 import 'profile_card.dart';
 import 'photo_picker.dart';
 import 'playlist_page.dart';
+import 'room_destination.dart';
 import 'social_messages.dart';
 import 'social_post.dart';
 import 'social_compose.dart';
@@ -520,6 +522,32 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           );
         }
+        items.add(
+          _ProfileActionItem(
+            key: const ValueKey('profile-cloud-disk'),
+            label: '云盘歌曲',
+            icon: CupertinoIcons.cloud,
+            onTap: () => openSocial(
+              context,
+              FeatureFrame(
+                name: '我的音乐云盘',
+                player: widget.studio,
+                child: ListeningShelvesPage(
+                  destination: RoomDestination.cloud,
+                  studio: widget.studio,
+                  onPlaylist: (playlist) => openSocial(
+                    context,
+                    SocialPlaylistPage(
+                      studio: widget.studio,
+                      playlist: playlist,
+                    ),
+                  ),
+                  showHeading: false,
+                ),
+              ),
+            ),
+          ),
+        );
       } else if (viewer != null && viewer.id != user.id) {
         items.add(
           _ProfileActionItem(
@@ -646,7 +674,12 @@ class _ProfileActionBar extends StatelessWidget {
   const _ProfileActionBar({required this.items});
   final List<_ProfileActionItem> items;
 
-  Widget _cell(BuildContext context, _ProfileActionItem item, {bool expand = true}) {
+  Widget _cell(
+    BuildContext context,
+    _ProfileActionItem item, {
+    bool expand = true,
+    bool dense = false,
+  }) {
     final colors = palette(context);
     final ink = item.accent ? colors.accent : colors.ink;
     final iconInk = item.accent ? colors.accent : colors.muted;
@@ -657,18 +690,24 @@ class _ProfileActionBar extends StatelessWidget {
       hint: false,
       child: Center(
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: expand ? 6 : 14),
+          padding: EdgeInsets.symmetric(
+            horizontal: expand ? (dense ? 4 : 6) : 14,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: 5,
+            spacing: dense ? 4 : 5,
             children: [
-              Icon(item.icon, size: 15.5, color: iconInk),
+              Icon(item.icon, size: dense ? 14.5 : 15.5, color: iconInk),
               Flexible(
                 child: Text(
                   item.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: type(13, weight: FontWeight.w600, color: ink),
+                  style: type(
+                    dense ? 12.5 : 13,
+                    weight: FontWeight.w600,
+                    color: ink,
+                  ),
                 ),
               ),
             ],
@@ -699,6 +738,7 @@ class _ProfileActionBar extends StatelessWidget {
         ),
       );
     }
+    final dense = items.length >= 4;
     return Container(
       key: const ValueKey('profile-action-bar'),
       height: 44,
@@ -715,7 +755,7 @@ class _ProfileActionBar extends StatelessWidget {
                   color: colors.rule,
                 ),
               ),
-            _cell(context, items[i]),
+            _cell(context, items[i], dense: dense),
           ],
         ],
       ),

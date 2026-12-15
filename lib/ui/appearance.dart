@@ -130,7 +130,7 @@ class Appearance extends ChangeNotifier {
       directory ?? await studioSupportDirectory();
   Brightness? brightness;
   StudioTint tint = StudioTint.graphite;
-  GlassFinish finish = GlassFinish.airy;
+  GlassFinish finish = GlassFinish.balanced;
   int? rgb;
   double fontScale = 1;
   FullVinylStyle fullVinyl = FullVinylStyle.classic;
@@ -140,9 +140,32 @@ class Appearance extends ChangeNotifier {
   LyricScene lyricScene = LyricScene.classic;
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
+  bool orbitSyncAppBackground = false;
+  bool chatSyncAppBackground = false;
   AppBackgroundMode appBackgroundMode = AppBackgroundMode.none;
   bool _hasExplicitBackgroundMode = false;
   double appBackgroundBlur = 14.0;
+
+  bool get canSyncLyricWithAppBackground =>
+      appBackgroundMode != AppBackgroundMode.cover;
+
+  bool isLyricSyncingAppBackground(LyricArt slot) => switch (slot) {
+    LyricArt.orbitBackground => orbitSyncAppBackground,
+    LyricArt.chatBackground => chatSyncAppBackground,
+    _ => false,
+  };
+
+  void setLyricSyncAppBackground(LyricArt slot, bool value) {
+    if (slot == LyricArt.orbitBackground) {
+      if (orbitSyncAppBackground == value) return;
+      orbitSyncAppBackground = value;
+      save();
+    } else if (slot == LyricArt.chatBackground) {
+      if (chatSyncAppBackground == value) return;
+      chatSyncAppBackground = value;
+      save();
+    }
+  }
 
   void setAppBackgroundMode(AppBackgroundMode mode) {
     if (appBackgroundMode == mode && _hasExplicitBackgroundMode) return;
@@ -275,6 +298,15 @@ class Appearance extends ChangeNotifier {
         _lyricArt.remove(slot);
       } else {
         _lyricArt[slot] = provider;
+        if (slot == LyricArt.orbitBackground && orbitSyncAppBackground) {
+          orbitSyncAppBackground = false;
+          _revision++;
+          await _writeSettingsFile(_encodeSettings());
+        } else if (slot == LyricArt.chatBackground && chatSyncAppBackground) {
+          chatSyncAppBackground = false;
+          _revision++;
+          await _writeSettingsFile(_encodeSettings());
+        }
       }
       notifyListeners();
     });
@@ -489,7 +521,7 @@ class Appearance extends ChangeNotifier {
           GlassFinish.values
               .where((value) => value.name == data['finish'])
               .firstOrNull ??
-          GlassFinish.airy;
+          GlassFinish.balanced;
       rgb = data['rgb'] is int && data['rgb'] >= 0 && data['rgb'] <= 0xffffff
           ? data['rgb']
           : null;
@@ -516,6 +548,8 @@ class Appearance extends ChangeNotifier {
       orbitBlur = data['orbitBlur'] != false;
       orbitEcho = data['orbitEcho'] != false;
       orbitSweep = data['orbitSweep'] != false;
+      orbitSyncAppBackground = data['orbitSyncAppBackground'] == true;
+      chatSyncAppBackground = data['chatSyncAppBackground'] == true;
       appBackgroundBlur = data['appBackgroundBlur'] is num
           ? (data['appBackgroundBlur'] as num).toDouble().clamp(0.0, 36.0)
           : 14.0;
@@ -606,6 +640,8 @@ class Appearance extends ChangeNotifier {
     'orbitBlur': orbitBlur,
     'orbitEcho': orbitEcho,
     'orbitSweep': orbitSweep,
+    'orbitSyncAppBackground': orbitSyncAppBackground,
+    'chatSyncAppBackground': chatSyncAppBackground,
     'appBackgroundMode': appBackgroundMode.name,
     'appBackgroundBlur': appBackgroundBlur,
     'spatialPlaylists': spatialPlaylists,

@@ -245,7 +245,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
     final opening = widget.expansion;
     if (opening != null && !colors.high) {
       final glassFinish =
-          AppearanceScope.of(context)?.finish ?? GlassFinish.airy;
+          AppearanceScope.of(context)?.finish ?? GlassFinish.balanced;
       final isLiquid = glassFinish.liquid;
       final depth = glassFinish.densityOffset;
       final density = (widget.density + depth + (colors.dark ? .06 : 0)).clamp(

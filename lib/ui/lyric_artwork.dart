@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 
@@ -9,9 +11,17 @@ import 'photo_picker.dart';
 /// A slot is independent of the current track. Keep its decoded image through
 /// lyric ticks and theme edits. Fall back to the song art if its file is lost.
 class LyricArtwork extends StatefulWidget {
-  const LyricArtwork({super.key, required this.slot, required this.fallback});
+  const LyricArtwork({
+    super.key,
+    required this.slot,
+    required this.fallback,
+    this.syncedDefaultFallback,
+    this.blurScale = 1.0,
+  });
   final LyricArt? slot;
   final Widget fallback;
+  final Widget? syncedDefaultFallback;
+  final double blurScale;
 
   @override
   State<LyricArtwork> createState() => _LyricArtworkState();
@@ -20,12 +30,29 @@ class LyricArtwork extends StatefulWidget {
 class _LyricArtworkState extends State<LyricArtwork> {
   FileImage? requested, visible;
   bool initialized = false;
+  bool syncingAppBackground = false;
+  double syncBlur = 0.0;
 
   void updateImage() {
     final slot = widget.slot;
+    final look = AppearanceScope.of(context);
+    final syncing =
+        slot != null &&
+        look != null &&
+        look.canSyncLyricWithAppBackground &&
+        look.isLyricSyncingAppBackground(slot);
+    syncingAppBackground = syncing;
+    syncBlur =
+        syncing && look.appBackgroundMode == AppBackgroundMode.custom
+            ? (look.appBackgroundBlur * widget.blurScale).clamp(0.0, 36.0)
+            : 0.0;
     final source = slot == null
         ? null
-        : AppearanceScope.of(context)?.lyricArt(slot);
+        : syncing
+        ? (look.appBackgroundMode == AppBackgroundMode.custom
+              ? look.appBackground
+              : null)
+        : look?.lyricArt(slot);
     // A new chat bubble should paint its cached avatar on frame one, without
     // mounting the default avatar for a frame or starting a fallback request.
     if (!initialized) {
@@ -58,26 +85,49 @@ class _LyricArtworkState extends State<LyricArtwork> {
   @override
   void didUpdateWidget(LyricArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.slot != widget.slot) updateImage();
+    if (oldWidget.slot != widget.slot ||
+        oldWidget.blurScale != widget.blurScale) {
+      updateImage();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final source = visible;
+    final emptyFallback = syncingAppBackground
+        ? (widget.syncedDefaultFallback ?? widget.fallback)
+        : widget.fallback;
+    Widget content;
+    if (source == null) {
+      content = emptyFallback;
+    } else {
+      content = Image(
+        key: ObjectKey(source),
+        image: source,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        excludeFromSemantics: true,
+        errorBuilder: (context, _, _) => emptyFallback,
+      );
+      if (syncBlur > .1) {
+        content = ClipRect(
+          key: ValueKey((source, syncBlur.round())),
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: syncBlur,
+              sigmaY: syncBlur,
+              tileMode: TileMode.clamp,
+            ),
+            child: content,
+          ),
+        );
+      }
+    }
     return softSwap(
       context,
       millis: widget.slot?.avatar == true ? 160 : 330,
       expand: true,
-      child: source == null
-          ? widget.fallback
-          : Image(
-              key: ObjectKey(source),
-              image: source,
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              excludeFromSemantics: true,
-              errorBuilder: (context, _, _) => widget.fallback,
-            ),
+      child: content,
     );
   }
 }
@@ -259,8 +309,12 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
 
   Widget tile(LyricArt slot, String label, {required bool wide}) {
     final colors = palette(context);
-    final custom = AppearanceScope.of(context)!.lyricArt(slot) != null;
-    final action = custom ? '替换' : '添加';
+    final look = AppearanceScope.of(context)!;
+    final syncing =
+        look.canSyncLyricWithAppBackground &&
+        look.isLyricSyncingAppBackground(slot);
+    final custom = !syncing && look.lyricArt(slot) != null;
+    final action = syncing ? '自定义' : (custom ? '替换' : '添加');
     final preview = ClipRRect(
       borderRadius: BorderRadius.circular(slot.avatar ? 40 : 10),
       child: SizedBox(
@@ -268,6 +322,19 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
         height: 42,
         child: LyricArtwork(
           slot: slot,
+          blurScale: .22,
+          syncedDefaultFallback: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  colors.accent.withValues(alpha: colors.dark ? .46 : .28),
+                  colors.paper,
+                ],
+              ),
+            ),
+          ),
           fallback: ColoredBox(
             color: colors.ink.withValues(alpha: .07),
             child: Center(
@@ -360,11 +427,84 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
     );
   }
 
+  Widget _syncAppBackgroundToggle(LyricArt slot, Appearance look) {
+    final colors = palette(context);
+    final enabled = look.isLyricSyncingAppBackground(slot);
+    final sourceNote =
+        look.appBackgroundMode == AppBackgroundMode.custom &&
+                look.appBackground != null
+            ? '跟随自定义背景'
+            : '跟随默认主题渐变';
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: SpringTap(
+        key: ValueKey('lyric-sync-app-bg-${slot.name}'),
+        label: '同步软件背景',
+        selected: enabled,
+        onTap: busy == null
+            ? () => look.setLyricSyncAppBackground(slot, !enabled)
+            : null,
+        hint: false,
+        radius: 12,
+        child: AnimatedContainer(
+          height: 38,
+          duration: motionTime(context, 185),
+          curve: cleanEase,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: enabled
+                ? colors.accentWash
+                : colors.ink.withValues(alpha: .055),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: colors.high && enabled ? colors.ink : clear,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                enabled
+                    ? CupertinoIcons.checkmark_circle_fill
+                    : CupertinoIcons.circle,
+                size: 15,
+                color: enabled ? colors.lyricInk : colors.muted,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '同步软件背景',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(
+                    13,
+                    color: enabled ? colors.lyricInk : colors.ink,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                sourceNote,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(
+                  11.5,
+                  color: enabled ? colors.lyricInk : colors.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
     final image = widget.scene.background;
-    if (AppearanceScope.of(context) == null) return const SizedBox.shrink();
+    final look = AppearanceScope.of(context);
+    if (look == null) return const SizedBox.shrink();
     return softSwap(
       context,
       alignment: Alignment.topCenter,
@@ -385,9 +525,14 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
                   alignment: Alignment.centerLeft,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 380),
-                    child: image == LyricArt.orbitBackground
-                        ? tile(image, image.label, wide: true)
-                        : Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (image == LyricArt.orbitBackground)
+                          tile(image, image.label, wide: true)
+                        else
+                          Row(
                             children: [
                               Expanded(child: tile(image, '背景', wide: false)),
                               Expanded(
@@ -406,6 +551,10 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
                               ),
                             ],
                           ),
+                        if (look.canSyncLyricWithAppBackground)
+                          _syncAppBackgroundToggle(image, look),
+                      ],
+                    ),
                   ),
                 ),
                 if (error case final message?)

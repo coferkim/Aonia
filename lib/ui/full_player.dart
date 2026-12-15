@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -16,7 +17,6 @@ import 'design.dart';
 import 'glass_popover.dart' show anchorRect;
 import 'queue_modes.dart' show openQueuePopover;
 import 'artist_page.dart';
-import 'liquid_surface.dart';
 import 'lyric_view.dart';
 import 'lyric_artwork.dart';
 import 'mv_player.dart';
@@ -815,8 +815,12 @@ class _FullPlayerState extends State<_FullPlayer> {
                                             padding: EdgeInsets.fromLTRB(
                                               narrowDock ? 12 : 84,
                                               compactDock ? 4 : 8,
-                                              narrowDock ? 64 : 84,
-                                              compactDock ? 6 : 24,
+                                              narrowDock
+                                                  ? (mobile ? 60 : 64)
+                                                  : 84,
+                                              compactDock
+                                                  ? 8
+                                                  : (mobile ? 14 : 24),
                                             ),
                                             child: _StageFloatingDock(
                                               studio: studio,
@@ -833,21 +837,55 @@ class _FullPlayerState extends State<_FullPlayer> {
                         ),
                       ),
                       Positioned(
-                        right: screen.width >= 655 ? 28 : 12,
-                        bottom: screen.height < 460 ? 13 : 34,
+                        right: screen.width >= 655
+                            ? ((mobile || screen.height < 460) ? 16 : 28)
+                            : 12,
+                        bottom: screen.height < 460
+                            ? 10
+                            : (mobile ? 16 : 32),
                         child: SafeArea(
                           child: _fade(
                             context,
                             Builder(
-                              builder: (button) => RoundTool(
-                                key: const ValueKey('full-queue'),
-                                label: '播放队列',
-                                icon: CupertinoIcons.music_note_list,
-                                fill: colors.paper.withValues(
-                                  alpha: colors.high ? 1 : .76,
-                                ),
-                                onTap: () => _showQueue(button),
-                              ),
+                              builder: (button) {
+                                final slimQueue =
+                                    mobile || screen.height < 460;
+                                final tool = RoundTool(
+                                  key: const ValueKey('full-queue'),
+                                  label: '播放队列',
+                                  size: slimQueue ? 38 : 44,
+                                  iconSize: slimQueue ? 17 : 20,
+                                  icon: CupertinoIcons.music_note_list,
+                                  fill: colors.high
+                                      ? colors.paper
+                                      : colors.surface.withValues(
+                                          alpha: colors.dark ? .24 : .38,
+                                        ),
+                                  onTap: () => _showQueue(button),
+                                );
+                                if (colors.high) return tool;
+                                return ClipOval(
+                                  child: BackdropFilter(
+                                    filter: ui.ImageFilter.blur(
+                                      sigmaX: 16,
+                                      sigmaY: 16,
+                                      tileMode: TileMode.clamp,
+                                    ),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: white.withValues(
+                                            alpha: colors.dark ? .20 : .58,
+                                          ),
+                                          width: .85,
+                                        ),
+                                      ),
+                                      child: tool,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ),
