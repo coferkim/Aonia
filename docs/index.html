@@ -3,1100 +3,1641 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Aonia — 液态玻璃风格的跨平台网易云音乐客户端</title>
-  <meta name="description" content="Aonia 1.7.3 官方网站：液态玻璃光学折射、双句歌词、三维星轨、对话气泡、封面动态背景与音乐云盘上传，支持 Windows、Android、macOS 与 Linux 免费下载。">
+  <meta name="color-scheme" content="light dark">
+  <title>Aonia — 安静、通透的网易云音乐客户端</title>
+  <meta name="description" content="Aonia 官方网站：液态玻璃风格的第三方网易云音乐跨平台客户端，支持 Windows、Android、macOS 与 Linux，内置星轨、双句、逐行黑胶与对话四种全屏歌词剧场。">
   <link rel="icon" type="image/png" href="./media/aonia-icon.png">
+  <script>
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem('aonia-theme'); } catch (e) {}
+      var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <style>
     :root {
-      --bg: #f3f5f9;
-      --bg-elevated: rgba(255, 255, 255, 0.74);
-      --bg-card: rgba(255, 255, 255, 0.78);
-      --bg-pill: rgba(255, 255, 255, 0.66);
-      --ink: #141923;
-      --muted: #5a6475;
-      --accent: #3d485c;
-      --accent-strong: #232b3a;
-      --accent-soft: rgba(61, 72, 92, 0.10);
-      --border: rgba(20, 25, 35, 0.09);
-      --rim: rgba(255, 255, 255, 0.88);
-      --shadow-lg: 0 28px 70px -24px rgba(17, 25, 42, 0.22), 0 8px 24px -10px rgba(17, 25, 42, 0.10);
-      --shadow-md: 0 16px 40px -18px rgba(17, 25, 42, 0.16), 0 2px 8px rgba(17, 25, 42, 0.05);
-      --glow-a: rgba(114, 144, 186, 0.26);
-      --glow-b: rgba(186, 152, 168, 0.22);
-      --radius-xl: 28px;
-      --radius-lg: 20px;
-      --radius-pill: 999px;
-      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --paper: #f7f6f3;
+      --surface: #ffffff;
+      --surface-subtle: #efeee9;
+      --ink: #14161a;
+      --ink-secondary: #535863;
+      --ink-tertiary: #848a96;
+      --line: rgba(20, 22, 26, 0.09);
+      --line-strong: rgba(20, 22, 26, 0.16);
+      --accent: #1c2028;
+      --accent-hover: #2d3340;
+      --accent-ink: #ffffff;
+      --stage-bg: #111318;
+      --frame-shadow:
+        0 1px 2px rgba(16, 18, 22, 0.06),
+        0 14px 36px -14px rgba(16, 18, 22, 0.14),
+        0 30px 64px -28px rgba(16, 18, 22, 0.12);
+      --header-bg: rgba(247, 246, 243, 0.84);
+      --kbd-bg: #ffffff;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Consolas", monospace;
     }
 
     [data-theme="dark"] {
-      --bg: #0c0f15;
-      --bg-elevated: rgba(22, 27, 37, 0.72);
-      --bg-card: rgba(24, 29, 40, 0.76);
-      --bg-pill: rgba(28, 34, 46, 0.68);
-      --ink: #f1f4fa;
-      --muted: #98a2b6;
-      --accent: #a6b7d4;
-      --accent-strong: #f1f4fa;
-      --accent-soft: rgba(166, 183, 212, 0.14);
-      --border: rgba(255, 255, 255, 0.10);
-      --rim: rgba(255, 255, 255, 0.20);
-      --shadow-lg: 0 32px 80px -20px rgba(0, 0, 0, 0.65), 0 10px 28px -10px rgba(0, 0, 0, 0.45);
-      --shadow-md: 0 18px 42px -16px rgba(0, 0, 0, 0.50);
-      --glow-a: rgba(94, 128, 184, 0.20);
-      --glow-b: rgba(182, 82, 108, 0.16);
+      --paper: #0d0e11;
+      --surface: #14161b;
+      --surface-subtle: #1b1e25;
+      --ink: #f1f2f5;
+      --ink-secondary: #9ca2af;
+      --ink-tertiary: #6d7380;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.17);
+      --accent: #f1f2f5;
+      --accent-hover: #ffffff;
+      --accent-ink: #0d0e11;
+      --stage-bg: #08090c;
+      --frame-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.05),
+        0 20px 48px -18px rgba(0, 0, 0, 0.72),
+        0 40px 80px -30px rgba(0, 0, 0, 0.56);
+      --header-bg: rgba(13, 14, 17, 0.82);
+      --kbd-bg: #1d2028;
     }
 
-    *, *::before, *::after { box-sizing: border-box; }
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
     html {
       scroll-behavior: smooth;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       text-rendering: optimizeLegibility;
+      background: var(--paper);
     }
+
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
-      background: var(--bg);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.68;
       color: var(--ink);
-      line-height: 1.6;
-      overflow-x: hidden;
-      transition: background 0.35s var(--ease), color 0.35s var(--ease);
+      background: var(--paper);
+      font-variant-numeric: tabular-nums;
+      transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
     }
 
-    /* Ambient floating cover aura */
-    .ambient {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: -1;
-      overflow: hidden;
-    }
-    .ambient::before, .ambient::after {
-      content: "";
-      position: absolute;
-      width: 62vw;
-      height: 62vw;
-      max-width: 820px;
-      max-height: 820px;
-      border-radius: 50%;
-      filter: blur(95px);
-      opacity: 0.9;
-      transition: background 0.5s var(--ease);
-    }
-    .ambient::before {
-      top: -22vw;
-      left: -12vw;
-      background: radial-gradient(circle, var(--glow-a), transparent 70%);
-    }
-    .ambient::after {
-      top: 12vh;
-      right: -18vw;
-      background: radial-gradient(circle, var(--glow-b), transparent 70%);
+    a {
+      color: inherit;
+      text-decoration: none;
     }
 
-    a { color: inherit; text-decoration: none; }
-    img { display: block; max-width: 100%; }
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
 
-    .container {
-      width: min(1160px, calc(100% - 40px));
+    img {
+      display: block;
+      max-width: 100%;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+
+    .wrap {
+      width: min(1040px, calc(100% - 40px));
       margin: 0 auto;
     }
 
-    /* Floating Liquid-Glass Navbar */
-    .nav-wrap {
+    /* ── Top Bar ──────────────────────────────────────────────────────── */
+    .topbar {
       position: sticky;
-      top: 16px;
-      z-index: 50;
-      padding: 0 20px;
-      margin-top: 16px;
+      top: 0;
+      z-index: 40;
+      height: 56px;
+      background: var(--header-bg);
+      backdrop-filter: saturate(180%) blur(18px);
+      -webkit-backdrop-filter: saturate(180%) blur(18px);
+      border-bottom: 1px solid var(--line);
     }
-    .nav {
-      width: min(1120px, 100%);
-      margin: 0 auto;
+
+    .topbar-inner {
+      height: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 10px 14px 10px 16px;
-      border-radius: var(--radius-pill);
-      background: var(--bg-pill);
-      backdrop-filter: blur(22px) saturate(165%);
-      -webkit-backdrop-filter: blur(22px) saturate(165%);
-      border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-md);
+      gap: 20px;
     }
+
     .brand {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 700;
-      font-size: 17px;
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
       letter-spacing: -0.02em;
     }
+
     .brand img {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
     }
-    .version-chip {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: var(--radius-pill);
-      background: var(--accent-soft);
-      color: var(--accent);
-      letter-spacing: 0.02em;
-    }
-    .nav-links {
+
+    .nav-group {
       display: flex;
       align-items: center;
       gap: 6px;
     }
-    .nav-links a {
-      padding: 7px 14px;
-      border-radius: var(--radius-pill);
+
+    .nav-link {
+      padding: 6px 10px;
+      border-radius: 7px;
       font-size: 14px;
-      font-weight: 500;
-      color: var(--muted);
-      transition: color 0.2s, background 0.2s;
+      color: var(--ink-secondary);
+      transition: color 150ms ease, background-color 150ms ease;
     }
-    .nav-links a:hover {
-      color: var(--ink);
-      background: var(--accent-soft);
+
+    .nav-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--line-strong);
+      margin: 0 6px;
     }
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+
     .icon-btn {
-      width: 38px;
-      height: 38px;
-      border-radius: 50%;
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      color: var(--ink);
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      cursor: pointer;
-      transition: transform 0.2s var(--ease), background 0.2s;
-    }
-    .icon-btn:hover { transform: scale(1.05); }
-    .icon-btn:active { transform: scale(0.95); }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 12px 22px;
-      border-radius: var(--radius-pill);
-      font-size: 15px;
-      font-weight: 600;
-      border: 1px solid transparent;
-      cursor: pointer;
-      transition: transform 0.22s var(--ease), box-shadow 0.22s var(--ease), background 0.22s var(--ease);
-    }
-    .btn:hover { transform: translateY(-1px); }
-    .btn:active { transform: translateY(0) scale(0.98); }
-    .btn-primary {
-      background: var(--ink);
-      color: var(--bg);
-      box-shadow: 0 12px 28px -10px rgba(15, 22, 36, 0.45);
-    }
-    [data-theme="dark"] .btn-primary {
-      background: #f1f4fa;
-      color: #0e121a;
-      box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.7);
-    }
-    .btn-glass {
-      background: var(--bg-pill);
-      color: var(--ink);
-      border-color: var(--border);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      box-shadow: inset 0 1px 0 var(--rim);
-    }
-    .btn-sm {
-      padding: 8px 16px;
-      font-size: 13.5px;
+      color: var(--ink-secondary);
+      transition: color 150ms ease, background-color 150ms ease, transform 120ms ease;
     }
 
-    /* Hero */
-    .hero {
-      padding: 58px 0 36px;
-      text-align: center;
+    .icon-btn:active {
+      transform: scale(0.94);
     }
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: var(--radius-pill);
-      background: var(--bg-pill);
-      border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 var(--rim);
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--muted);
-      margin-bottom: 22px;
+
+    @media (hover: hover) and (pointer: fine) {
+      .nav-link:hover,
+      .icon-btn:hover {
+        color: var(--ink);
+        background: var(--surface-subtle);
+      }
     }
-    .eyebrow .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 10px var(--accent);
+
+    /* ── Opening / Hero ───────────────────────────────────────────────── */
+    .opening {
+      padding: clamp(28px, 3.8vw, 46px) 0 52px;
     }
-    .hero h1 {
-      margin: 0 auto 18px;
-      max-width: 780px;
-      font-size: clamp(34px, 5.4vw, 60px);
+
+    .opening-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 20px 36px;
+      align-items: end;
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-family: var(--font-display);
+      font-size: clamp(28px, 3.8vw, 42px);
+      font-weight: 700;
       line-height: 1.12;
-      font-weight: 800;
-      letter-spacing: -0.035em;
-    }
-    .hero p.lead {
-      margin: 0 auto 30px;
-      max-width: 650px;
-      font-size: clamp(16px, 2vw, 18.5px);
-      color: var(--muted);
-      line-height: 1.68;
-    }
-    .hero-cta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      margin-bottom: 14px;
-    }
-    .hero-meta {
-      font-size: 13px;
-      color: var(--muted);
-      margin-bottom: 36px;
-    }
-    .hero-meta a {
-      text-decoration: underline;
-      text-underline-offset: 3px;
+      letter-spacing: -0.032em;
+      text-wrap: balance;
     }
 
-    /* Showcase frame */
+    .opening-lead {
+      margin: 0;
+      max-width: 630px;
+      font-size: 15.5px;
+      line-height: 1.65;
+      color: var(--ink-secondary);
+    }
+
+    .opening-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 14.5px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      transition: background-color 160ms ease, transform 120ms ease, opacity 160ms ease;
+    }
+
+    .btn-primary:active {
+      transform: scale(0.975);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+    }
+
+    .opening-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-tertiary);
+    }
+
+    .opening-meta a {
+      color: var(--ink-secondary);
+      border-bottom: 1px solid var(--line-strong);
+      padding-bottom: 1px;
+      transition: color 150ms ease, border-color 150ms ease;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .opening-meta a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+    }
+
+    /* ── Live Motion Cinema Stage ─────────────────────────────────────── */
     .stage-shell {
-      position: relative;
-      border-radius: var(--radius-xl);
-      padding: 12px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-lg);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-    }
-    .stage-frame {
-      position: relative;
-      border-radius: 18px;
+      border-radius: 16px;
       overflow: hidden;
-      background: #141821;
-      aspect-ratio: 1600 / 1006;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      box-shadow: var(--frame-shadow);
     }
-    .stage-frame img {
+
+    .stage-viewport {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: var(--stage-bg);
+      overflow: hidden;
+    }
+
+    .stage-media {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
-      transition: opacity 0.35s var(--ease), transform 0.55s var(--ease);
-    }
-    .stage-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 10px 4px;
-      font-size: 13.5px;
-      color: var(--muted);
-    }
-    .seg {
-      display: inline-flex;
-      padding: 4px;
-      border-radius: var(--radius-pill);
-      background: var(--accent-soft);
-      border: 1px solid var(--border);
-      gap: 4px;
-    }
-    .seg button {
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 600;
-      padding: 6px 14px;
-      border-radius: var(--radius-pill);
-      cursor: pointer;
-      transition: all 0.22s var(--ease);
-    }
-    .seg button.active {
-      background: var(--ink);
-      color: var(--bg);
-      box-shadow: 0 4px 12px -4px rgba(15, 22, 36, 0.35);
-    }
-    [data-theme="dark"] .seg button.active {
-      background: #f1f4fa;
-      color: #0e121a;
+      opacity: 1;
+      transform: scale(1);
+      transition: opacity 200ms var(--ease-out), transform 220ms var(--ease-out);
+      will-change: opacity, transform;
     }
 
-    /* Section headings */
-    section {
-      padding: 76px 0 16px;
+    .stage-media.is-swapping {
+      opacity: 0.35;
+      transform: scale(0.994);
     }
-    .section-head {
-      max-width: 680px;
-      margin: 0 auto 38px;
-      text-align: center;
-    }
-    .section-head .tag {
-      display: inline-block;
+
+    .stage-expand {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 12.5px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 10px;
-    }
-    .section-head h2 {
-      margin: 0 0 12px;
-      font-size: clamp(26px, 3.8vw, 40px);
-      line-height: 1.18;
-      letter-spacing: -0.03em;
-      font-weight: 800;
-    }
-    .section-head p {
-      margin: 0;
-      color: var(--muted);
-      font-size: 16px;
+      color: rgba(255, 255, 255, 0.9);
+      background: rgba(12, 14, 18, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      opacity: 0.85;
+      transition: opacity 150ms ease, background-color 150ms ease, transform 120ms ease;
     }
 
-    /* Interactive 4-theme gallery */
-    .theme-tabs {
+    .stage-expand:active {
+      transform: scale(0.96);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .stage-expand:hover {
+        opacity: 1;
+        background: rgba(12, 14, 18, 0.78);
+      }
+    }
+
+    /* Caption row directly attached under the main stage */
+    .stage-caption-bar {
       display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-      margin-bottom: 24px;
-    }
-    .theme-tab {
-      border: 1px solid var(--border);
-      background: var(--bg-pill);
-      color: var(--muted);
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 600;
-      padding: 10px 18px;
-      border-radius: var(--radius-pill);
-      cursor: pointer;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      transition: all 0.24s var(--ease);
-    }
-    .theme-tab:hover { color: var(--ink); transform: translateY(-1px); }
-    .theme-tab.active {
-      background: var(--ink);
-      color: var(--bg);
-      border-color: transparent;
-      box-shadow: var(--shadow-md);
-    }
-    [data-theme="dark"] .theme-tab.active {
-      background: #f1f4fa;
-      color: #0e121a;
-    }
-    .theme-caption {
-      display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding: 16px 12px 6px;
+      gap: 16px;
+      padding: 14px 18px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 13.5px;
     }
-    .theme-caption h3 {
-      margin: 0 0 4px;
-      font-size: 18px;
-      font-weight: 700;
+
+    .stage-caption-copy {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      min-width: 0;
     }
-    .theme-caption p {
-      margin: 0;
-      color: var(--muted);
-      font-size: 14.5px;
-      max-width: 720px;
-    }
-    .track-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 14px;
-      border-radius: var(--radius-pill);
-      background: var(--accent-soft);
-      font-size: 13px;
+
+    .stage-caption-copy strong {
       font-weight: 600;
       color: var(--ink);
       white-space: nowrap;
     }
 
-    /* Bento feature grid */
-    .bento {
-      display: grid;
-      grid-template-columns: repeat(12, 1fr);
-      gap: 18px;
+    .stage-caption-copy span {
+      color: var(--ink-secondary);
     }
-    .card {
-      grid-column: span 6;
-      border-radius: var(--radius-xl);
-      padding: 24px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-md);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+
+    .stage-keys {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+      font-size: 12.5px;
+      color: var(--ink-tertiary);
+    }
+
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      background: var(--kbd-bg);
+      border: 1px solid var(--line-strong);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+    }
+
+    /* 4-up Live Animated Filmstrip Selector */
+    .filmstrip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+    }
+
+    .clip-tile {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 9px;
+      padding: 12px;
+      text-align: left;
+      border-right: 1px solid var(--line);
+      background: transparent;
+      transition: background-color 160ms ease;
+    }
+
+    .clip-tile:last-child {
+      border-right: 0;
+    }
+
+    .clip-tile.is-active {
+      background: var(--surface);
+    }
+
+    .clip-thumb {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      border-radius: 8px;
       overflow: hidden;
-      transition: transform 0.28s var(--ease), box-shadow 0.28s var(--ease);
+      background: var(--stage-bg);
+      border: 1px solid var(--line);
+      transition: border-color 160ms ease, transform 140ms var(--ease-out);
     }
-    .card:hover {
-      transform: translateY(-2px);
-      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-lg);
+
+    .clip-tile.is-active .clip-thumb {
+      border-color: var(--ink);
     }
-    .card.span-7 { grid-column: span 7; }
-    .card.span-5 { grid-column: span 5; }
-    .card.span-4 { grid-column: span 4; }
-    .card.span-12 { grid-column: span 12; }
-    .card-kicker {
+
+    .clip-tile:active .clip-thumb {
+      transform: scale(0.98);
+    }
+
+    .clip-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .clip-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .clip-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .clip-song {
       font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      letter-spacing: 0.05em;
-    }
-    .card h3 {
-      margin: 0;
-      font-size: 21px;
-      font-weight: 750;
-      letter-spacing: -0.02em;
-      line-height: 1.25;
-    }
-    .card p {
-      margin: 0;
-      color: var(--muted);
-      font-size: 14.5px;
-    }
-    .card-media {
-      border-radius: 16px;
+      color: var(--ink-tertiary);
+      white-space: nowrap;
       overflow: hidden;
-      border: 1px solid var(--border);
-      margin-top: auto;
+      text-overflow: ellipsis;
     }
-    .card-media img {
+
+    .clip-desc {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--ink-secondary);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .clip-tile:not(.is-active):hover {
+        background: var(--surface-subtle);
+      }
+    }
+
+    /* ── Editorial Chapters ───────────────────────────────────────────── */
+    .chapter {
+      padding: clamp(56px, 7vw, 88px) 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .chapter-head {
+      display: grid;
+      grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+      gap: 20px 48px;
+      align-items: start;
+      margin-bottom: 32px;
+    }
+
+    h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: clamp(22px, 2.8vw, 30px);
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.026em;
+      text-wrap: balance;
+    }
+
+    .chapter-copy {
+      margin: 0;
+      font-size: 15.5px;
+      line-height: 1.72;
+      color: var(--ink-secondary);
+      max-width: 600px;
+    }
+
+    /* Surface Frame (clean hairline container for real screenshots) */
+    .shot-frame {
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      box-shadow: var(--frame-shadow);
+    }
+
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .shot-aspect {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      background: var(--surface-subtle);
+      overflow: hidden;
+    }
+
+    .shot-aspect img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: opacity 180ms var(--ease-out);
+    }
+
+    .shot-aspect img.is-swapping {
+      opacity: 0.4;
+    }
+
+    /* Segmented bar under interface preview */
+    .seg-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px 16px;
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+    }
+
+    .seg-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--line);
+    }
+
+    .seg-tab {
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      transition: color 140ms ease, background-color 140ms ease, transform 120ms ease;
+    }
+
+    .seg-tab:active {
+      transform: scale(0.97);
+    }
+
+    .seg-tab.is-active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 500;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .seg-note {
+      font-size: 13px;
+      color: var(--ink-tertiary);
+    }
+
+    /* Asymmetric Editorial Gallery */
+    .gallery-two {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 28px;
+      margin-bottom: 44px;
+    }
+
+    .figure {
+      margin: 0;
+    }
+
+    .figure figcaption {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .figure figcaption strong {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .figure figcaption span {
+      font-size: 14px;
+      line-height: 1.62;
+      color: var(--ink-secondary);
+    }
+
+    .figure-wide {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+      gap: 32px;
+      align-items: center;
+    }
+
+    .figure-wide-copy h3 {
+      margin: 0 0 10px;
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.28;
+    }
+
+    .figure-wide-copy p {
+      margin: 0 0 14px;
+      font-size: 14.5px;
+      line-height: 1.72;
+      color: var(--ink-secondary);
+    }
+
+    .figure-wide-copy p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Mobile + Specs Row */
+    .split-mobile {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      gap: 44px;
+      align-items: center;
+    }
+
+    .mobile-visual {
+      padding: 8px 0;
+    }
+
+    .mobile-visual img {
       width: 100%;
       height: auto;
     }
-    .mini-list {
-      list-style: none;
-      padding: 0;
-      margin: 4px 0 0;
-      display: grid;
-      gap: 10px;
-    }
-    .mini-list li {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      font-size: 14px;
-      color: var(--muted);
-    }
-    .mini-list li strong { color: var(--ink); }
-    .check {
-      flex: 0 0 auto;
-      width: 20px;
-      height: 20px;
-      border-radius: 50%;
-      background: var(--accent-soft);
-      color: var(--accent);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: 2px;
-      font-size: 12px;
-      font-weight: 800;
+
+    .spec-list {
+      margin: 0;
+      border-top: 1px solid var(--line);
     }
 
-    /* Download center */
-    .dl-grid {
+    .spec-row {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 18px;
+      grid-template-columns: 96px minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px 0;
+      border-bottom: 1px solid var(--line);
     }
-    .dl-card {
-      border-radius: var(--radius-xl);
-      padding: 26px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      box-shadow: inset 0 1px 0 var(--rim), var(--shadow-md);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .dl-card.featured {
-      border-color: var(--accent);
-      box-shadow: inset 0 1px 0 var(--rim), 0 0 0 1px var(--accent-soft), var(--shadow-lg);
-    }
-    .dl-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .dl-title {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .dl-icon {
-      width: 42px;
-      height: 42px;
-      border-radius: 13px;
-      background: var(--accent-soft);
+
+    .spec-row dt {
+      font-size: 13.5px;
+      font-weight: 600;
       color: var(--ink);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
     }
-    .dl-title h3 {
+
+    .spec-row dd {
       margin: 0;
-      font-size: 19px;
-      font-weight: 750;
+      font-size: 14px;
+      line-height: 1.64;
+      color: var(--ink-secondary);
     }
-    .dl-title span {
-      display: block;
-      font-size: 12.5px;
-      color: var(--muted);
+
+    /* ── Download Section ─────────────────────────────────────────────── */
+    .download-box {
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      overflow: hidden;
     }
-    .dl-badge {
-      font-size: 11.5px;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: var(--radius-pill);
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
-    .dl-links {
+
+    .os-tabs {
       display: flex;
+      align-items: center;
+      gap: 0;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .os-tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .os-tab {
+      position: relative;
+      padding: 15px 22px;
+      font-size: 14.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+
+    .os-tab.is-active {
+      color: var(--ink);
+    }
+
+    .os-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--ink);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .os-tab:not(.is-active):hover {
+        color: var(--ink);
+        background: var(--surface-subtle);
+      }
+    }
+
+    .dl-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .dl-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) auto;
+      gap: 12px 24px;
+      align-items: center;
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--line);
+      transition: background-color 140ms ease;
+    }
+
+    .dl-row:last-child {
+      border-bottom: 0;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .dl-row:hover {
+        background: var(--surface-subtle);
+      }
+    }
+
+    .dl-label {
+      display: flex;
+      align-items: center;
       flex-wrap: wrap;
       gap: 8px;
-      margin-top: 2px;
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
     }
-    .dl-link {
+
+    .dl-rec {
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 1px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--line-strong);
+      color: var(--ink-secondary);
+      background: var(--paper);
+    }
+
+    .dl-file {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .dl-file code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dl-file span {
+      font-size: 12.5px;
+      color: var(--ink-tertiary);
+    }
+
+    .dl-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 9px 14px;
-      border-radius: 12px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--paper);
       font-size: 13.5px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: var(--bg-pill);
+      font-weight: 500;
       color: var(--ink);
-      transition: all 0.2s var(--ease);
+      white-space: nowrap;
+      transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
     }
-    .dl-link:hover {
+
+    .dl-btn.is-primary {
+      background: var(--accent);
       border-color: var(--accent);
-      background: var(--accent-soft);
-      transform: translateY(-1px);
+      color: var(--accent-ink);
     }
-    .dl-link.primary {
-      background: var(--ink);
-      color: var(--bg);
-      border-color: transparent;
+
+    .dl-btn:active {
+      transform: scale(0.97);
     }
-    [data-theme="dark"] .dl-link.primary {
-      background: #f1f4fa;
-      color: #0e121a;
+
+    @media (hover: hover) and (pointer: fine) {
+      .dl-btn:not(.is-primary):hover {
+        border-color: var(--ink);
+      }
+      .dl-btn.is-primary:hover {
+        background: var(--accent-hover);
+      }
     }
-    .dl-note {
-      margin: 0;
+
+    .dl-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 24px;
+      padding: 14px 22px;
+      border-top: 1px solid var(--line);
+      background: var(--paper);
       font-size: 13px;
-      color: var(--muted);
+      color: var(--ink-secondary);
     }
 
-    .verify-bar {
-      margin-top: 18px;
-      border-radius: var(--radius-lg);
-      padding: 18px 22px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
+    .dl-foot-links {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
+      flex-shrink: 0;
     }
-    .verify-cmd {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12.5px;
-      padding: 8px 12px;
-      border-radius: 10px;
-      background: var(--accent-soft);
+
+    .dl-foot-links a {
       color: var(--ink);
-      overflow-x: auto;
-      max-width: 100%;
+      border-bottom: 1px solid var(--line-strong);
+      padding-bottom: 1px;
     }
 
-    /* Footer */
-    footer {
-      margin-top: 72px;
+    /* ── Footer ───────────────────────────────────────────────────────── */
+    .footer {
+      border-top: 1px solid var(--line);
       padding: 36px 0 48px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
       font-size: 13.5px;
+      color: var(--ink-tertiary);
     }
-    .foot-inner {
+
+    .footer-top {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 18px;
+      flex-wrap: wrap;
+      gap: 12px 24px;
+      margin-bottom: 14px;
     }
-    .foot-links {
+
+    .footer-links {
       display: flex;
       flex-wrap: wrap;
       gap: 18px;
-    }
-    .foot-links a:hover { color: var(--ink); }
-    .disclaimer {
-      margin-top: 18px;
-      font-size: 12.5px;
-      opacity: 0.85;
+      color: var(--ink-secondary);
     }
 
-    @media (max-width: 900px) {
-      .nav-links { display: none; }
-      .card, .card.span-7, .card.span-5, .card.span-4 { grid-column: span 12; }
-      .dl-grid { grid-template-columns: 1fr; }
+    @media (hover: hover) and (pointer: fine) {
+      .footer-links a:hover {
+        color: var(--ink);
+      }
     }
-    @media (max-width: 560px) {
-      .container { width: calc(100% - 28px); }
-      .nav-wrap { padding: 0 12px; }
-      .hero { padding-top: 38px; }
-      .stage-shell { padding: 8px; border-radius: 20px; }
-      .stage-frame { border-radius: 13px; }
+
+    .footer-note {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.65;
+    }
+
+    /* ── Lightbox ─────────────────────────────────────────────────────── */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(8, 9, 12, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--ease-out);
+    }
+
+    .lightbox.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .lightbox-inner {
+      width: min(1240px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transform: scale(0.98);
+      transition: transform 200ms var(--ease-out);
+    }
+
+    .lightbox.is-open .lightbox-inner {
+      transform: scale(1);
+    }
+
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #f1f2f5;
+      font-size: 14px;
+    }
+
+    .lightbox-close {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+      font-size: 13px;
+    }
+
+    .lightbox-img {
+      width: 100%;
+      max-height: 82vh;
+      object-fit: contain;
+      border-radius: 12px;
+      background: #08090c;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    /* ── Responsive ───────────────────────────────────────────────────── */
+    @media (max-width: 900px) {
+      .opening-head,
+      .chapter-head,
+      .figure-wide,
+      .split-mobile {
+        grid-template-columns: 1fr;
+      }
+
+      .opening-actions {
+        align-items: flex-start;
+      }
+
+      .filmstrip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .clip-tile:nth-child(2n) {
+        border-right: 0;
+      }
+
+      .clip-tile:nth-child(-n+2) {
+        border-bottom: 1px solid var(--line);
+      }
+
+      .gallery-two {
+        grid-template-columns: 1fr;
+      }
+
+      .stage-keys {
+        display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .wrap {
+        width: calc(100% - 28px);
+      }
+
+      .nav-hide-sm {
+        display: none;
+      }
+
+      .dl-row {
+        grid-template-columns: 1fr auto;
+        gap: 6px 12px;
+        padding: 14px 16px;
+      }
+
+      .dl-file {
+        grid-column: 1 / 2;
+      }
+
+      .dl-btn {
+        grid-column: 2 / 3;
+        grid-row: 1 / 3;
+      }
+
+      .spec-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
-  <div class="ambient" aria-hidden="true"></div>
-
-  <header class="nav-wrap">
-    <nav class="nav" aria-label="主导航">
+  <header class="topbar">
+    <div class="wrap topbar-inner">
       <a class="brand" href="#">
-        <img src="./media/aonia-icon.png" alt="Aonia">
+        <img src="./media/aonia-icon.png" alt="Aonia" width="24" height="24">
         <span>Aonia</span>
-        <span class="version-chip">v1.7.3</span>
       </a>
-      <div class="nav-links">
-        <a href="#themes">四大全屏主题</a>
-        <a href="#features">1.7.3 新特性</a>
-        <a href="#showcase">主页与云盘</a>
-        <a href="#download">下载</a>
-      </div>
-      <div class="nav-actions">
-        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换浅色/深色外观" title="切换浅色/深色外观">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="themeIcon">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
-          </svg>
+      <nav class="nav-group" aria-label="主导航">
+        <a class="nav-link nav-hide-sm" href="#theater">全屏剧场</a>
+        <a class="nav-link nav-hide-sm" href="#interface">界面</a>
+        <a class="nav-link" href="#download">下载</a>
+        <a class="nav-link" href="https://github.com/coferkim/Aonia" target="_blank" rel="noopener">GitHub</a>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换浅色或深色外观" title="切换外观">
+          <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
         </button>
-        <a class="btn btn-primary btn-sm" href="#download">立即下载</a>
-      </div>
-    </nav>
+      </nav>
+    </div>
   </header>
 
   <main>
-    <section class="hero">
-      <div class="container">
-        <div class="eyebrow">
-          <span class="dot"></span>
-          <span>Aonia 1.7.3 正式发布 · 液态玻璃跨平台网易云客户端</span>
-        </div>
-        <h1>把每一首歌，<br>听成流动的液态玻璃舞台</h1>
-        <p class="lead">
-          直连网易云音乐服务，无需自建后端。集光学液态玻璃折射、双句与三维星轨歌词、封面动态背景、音乐云盘上传与本地曲库于一体，原生畅行 Windows、Android、macOS 与 Linux。
-        </p>
-        <div class="hero-cta">
-          <a class="btn btn-primary" id="smartDownload" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64-Setup.exe">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span id="smartDownloadLabel">下载 Windows x64 安装包 (1.7.3)</span>
-          </a>
-          <a class="btn btn-glass" href="#download">全部平台与版本</a>
-          <a class="btn btn-glass" href="https://github.com/coferkim/Aonia" target="_blank" rel="noopener">GitHub 开源仓库</a>
-        </div>
-        <div class="hero-meta">
-          当前最新稳定版 <strong>v1.7.3</strong> · GPL-3.0 开源 · 支持 <a href="https://github.com/coferkim/Aonia/releases/tag/v1.7.3" target="_blank" rel="noopener">SHA-256 官方校验</a>
-        </div>
-
-        <div class="stage-shell">
-          <div class="stage-frame">
-            <img id="heroPreview" src="./media/hero-nowplaying.png" alt="FerKim 账号下 Aonia 正在播放《冬与你》与《Let Go》">
-          </div>
-          <div class="stage-bar">
-            <span id="heroCaption">FerKim 账号实机渲染 · 正在播放《冬与你》（万乐体 / 鱼骨妹）· 歌曲封面背景 + 景深逐字歌词</span>
-            <div class="seg" role="tablist" aria-label="切换首页预览歌曲">
-              <button type="button" class="active" data-hero-src="./media/hero-nowplaying.png" data-hero-cap="FerKim 账号实机渲染 · 正在播放《冬与你》（万乐体 / 鱼骨妹）· 浅色封面背景 + 黑胶卡片">冬与你 · 浅色</button>
-              <button type="button" data-hero-src="./media/let-go-player.png" data-hero-cap="FerKim 账号实机渲染 · 正在播放《Let Go》（Beau Young Prince）· 深色封面背景 + 羽化逐字扫光">Let Go · 深色</button>
-              <button type="button" data-hero-src="./media/discover-dark.png" data-hero-cap="FerKim 推荐首页 · 每日推荐《冬与你》与《Let Go》+ 底部真·通透液态玻璃迷你播放栏">推荐首页</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="themes">
-      <div class="container">
-        <div class="section-head">
-          <div class="tag">Fullscreen Lyric Theater</div>
-          <h2>四种全屏歌词主题，同一套优雅排版</h2>
-          <p>1.7.3 将逐行黑胶、双句、星轨与对话的顶部工具栏、底部液态玻璃悬浮播放条与右下角播放队列完全统一，切换主题丝滑不跳动。</p>
-        </div>
-
-        <div class="theme-tabs" role="tablist" aria-label="切换全屏歌词主题">
-          <button type="button" class="theme-tab active" data-theme-key="orbit">星轨 Orbit · Let Go</button>
-          <button type="button" class="theme-tab" data-theme-key="duet">双句 Dual-Line · 冬与你</button>
-          <button type="button" class="theme-tab" data-theme-key="vinyl">逐行黑胶 Vinyl · 冬与你</button>
-          <button type="button" class="theme-tab" data-theme-key="dialogue">对话 Dialogue · Let Go</button>
-        </div>
-
-        <div class="stage-shell">
-          <div class="stage-frame">
-            <img id="themePreview" src="./media/lyrics-orbit.png" alt="全屏星轨主题播放《Let Go》">
-          </div>
-          <div class="theme-caption">
-            <div>
-              <h3 id="themeTitle">星轨 · 三维平滑运镜与整词叠影</h3>
-              <p id="themeDesc">镜头在三维空间沿临界阻尼曲线推进，长歌词自动轮换宽幅横排、上下错落分栏与竖排阅读；1.7.3 深度优化 GPU 粒子图集与远景绘制，并支持英文整词叠影与左向右羽化扫光。</p>
-            </div>
-            <div class="track-pill" id="themeTrack">♪ Let Go — Beau Young Prince</div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="features">
-      <div class="container">
-        <div class="section-head">
-          <div class="tag">What's New in 1.7.3</div>
-          <h2>每一处看不见的细节，都为你打磨</h2>
-          <p>默认石墨配色、通透液态玻璃折射、歌曲封面模糊壁纸、云盘上传与本地音乐互通，让桌面与手机同样顺手。</p>
-        </div>
-
-        <div class="bento">
-          <article class="card span-7">
-            <span class="card-kicker">LIQUID GLASS &amp; WALLPAPER</span>
-            <h3>让封面成为背景，真·通透液态玻璃</h3>
-            <p>在「显示与主题」中可选「歌曲封面」或任意本地图片作为全窗背景，自由拖动滑块调节模糊程度；默认「通透」玻璃浓度搭载光学折射着色器，迷你播放栏与导航栏透出真实流动光影。</p>
-            <div class="card-media">
-              <img src="./media/settings.png" alt="1.7.3 设置页：石墨默认主题色、通透/均衡/浓郁三档玻璃浓度与歌曲封面背景">
-            </div>
-          </article>
-
-          <article class="card span-5">
-            <span class="card-kicker">MOBILE &amp; KARAOKE SWEEP</span>
-            <h3>逐像素羽化扫光，桌面与手机同样流畅</h3>
-            <p>逐字歌词告别生硬跳变，改为从左到右柔和羽化点亮并保持已唱部分明亮可读；移动端黑胶单时钟驱动零卡顿，窄屏自动收起为液态玻璃底栏。</p>
-            <div class="card-media">
-              <img src="./media/mobile-preview.png" alt="移动端浅色推荐页与深色播放卡片，展示《冬与你》与《Let Go》">
-            </div>
-          </article>
-
-          <article class="card span-6" id="showcase">
-            <span class="card-kicker">FERKIM PROFILE &amp; MULTI-ACCOUNT</span>
-            <h3>FerKim 个人主页与多账号加密切换</h3>
-            <p>直连查看听歌档案、歌单与关注动态，支持扫码与短信验证码登录。Windows 采用 DPAPI、Android 采用 Keystore 加密存储本机登录态，切换账号安全省心。</p>
-            <div class="card-media">
-              <img src="./media/profile-ferkim.png" alt="FerKim 个人主页与石墨主题播放栏">
-            </div>
-          </article>
-
-          <article class="card span-6">
-            <span class="card-kicker">CLOUD DISK &amp; QUEUE</span>
-            <h3>音乐云盘导入、本地批量上传与毛玻璃队列</h3>
-            <p>1.7.3 全新打通音乐云盘与本地曲库：云盘页可直接导入音频文件或从本地曲库挑歌上传，本地音乐也支持单曲菜单与多选批量上传至网易云盘。</p>
-            <div class="card-media">
-              <img src="./media/glass-queue.png" alt="毛玻璃播放队列弹窗展示《冬与你》与《Let Go》">
-            </div>
-          </article>
-
-          <article class="card span-12">
-            <span class="card-kicker">ENGINEERING &amp; POLISH</span>
-            <h3>还有更多 1.7.3 体验升级</h3>
-            <ul class="mini-list">
-              <li><span class="check">✓</span><span><strong>边输入边搜索：</strong>防抖实时联想与结果直出，输入关键词无需按回车即可即时预览匹配曲目与建议。</span></li>
-              <li><span class="check">✓</span><span><strong>排行榜封面飞入转场：</strong>与推荐歌单保持一致的共享封面飞入过渡，进入歌单行云流水。</span></li>
-              <li><span class="check">✓</span><span><strong>Windows 原生体验：</strong>系统托盘常驻、任务栏缩略图控制、置顶独立浮窗、超通透玻璃 MV 与 8 种实时音效预设。</span></li>
-              <li><span class="check">✓</span><span><strong>全场景无障碍与减动效：</strong>深浅色对比度严格校准，支持高对比度模式、本地字体导入、高刷新率与减少动态效果。</span></li>
-            </ul>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="download">
-      <div class="container">
-        <div class="section-head">
-          <div class="tag">Download Aonia v1.7.3</div>
-          <h2>选择你的平台，立即开始聆听</h2>
-          <p>所有安装包均由 GitHub Releases 官方托管并提供 SHA-256 校验清单。应用内亦支持检查更新与自动校验安装。</p>
-        </div>
-
-        <div class="dl-grid">
-          <div class="dl-card" id="card-win">
-            <div class="dl-head">
-              <div class="dl-title">
-                <div class="dl-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.8 4.4v7.1H3V5.5zm0 13 7.8 1.1v-7H3v5.9zm8.8 1.2L21 21v-8.4h-9.2v7.1zm0-15.4v7.2H21V3l-9.2 1.3z"/></svg>
-                </div>
-                <div>
-                  <h3>Windows</h3>
-                  <span>Windows 10 / 11 · x64 与 ARM64</span>
-                </div>
-              </div>
-              <span class="dl-badge">桌面主力</span>
-            </div>
-            <div class="dl-links">
-              <a class="dl-link primary" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64-Setup.exe">x64 Setup.exe（推荐）</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64.msi">x64 MSI</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-x64.zip">x64 便携 ZIP</a>
-            </div>
-            <div class="dl-links">
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64-Setup.exe">ARM64 Setup.exe</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64.msi">ARM64 MSI</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Windows-arm64.zip">ARM64 ZIP</a>
-            </div>
-            <p class="dl-note">便携版请完整解压并保留全部 DLL 与 <code>data/</code> 目录后运行 <code>aonia.exe</code>。</p>
-          </div>
-
-          <div class="dl-card" id="card-android">
-            <div class="dl-head">
-              <div class="dl-title">
-                <div class="dl-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                </div>
-                <div>
-                  <h3>Android</h3>
-                  <span>Android 8.0+ · 支持后台播放与相册选图</span>
-                </div>
-              </div>
-              <span class="dl-badge">移动主力</span>
-            </div>
-            <div class="dl-links">
-              <a class="dl-link primary" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android.apk">通用 APK（推荐）</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android-arm64-v8a.apk">arm64-v8a (64位)</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Android-armeabi-v7a.apk">armeabi-v7a (32位)</a>
-            </div>
-            <p class="dl-note">不确定手机架构时直接安装通用 APK；已安装旧版官方签名包可直接覆盖升级。</p>
-          </div>
-
-          <div class="dl-card" id="card-macos">
-            <div class="dl-head">
-              <div class="dl-title">
-                <div class="dl-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>
-                </div>
-                <div>
-                  <h3>macOS</h3>
-                  <span>Apple Silicon (M 系列) &amp; Intel 通用版</span>
-                </div>
-              </div>
-              <span class="dl-badge">实验支持</span>
-            </div>
-            <div class="dl-links">
-              <a class="dl-link primary" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-macOS-universal.zip">Universal ZIP</a>
-            </div>
-            <p class="dl-note">解压后将 <code>aonia.app</code> 移入「应用程序」。当前版本尚未经过 Apple 公证。</p>
-          </div>
-
-          <div class="dl-card" id="card-linux">
-            <div class="dl-head">
-              <div class="dl-title">
-                <div class="dl-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                </div>
-                <div>
-                  <h3>Linux</h3>
-                  <span>Ubuntu 22.04+ · AMD64 与 ARM64</span>
-                </div>
-              </div>
-              <span class="dl-badge">实验支持</span>
-            </div>
-            <div class="dl-links">
-              <a class="dl-link primary" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-amd64.deb">AMD64 .deb</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-amd64.tar.gz">AMD64 .tar.gz</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-arm64.deb">ARM64 .deb</a>
-              <a class="dl-link" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/Aonia-Linux-arm64.tar.gz">ARM64 .tar.gz</a>
-            </div>
-            <p class="dl-note">需要 GTK 3、GStreamer 及音频解码插件，可使用 <code>sudo apt install ./Aonia-Linux-amd64.deb</code> 安装。</p>
-          </div>
-        </div>
-
-        <div class="verify-bar">
+    <!-- Opening + Live Motion Cinema Stage -->
+    <section class="opening" id="theater">
+      <div class="wrap">
+        <div class="opening-head">
           <div>
-            <strong>文件完整性校验（SHA-256）</strong>
-            <div style="font-size:13px;color:var(--muted);margin-top:2px;">下载后可对照官方校验清单核验哈希值</div>
+            <h1>安静、通透的网易云音乐客户端。</h1>
+            <p class="opening-lead">
+              直连网易云音乐，支持 Windows、Android、macOS 与 Linux。没有开屏广告与多余装饰，把屏幕留给封面光影、歌词剧场和你的曲库。
+            </p>
           </div>
-          <code class="verify-cmd">Get-FileHash .\Aonia-Windows-x64-Setup.exe -Algorithm SHA256</code>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn btn-glass btn-sm" href="https://github.com/coferkim/Aonia/releases/download/v1.7.3/SHA256SUMS.txt">下载 SHA256SUMS.txt</a>
-            <a class="btn btn-glass btn-sm" href="https://github.com/coferkim/Aonia/releases" target="_blank" rel="noopener">历史版本</a>
+          <div class="opening-actions">
+            <a class="btn-primary" id="heroDownloadBtn" href="https://github.com/coferkim/Aonia/releases/latest/download/Aonia-Windows-x64-Setup.exe">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m7 10 5 5 5-5"></path>
+                <path d="M5 20h14"></path>
+              </svg>
+              <span id="heroDownloadLabel">下载 Windows 版</span>
+            </a>
+            <div class="opening-meta">
+              <a href="#download">全部平台与校验</a>
+              <span>GPL-3.0 开源</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-shell">
+          <div class="stage-viewport">
+            <img
+              class="stage-media"
+              id="stageMedia"
+              src="./media/lyrics-orbit.webp"
+              alt="Aonia 全屏星轨歌词动效实录：Beau Young Prince《Let Go》"
+              width="960"
+              height="540"
+              decoding="async"
+            >
+            <button class="stage-expand" id="stageExpandBtn" type="button" aria-label="放大查看当前实录动效">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 3h6v6"></path>
+                <path d="M9 21H3v-6"></path>
+                <path d="m21 3-7 7"></path>
+                <path d="m3 21 7-7"></path>
+              </svg>
+              <span>放大</span>
+            </button>
+          </div>
+
+          <div class="stage-caption-bar">
+            <div class="stage-caption-copy">
+              <strong id="stageTitle">星轨 · 《Let Go》— Beau Young Prince</strong>
+              <span id="stageDesc">三维星河推进镜头，长句自动换列或竖排，英文叠影按完整单词浮现，逐字从左向右羽化点亮。</span>
+            </div>
+            <div class="stage-keys" aria-label="全屏快捷键">
+              <span><kbd>T</kbd> 主题</span>
+              <span><kbd>L</kbd> 逐行/双句</span>
+              <span><kbd>[</kbd><kbd>]</kbd> 校准</span>
+            </div>
+          </div>
+
+          <div class="filmstrip" role="tablist" aria-label="切换四种全屏歌词实录动效">
+            <button class="clip-tile is-active" type="button" role="tab" aria-selected="true" data-clip="orbit">
+              <div class="clip-thumb">
+                <img src="./media/lyrics-orbit.webp" alt="星轨动效缩略预览" width="480" height="270" loading="eager">
+              </div>
+              <div class="clip-meta">
+                <span class="clip-name">星轨</span>
+                <span class="clip-song">Let Go</span>
+              </div>
+              <span class="clip-desc">三维镜头推进与粒子星河</span>
+            </button>
+
+            <button class="clip-tile" type="button" role="tab" aria-selected="false" data-clip="duet">
+              <div class="clip-thumb">
+                <img src="./media/lyrics-duet.webp" alt="双句动效缩略预览" width="480" height="270" loading="eager">
+              </div>
+              <div class="clip-meta">
+                <span class="clip-name">双句</span>
+                <span class="clip-song">冬与你</span>
+              </div>
+              <span class="clip-desc">居中柔光主句与下句预告</span>
+            </button>
+
+            <button class="clip-tile" type="button" role="tab" aria-selected="false" data-clip="vinyl">
+              <div class="clip-thumb">
+                <img src="./media/vinyl-fullscreen.webp" alt="逐行黑胶动效缩略预览" width="480" height="270" loading="eager">
+              </div>
+              <div class="clip-meta">
+                <span class="clip-name">逐行黑胶</span>
+                <span class="clip-song">冬与你</span>
+              </div>
+              <span class="clip-desc">旋转唱片与上下渐进景深</span>
+            </button>
+
+            <button class="clip-tile" type="button" role="tab" aria-selected="false" data-clip="dialogue">
+              <div class="clip-thumb">
+                <img src="./media/lyrics-dialogue.webp" alt="对话动效缩略预览" width="480" height="270" loading="eager">
+              </div>
+              <div class="clip-meta">
+                <span class="clip-name">对话</span>
+                <span class="clip-song">Let Go</span>
+              </div>
+              <span class="clip-desc">起唱输入点与镜头柔和推近</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 1: Desktop Surface & Cover Wallpaper -->
+    <section class="chapter" id="interface">
+      <div class="wrap">
+        <div class="chapter-head">
+          <h2>封面铺满整扇窗口，玻璃自然折射色彩。</h2>
+          <p class="chapter-copy">
+            默认采用克制的石墨配色与通透液态玻璃折射。开启「歌曲封面背景」后，包括标题栏在内的整窗都会随正在播放的曲目平滑过渡；列表滑过悬浮播放栏时，边缘透镜会实时折射出后方画面的层次。
+          </p>
+        </div>
+
+        <div class="shot-frame">
+          <div class="shot-aspect">
+            <img
+              id="uiPreviewImg"
+              src="./media/hero-nowplaying.png"
+              alt="FerKim 账号下 Aonia 正在播放《冬与你》与《Let Go》界面实拍"
+              width="1280"
+              height="800"
+              loading="lazy"
+            >
+          </div>
+          <div class="seg-bar">
+            <div class="seg-tabs" role="tablist" aria-label="切换桌面界面视图">
+              <button class="seg-tab is-active" type="button" role="tab" aria-selected="true" data-ui="playing-light">播放卡片 · 浅色</button>
+              <button class="seg-tab" type="button" role="tab" aria-selected="false" data-ui="playing-dark">播放卡片 · 深色</button>
+              <button class="seg-tab" type="button" role="tab" aria-selected="false" data-ui="discover-light">推荐首页 · 浅色</button>
+              <button class="seg-tab" type="button" role="tab" aria-selected="false" data-ui="discover-dark">推荐首页 · 深色</button>
+            </div>
+            <span class="seg-note" id="uiPreviewNote">FerKim · 正在播放《冬与你》（万乐体 / 鱼骨妹）</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 2: Cloud, Queue & Customization -->
+    <section class="chapter">
+      <div class="wrap">
+        <div class="chapter-head">
+          <h2>账号、云盘与曲库，都在顺手的地方。</h2>
+          <p class="chapter-copy">
+            四种全屏主题统一了顶部控制栏、底部液态玻璃悬浮条与右下角播放队列。桌面端无需切换工具就能完成本地曲库扫描、单曲或批量上传音乐云盘、边打字边搜索与封面过渡浏览。
+          </p>
+        </div>
+
+        <div class="gallery-two">
+          <figure class="figure">
+            <div class="shot-frame">
+              <img src="./media/profile-ferkim.png" alt="FerKim 个人主页与侧栏音乐云盘、本地音乐入口" width="1280" height="800" loading="lazy">
+            </div>
+            <figcaption>
+              <strong>个人主页与音乐云盘互通</strong>
+              <span>侧栏直达听歌档案、自建与收藏歌单、我的音乐云盘与本地音乐。云盘支持直接导入本地音频，本地曲库也可单曲或批量一键上传云盘。</span>
+            </figcaption>
+          </figure>
+
+          <figure class="figure">
+            <div class="shot-frame">
+              <img src="./media/glass-queue.png" alt="毛玻璃播放队列弹窗显示《冬与你》与《Let Go》" width="1280" height="800" loading="lazy">
+            </div>
+            <figcaption>
+              <strong>随时唤出的毛玻璃播放队列</strong>
+              <span>迷你播放栏与全屏右下角共享同一套队列交互，断点续播记忆最多 1,000 首曲目；搜索支持边输入边出联想与结果，排行榜支持封面飞入过渡。</span>
+            </figcaption>
+          </figure>
+        </div>
+
+        <div class="figure-wide">
+          <div class="shot-frame">
+            <img src="./media/settings.png" alt="显示与主题设置：石墨配色、通透均衡浓郁三档玻璃浓度与封面背景模糊滑块" width="1280" height="800" loading="lazy">
+          </div>
+          <div class="figure-wide-copy">
+            <h3>把克制留给默认，把自由留给设置。</h3>
+            <p>
+              「显示与主题」内置 18 种预设色彩与自定义 RGB，玻璃质感可在<strong>通透（液态玻璃）</strong>、<strong>均衡</strong>与<strong>浓郁</strong>三档间切换。
+            </p>
+            <p>
+              软件背景支持默认、跟随当前歌曲封面或挑选自定义本地图片，并能实时拖动滑块调节背景模糊强度；字体支持内置字库试用与导入本机 TTF / OTF 字体。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 3: Mobile & Technical Specs -->
+    <section class="chapter">
+      <div class="wrap">
+        <div class="chapter-head">
+          <h2>从电脑到手机，延续同一套细节手感。</h2>
+          <p class="chapter-copy">
+            窄屏与 Android 端自动将侧栏收束为底部液态玻璃导航胶囊，保留完整的渐进景深模糊歌词、从左向右逐像素羽化扫光与横滑封面切歌。
+          </p>
+        </div>
+
+        <div class="split-mobile">
+          <div class="mobile-visual">
+            <img src="./media/mobile-preview.png" alt="移动端浅色推荐页与深色播放卡片，展示《冬与你》与《Let Go》" width="1080" height="900" loading="lazy">
+          </div>
+
+          <dl class="spec-list">
+            <div class="spec-row">
+              <dt>歌词与听感</dt>
+              <dd>四种全屏剧场、逐字左向右羽化扫光、双语翻译、±15 秒单曲时间校准、无损 / Hi-Res / 超清母带音质与 0.75×–2.0× 倍速。</dd>
+            </div>
+            <div class="spec-row">
+              <dt>桌面细节</dt>
+              <dd>Windows 原生窗口缩放动画、置顶独立浮窗、半透明玻璃 MV 界面、系统托盘、任务栏缩略图与全局媒体键。</dd>
+            </div>
+            <div class="spec-row">
+              <dt>音效与识曲</dt>
+              <dd>Windows 原生实时音效引擎（8 种预设 + 强度调节）、实验性离线空间补算、系统播放内录识曲与麦克风哼唱识别。</dd>
+            </div>
+            <div class="spec-row">
+              <dt>移动端适配</dt>
+              <dd>单时钟流畅黑胶旋转、后台播放与通知栏控制、耳机断开自动暂停、系统相册选图与滑动手势交互。</dd>
+            </div>
+            <div class="spec-row">
+              <dt>账号与安全</dt>
+              <dd>扫码与短信登录、多账号切换、Windows DPAPI / Android Keystore 本地加密存储凭证，非计费网络自动缓存听过的授权歌曲。</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download Section (Versionless Permanent Latest Links) -->
+    <section class="chapter" id="download">
+      <div class="wrap">
+        <div class="chapter-head">
+          <h2>下载 Aonia</h2>
+          <p class="chapter-copy">
+            以下所有直链均固定指向 GitHub Releases 最新构建。按你的系统任选一种安装包格式即可，下载后可对照校验清单核验 SHA-256。
+          </p>
+        </div>
+
+        <div class="download-box">
+          <div class="os-tabs" role="tablist" aria-label="选择操作系统">
+            <button class="os-tab is-active" type="button" role="tab" aria-selected="true" data-os="windows">Windows</button>
+            <button class="os-tab" type="button" role="tab" aria-selected="false" data-os="android">Android</button>
+            <button class="os-tab" type="button" role="tab" aria-selected="false" data-os="macos">macOS</button>
+            <button class="os-tab" type="button" role="tab" aria-selected="false" data-os="linux">Linux</button>
+          </div>
+
+          <ul class="dl-list" id="dlList" role="tabpanel"></ul>
+
+          <div class="dl-foot">
+            <span id="dlHint"></span>
+            <div class="dl-foot-links">
+              <a href="https://github.com/coferkim/Aonia/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
+              <a href="https://github.com/coferkim/Aonia/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+            </div>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer>
-    <div class="container">
-      <div class="foot-inner">
-        <div class="brand">
-          <img src="./media/aonia-icon.png" alt="Aonia">
-          <span>Aonia</span>
-          <span class="version-chip">v1.7.3</span>
-        </div>
-        <div class="foot-links">
-          <a href="https://github.com/coferkim/Aonia" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/coferkim/Aonia/releases/tag/v1.7.3" target="_blank" rel="noopener">v1.7.3 Release</a>
+  <footer class="footer">
+    <div class="wrap">
+      <div class="footer-top">
+        <span>Aonia · 第三方开源网易云音乐客户端（GPL-3.0）</span>
+        <div class="footer-links">
+          <a href="https://github.com/coferkim/Aonia" target="_blank" rel="noopener">源码仓库</a>
           <a href="https://github.com/coferkim/Aonia/blob/main/docs/guide.md" target="_blank" rel="noopener">使用指南</a>
           <a href="https://github.com/coferkim/Aonia/issues" target="_blank" rel="noopener">问题反馈</a>
-          <a href="https://github.com/coferkim/Aonia/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 协议</a>
+          <a href="https://github.com/coferkim/Aonia/blob/main/LICENSE" target="_blank" rel="noopener">许可证</a>
         </div>
       </div>
-      <p class="disclaimer">
-        Aonia 为开源社区项目，与网易云音乐官方无关。页面展示曲目《冬与你》（万乐体 / 鱼骨妹）与《Let Go》（Beau Young Prince）及其封面与歌词版权归各自权利人所有。
+      <p class="footer-note">
+        本项目与网易云音乐官方无关。页面所有动图与截图均来自 Aonia 实际运行画面，示例曲目《冬与你》（万乐体 / 鱼骨妹）与《Let Go》（Beau Young Prince）之音频、歌词及封面版权归各自权利人所有。
       </p>
     </div>
   </footer>
 
+  <!-- Lightbox Modal -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle" aria-hidden="true">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span id="lightboxTitle"></span>
+        <button class="lightbox-close" id="lightboxClose" type="button">关闭 (Esc)</button>
+      </div>
+      <img class="lightbox-img" id="lightboxImg" src="" alt="">
+    </div>
+  </div>
+
   <script>
     (function () {
-      const root = document.documentElement;
-      const saved = localStorage.getItem('aonia-site-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      function applyTheme(mode) {
-        root.setAttribute('data-theme', mode);
-        const icon = document.getElementById('themeIcon');
-        if (icon) {
-          icon.innerHTML = mode === 'dark'
-            ? '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>'
-            : '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>';
-        }
+      var BASE = 'https://github.com/coferkim/Aonia/releases/latest/download/';
+
+      /* ── Theme Toggle ───────────────────────────────────────────── */
+      var root = document.documentElement;
+      var themeToggle = document.getElementById('themeToggle');
+      var themeIcon = document.getElementById('themeIcon');
+
+      function renderThemeIcon() {
+        var dark = root.dataset.theme === 'dark';
+        themeIcon.innerHTML = dark
+          ? '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>'
+          : '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>';
       }
-      applyTheme(saved || (prefersDark ? 'dark' : 'light'));
-      document.getElementById('themeToggle').addEventListener('click', function () {
-        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-        localStorage.setItem('aonia-site-theme', next);
-        applyTheme(next);
+      renderThemeIcon();
+
+      var uiUserPicked = false;
+      themeToggle.addEventListener('click', function () {
+        var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        try { localStorage.setItem('aonia-theme', next); } catch (e) {}
+        renderThemeIcon();
+        if (!uiUserPicked) {
+          selectUiView(next === 'dark' ? 'playing-dark' : 'playing-light', false);
+        }
       });
 
-      // Hero switcher
-      const heroImg = document.getElementById('heroPreview');
-      const heroCap = document.getElementById('heroCaption');
-      document.querySelectorAll('[data-hero-src]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          document.querySelectorAll('[data-hero-src]').forEach(function (b) { b.classList.remove('active'); });
-          btn.classList.add('active');
-          heroImg.style.opacity = '0.35';
-          setTimeout(function () {
-            heroImg.src = btn.getAttribute('data-hero-src');
-            heroCap.textContent = btn.getAttribute('data-hero-cap');
-            heroImg.style.opacity = '1';
-          }, 120);
-        });
-      });
-
-      // 4-Theme Gallery switcher
-      const themes = {
+      /* ── Live Motion Stage Switcher ─────────────────────────────── */
+      var CLIPS = {
         orbit: {
-          src: './media/lyrics-orbit.png',
-          title: '星轨 · 三维平滑运镜与整词叠影',
-          desc: '镜头在三维空间沿临界阻尼曲线推进，长歌词自动轮换宽幅横排、上下错落分栏与竖排阅读；1.7.3 深度优化 GPU 粒子图集与远景绘制，并支持英文整词叠影与左向右羽化扫光。',
-          track: '♪ Let Go — Beau Young Prince'
+          src: './media/lyrics-orbit.webp',
+          title: '星轨 · 《Let Go》— Beau Young Prince',
+          desc: '三维星河推进镜头，长句自动换列或竖排，英文叠影按完整单词浮现，逐字从左向右羽化点亮。'
         },
         duet: {
-          src: './media/lyrics-duet.png',
-          title: '双句 · 居中聚光与下一句预告',
-          desc: '由旧版「单句」升级为「双句」。当前歌词柔和点亮，下方以精致分隔线预告下一句并支持点击跳转；彻底去除背景阴影杂块，纯净呈现每一句词意。',
-          track: '♪ 冬与你 — 万乐体 / 鱼骨妹'
+          src: './media/lyrics-duet.webp',
+          title: '双句 · 《冬与你》— 万乐体 / 鱼骨妹',
+          desc: '当前句居中柔和点亮，下方以纤细分隔线与轻景深预告下一句，轻点带时间戳的下一句可直接跳转。'
         },
         vinyl: {
-          src: './media/vinyl-fullscreen.png',
-          title: '逐行黑胶 · 渐进景深与平滑旋转唱片',
-          desc: '右侧黑胶唱片按单时钟平滑旋转，左侧歌词呈现自然的上下渐进景深模糊，并支持默认、唱片居右与唱片右上三种横屏布局。',
-          track: '♪ 冬与你 — 万乐体 / 鱼骨妹'
+          src: './media/vinyl-fullscreen.webp',
+          title: '逐行黑胶 · 《冬与你》— 万乐体 / 鱼骨妹',
+          desc: '旋转黑胶唱片搭配上下渐进景深模糊歌词，横屏可选默认、唱片居右与唱片右上三种构图。'
         },
         dialogue: {
-          src: './media/lyrics-dialogue.png',
-          title: '对话 · 镜头轻推聚焦双侧气泡',
-          desc: '按歌词交替展开双侧渐变气泡，起唱前头像旁跳动输入提示，镜头柔和推近当前演唱气泡；支持自定义背景图与左右头像。',
-          track: '♪ Let Go — Beau Young Prince'
+          src: './media/lyrics-dialogue.webp',
+          title: '对话 · 《Let Go》— Beau Young Prince',
+          desc: '左右往复的渐变对话气泡，镜头随演唱轻柔推近当前句，起唱前头像旁跳动输入提示点。'
         }
       };
-      const tImg = document.getElementById('themePreview');
-      const tTitle = document.getElementById('themeTitle');
-      const tDesc = document.getElementById('themeDesc');
-      const tTrack = document.getElementById('themeTrack');
-      document.querySelectorAll('[data-theme-key]').forEach(function (btn) {
+
+      var activeClipKey = 'orbit';
+      var stageMedia = document.getElementById('stageMedia');
+      var stageTitle = document.getElementById('stageTitle');
+      var stageDesc = document.getElementById('stageDesc');
+      var clipButtons = Array.prototype.slice.call(document.querySelectorAll('[data-clip]'));
+      var swapTimer = null;
+
+      function selectClip(key) {
+        var item = CLIPS[key];
+        if (!item || key === activeClipKey) return;
+        activeClipKey = key;
+
+        clipButtons.forEach(function (btn) {
+          var on = btn.dataset.clip === key;
+          btn.classList.toggle('is-active', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+
+        clearTimeout(swapTimer);
+        stageMedia.classList.add('is-swapping');
+        swapTimer = setTimeout(function () {
+          stageMedia.src = item.src;
+          stageMedia.alt = 'Aonia 全屏' + item.title + '动效实录';
+          stageTitle.textContent = item.title;
+          stageDesc.textContent = item.desc;
+          stageMedia.classList.remove('is-swapping');
+        }, 120);
+      }
+
+      clipButtons.forEach(function (btn) {
         btn.addEventListener('click', function () {
-          const item = themes[btn.getAttribute('data-theme-key')];
-          if (!item) return;
-          document.querySelectorAll('[data-theme-key]').forEach(function (b) { b.classList.remove('active'); });
-          btn.classList.add('active');
-          tImg.style.opacity = '0.35';
-          setTimeout(function () {
-            tImg.src = item.src;
-            tImg.alt = item.title;
-            tTitle.textContent = item.title;
-            tDesc.textContent = item.desc;
-            tTrack.textContent = item.track;
-            tImg.style.opacity = '1';
-          }, 120);
+          selectClip(btn.dataset.clip);
         });
       });
 
-      // OS-aware smart primary download button
-      const ua = navigator.userAgent || '';
-      const dlBtn = document.getElementById('smartDownload');
-      const dlLabel = document.getElementById('smartDownloadLabel');
-      const base = 'https://github.com/coferkim/Aonia/releases/download/v1.7.3/';
-      let osCard = 'card-win';
-      if (/Android/i.test(ua)) {
-        dlBtn.href = base + 'Aonia-Android.apk';
-        dlLabel.textContent = '下载 Android 通用 APK (1.7.3)';
-        osCard = 'card-android';
-      } else if (/Macintosh|Mac OS X/i.test(ua)) {
-        dlBtn.href = base + 'Aonia-macOS-universal.zip';
-        dlLabel.textContent = '下载 macOS Universal ZIP (1.7.3)';
-        osCard = 'card-macos';
-      } else if (/Linux/i.test(ua)) {
-        const isArm = /aarch64|arm64/i.test(ua);
-        dlBtn.href = base + (isArm ? 'Aonia-Linux-arm64.deb' : 'Aonia-Linux-amd64.deb');
-        dlLabel.textContent = '下载 Linux ' + (isArm ? 'ARM64' : 'AMD64') + ' .deb (1.7.3)';
-        osCard = 'card-linux';
-      } else {
-        const isArmWin = /ARM64|WoA/i.test(ua);
-        dlBtn.href = base + (isArmWin ? 'Aonia-Windows-arm64-Setup.exe' : 'Aonia-Windows-x64-Setup.exe');
-        dlLabel.textContent = '下载 Windows ' + (isArmWin ? 'ARM64' : 'x64') + ' 安装包 (1.7.3)';
-        osCard = 'card-win';
+      /* Lightbox */
+      var lightbox = document.getElementById('lightbox');
+      var lightboxImg = document.getElementById('lightboxImg');
+      var lightboxTitle = document.getElementById('lightboxTitle');
+      var lightboxClose = document.getElementById('lightboxClose');
+      var stageExpandBtn = document.getElementById('stageExpandBtn');
+
+      function openLightbox() {
+        var item = CLIPS[activeClipKey];
+        lightboxImg.src = item.src;
+        lightboxImg.alt = item.title;
+        lightboxTitle.textContent = item.title;
+        lightbox.classList.add('is-open');
+        lightbox.setAttribute('aria-hidden', 'false');
+        lightboxClose.focus();
       }
-      const cardEl = document.getElementById(osCard);
-      if (cardEl) cardEl.classList.add('featured');
+
+      function closeLightbox() {
+        lightbox.classList.remove('is-open');
+        lightbox.setAttribute('aria-hidden', 'true');
+      }
+
+      stageExpandBtn.addEventListener('click', openLightbox);
+      lightboxClose.addEventListener('click', closeLightbox);
+      lightbox.addEventListener('click', function (e) {
+        if (e.target === lightbox) closeLightbox();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && lightbox.classList.contains('is-open')) {
+          closeLightbox();
+          return;
+        }
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (e.key === '1') selectClip('orbit');
+        if (e.key === '2') selectClip('duet');
+        if (e.key === '3') selectClip('vinyl');
+        if (e.key === '4') selectClip('dialogue');
+      });
+
+      /* ── Desktop Interface Switcher ─────────────────────────────── */
+      var UI_VIEWS = {
+        'playing-light': {
+          src: './media/hero-nowplaying.png',
+          note: 'FerKim · 浅色封面背景与播放卡片 · 《冬与你》（万乐体 / 鱼骨妹）'
+        },
+        'playing-dark': {
+          src: './media/let-go-player.png',
+          note: 'FerKim · 深色封面背景与播放卡片 · 《Let Go》（Beau Young Prince）'
+        },
+        'discover-light': {
+          src: './media/discover-light.png',
+          note: 'FerKim · 浅色推荐首页与底部通透液态玻璃迷你播放栏'
+        },
+        'discover-dark': {
+          src: './media/discover-dark.png',
+          note: 'FerKim · 深色推荐首页与全局封面背景'
+        }
+      };
+
+      var uiImg = document.getElementById('uiPreviewImg');
+      var uiNote = document.getElementById('uiPreviewNote');
+      var uiButtons = Array.prototype.slice.call(document.querySelectorAll('[data-ui]'));
+      var uiTimer = null;
+
+      function selectUiView(key, byUser) {
+        var v = UI_VIEWS[key];
+        if (!v) return;
+        if (byUser) uiUserPicked = true;
+        uiButtons.forEach(function (btn) {
+          var on = btn.dataset.ui === key;
+          btn.classList.toggle('is-active', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        clearTimeout(uiTimer);
+        uiImg.classList.add('is-swapping');
+        uiTimer = setTimeout(function () {
+          uiImg.src = v.src;
+          uiImg.alt = v.note;
+          uiNote.textContent = v.note;
+          uiImg.classList.remove('is-swapping');
+        }, 100);
+      }
+
+      uiButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          selectUiView(btn.dataset.ui, true);
+        });
+      });
+
+      if (root.dataset.theme === 'dark') {
+        selectUiView('playing-dark', false);
+      }
+
+      /* ── OS-Aware Download Panel ────────────────────────────────── */
+      var DOWNLOADS = {
+        windows: {
+          heroLabel: '下载 Windows 版',
+          heroFile: 'Aonia-Windows-x64-Setup.exe',
+          hint: '推荐 EXE 安装向导或 MSI 安装包；便携 ZIP 请完整解压并保留全部 DLL 与 data/ 目录后运行 aonia.exe。',
+          items: [
+            { label: 'Windows x64 安装向导', rec: true, file: 'Aonia-Windows-x64-Setup.exe', note: '绝大多数 Intel / AMD 电脑' },
+            { label: 'Windows x64 MSI 安装包', file: 'Aonia-Windows-x64.msi', note: '标准 Windows Installer 格式' },
+            { label: 'Windows x64 ZIP 便携版', file: 'Aonia-Windows-x64.zip', note: '免安装，解压即用' },
+            { label: 'Windows ARM64 安装向导', file: 'Aonia-Windows-arm64-Setup.exe', note: '骁龙等 ARM 架构 Windows 设备' },
+            { label: 'Windows ARM64 MSI 安装包', file: 'Aonia-Windows-arm64.msi', note: 'ARM64 标准 Windows Installer' },
+            { label: 'Windows ARM64 ZIP 便携版', file: 'Aonia-Windows-arm64.zip', note: 'ARM64 免安装便携包' }
+          ]
+        },
+        android: {
+          heroLabel: '下载 Android 版',
+          heroFile: 'Aonia-Android.apk',
+          hint: '不确定手机处理器架构时直接安装通用 APK 即可；覆盖升级需保持相同签名。',
+          items: [
+            { label: '通用 APK', rec: true, file: 'Aonia-Android.apk', note: '兼容主流 64 位与 32 位 Android 设备' },
+            { label: 'arm64-v8a 分包 APK', file: 'Aonia-Android-arm64-v8a.apk', note: '现代 64 位 Android 手机，体积更小' },
+            { label: 'armeabi-v7a 分包 APK', file: 'Aonia-Android-armeabi-v7a.apk', note: '旧款 32 位 Android 设备' }
+          ]
+        },
+        macos: {
+          heroLabel: '下载 macOS 版',
+          heroFile: 'Aonia-macOS-universal.zip',
+          hint: '解压后将 aonia.app 拖入「应用程序」文件夹；应用尚未经过 Apple 公证，首次打开需在系统设置中允许。',
+          items: [
+            { label: 'Universal ZIP（Apple Silicon & Intel）', rec: true, file: 'Aonia-macOS-universal.zip', note: '原生支持 M 系列与 Intel Mac' }
+          ]
+        },
+        linux: {
+          heroLabel: '下载 Linux 版',
+          heroFile: 'Aonia-Linux-amd64.deb',
+          hint: 'Debian / Ubuntu 及兼容发行版可直接 sudo apt install ./Aonia-Linux-amd64.deb，需 GTK 3 与 GStreamer 插件。',
+          items: [
+            { label: 'Linux AMD64 DEB 安装包', rec: true, file: 'Aonia-Linux-amd64.deb', note: 'Debian / Ubuntu 及衍生发行版' },
+            { label: 'Linux AMD64 tar.gz 压缩包', file: 'Aonia-Linux-amd64.tar.gz', note: '通用发行版解压运行' },
+            { label: 'Linux ARM64 DEB 安装包', file: 'Aonia-Linux-arm64.deb', note: 'ARM64 架构 Debian / Ubuntu' },
+            { label: 'Linux ARM64 tar.gz 压缩包', file: 'Aonia-Linux-arm64.tar.gz', note: 'ARM64 通用压缩包' }
+          ]
+        }
+      };
+
+      function detectOS() {
+        var ua = (navigator.userAgent || '').toLowerCase();
+        var plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+        if (/android/.test(ua)) return 'android';
+        if (/mac/.test(plat) || /macintosh/.test(ua)) return 'macos';
+        if (/linux/.test(plat) && !/android/.test(ua)) return 'linux';
+        return 'windows';
+      }
+
+      var osTabs = Array.prototype.slice.call(document.querySelectorAll('[data-os]'));
+      var dlList = document.getElementById('dlList');
+      var dlHint = document.getElementById('dlHint');
+      var heroBtn = document.getElementById('heroDownloadBtn');
+      var heroLabel = document.getElementById('heroDownloadLabel');
+
+      function renderOS(osKey) {
+        var group = DOWNLOADS[osKey] || DOWNLOADS.windows;
+        osTabs.forEach(function (tab) {
+          var on = tab.dataset.os === osKey;
+          tab.classList.toggle('is-active', on);
+          tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+
+        dlList.innerHTML = group.items.map(function (item) {
+          var recBadge = item.rec ? '<span class="dl-rec">推荐</span>' : '';
+          var btnClass = item.rec ? 'dl-btn is-primary' : 'dl-btn';
+          return (
+            '<li class="dl-row">' +
+              '<div class="dl-label"><span>' + item.label + '</span>' + recBadge + '</div>' +
+              '<div class="dl-file"><code>' + item.file + '</code><span>' + item.note + '</span></div>' +
+              '<a class="' + btnClass + '" href="' + BASE + item.file + '">下载</a>' +
+            '</li>'
+          );
+        }).join('');
+
+        dlHint.textContent = group.hint;
+      }
+
+      osTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          renderOS(tab.dataset.os);
+        });
+      });
+
+      var detected = detectOS();
+      var detectedGroup = DOWNLOADS[detected] || DOWNLOADS.windows;
+      heroBtn.href = BASE + detectedGroup.heroFile;
+      heroLabel.textContent = detectedGroup.heroLabel;
+      renderOS(detected);
     })();
   </script>
 </body>
