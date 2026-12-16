@@ -137,6 +137,7 @@ class Appearance extends ChangeNotifier {
   int refreshRate = 60;
   bool spatial = false;
   bool reduceMotion = false;
+  bool antiGhosting = false;
   LyricScene lyricScene = LyricScene.classic;
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
@@ -483,6 +484,12 @@ class Appearance extends ChangeNotifier {
     save();
   }
 
+  void setAntiGhosting(bool value) {
+    if (antiGhosting == value) return;
+    antiGhosting = value;
+    save();
+  }
+
   void setSpatialPlaylist(String id, String name, bool selected) {
     if (selected) {
       spatialPlaylists[id] = name;
@@ -539,6 +546,7 @@ class Appearance extends ChangeNotifier {
       unawaited(DisplayRefresh.instance.apply(refreshRate));
       spatial = data['spatial'] == true;
       reduceMotion = data['reduceMotion'] == true;
+      antiGhosting = data['antiGhosting'] == true;
       lyricScene =
           LyricScene.values
               .where((scene) => scene.name == data['lyricScene'])
@@ -633,6 +641,7 @@ class Appearance extends ChangeNotifier {
     'refreshRate': refreshRate,
     'spatial': spatial,
     'reduceMotion': reduceMotion,
+    'antiGhosting': antiGhosting,
     'focusLyrics': focusLyrics,
     'lyricScene': lyricScene.name,
     'lyricTone': lyricTone?.name,

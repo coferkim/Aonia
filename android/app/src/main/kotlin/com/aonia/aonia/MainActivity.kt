@@ -8,7 +8,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +37,12 @@ class MainActivity : AudioServiceActivity() {
         // The media service and each Activity use the same engine and live player.
         AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
+        // Keep standard 32-bit sRGB composition so older and aftermarket
+        // replacement displays avoid wide-gamut / HDR overdrive smearing.
+        window.setFormat(PixelFormat.RGBA_8888)
+        if (Build.VERSION.SDK_INT >= 26) {
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+        }
     }
 
     override fun getCachedEngineId(): String = AudioServicePlugin.getFlutterEngineId()

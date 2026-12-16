@@ -17,9 +17,16 @@ class FrostedSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
+    final noBlur = colors.high || colors.antiGhosting;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: colors.high ? 1 : strength),
+        color: colors.surface.withValues(
+          alpha: colors.high
+              ? 1
+              : colors.antiGhosting
+              ? .94
+              : strength,
+        ),
         borderRadius: radius,
         border: Border.all(
           color: colors.high
@@ -32,7 +39,7 @@ class FrostedSurface extends StatelessWidget {
     );
     return ClipRRect(
       borderRadius: radius,
-      child: colors.high
+      child: noBlur
           ? panel
           : BackdropFilter(
               filter: ui.ImageFilter.blur(sigmaX: 19, sigmaY: 19),

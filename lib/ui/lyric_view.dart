@@ -7,7 +7,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:flutter/rendering.dart'
     show
         PaintingContext,
@@ -170,11 +171,12 @@ class LyricView extends StatefulWidget {
     this.textHitOnly = false,
     this.density = LyricDensity.standard,
     this.centered = false,
+    this.chromeVisible = true,
   });
   final List<LyricLine> lines;
   final StudioController studio;
   final LyricDensity density;
-  final bool textHitOnly, centered;
+  final bool textHitOnly, centered, chromeVisible;
   @override
   State<LyricView> createState() => _LyricViewState();
 }
@@ -287,6 +289,7 @@ class _LyricViewState extends State<LyricView> {
           intro: index < 0,
           chat: widget.density == LyricDensity.chat,
           showTranslation: showTranslation,
+          chromeVisible: widget.chromeVisible,
         );
       } else {
         content = _FocusLyrics(
@@ -382,18 +385,37 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     centerLine();
   }
 
+  void _followNow(int index, {required bool animate}) {
+    final map = geometry;
+    if (map == null ||
+        !scroll.hasClients ||
+        !scroll.position.hasContentDimensions ||
+        index < 0 ||
+        index >= map.lines.length) {
+      return;
+    }
+    final target =
+        leadSpace +
+        map.starts[index] -
+        (viewport.height - map.extent(index)) * .45;
+    scroll.follow(target, animate: animate && !scroll.reduceMotion);
+  }
+
   void centerLine({bool animate = true}) {
     final serial = ++revision, index = widget.active;
     if (browsing || index < 0 || index >= widget.lines.length) return;
+    // Start the scroll spring on the exact same frame as the highlight change
+    // whenever layout geometry is already current, eliminating 1-frame hitching.
+    if (geometry != null &&
+        geometry!.lines == widget.lines &&
+        scroll.hasClients &&
+        scroll.position.hasContentDimensions) {
+      _followNow(index, animate: animate);
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || serial != revision || !scroll.hasClients) return;
-      final map = geometry;
-      if (map == null || !scroll.position.hasContentDimensions) return;
-      final target =
-          leadSpace +
-          map.starts[index] -
-          (viewport.height - map.extent(index)) * .45;
-      scroll.follow(target, animate: animate && !quiet(context));
+      if (!mounted || serial != revision) return;
+      _followNow(index, animate: animate);
     });
   }
 
@@ -527,197 +549,41 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
                 ? 0.0
                 : (widget.active - index).abs().clamp(0, 5).toDouble();
             final canSeek = line.time != null && widget.onSeek != null;
-            void seek() {
-              if (canSeek) widget.onSeek!(index);
-            }
-
-            final translation = bilingual ? line.translation : null;
-            final align = widget.centered ? TextAlign.center : TextAlign.start;
-            final title =
-                selected &&
-                    !browsing &&
-                    line.words.isNotEmpty &&
-                    widget.studio != null &&
-                    !colors.high &&
-                    !reduced
-                ? _TimedWords(line: line, studio: widget.studio!, align: align)
-                : Text(
-                    line.text,
-                    maxLines: null,
-                    softWrap: true,
-                    textAlign: align,
-                  );
-            final lineBlock = translation == null || translation.isEmpty
-                ? title
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: widget.centered
-                        ? CrossAxisAlignment.center
-                        : CrossAxisAlignment.start,
-                    children: [
-                      title,
-                      SizedBox(height: translationGap),
-                      AnimatedDefaultTextStyle(
-                        duration: motionTime(context, 220),
-                        curve: stateEase,
-                        style: translationStyle.copyWith(
-                          color: selected
-                              ? activeTranslationInk
-                              : inactiveTranslationInk,
-                          fontWeight: selected
-                              ? (boldText ? FontWeight.w700 : FontWeight.w500)
-                              : (boldText ? FontWeight.w500 : FontWeight.w400),
-                          shadows: selected
-                              ? activeTransHalo
-                              : inactiveTransHalo,
-                        ),
-                        child: Text(
-                          translation,
-                          maxLines: null,
-                          softWrap: true,
-                          textAlign: align,
-                        ),
-                      ),
-                    ],
-                  );
-            final words = TweenAnimationBuilder<double>(
-              tween: Tween(end: distance),
-              curve: Curves.easeOutCubic,
-              duration: motionTime(context, 480),
-              builder: (_, depth, child) {
-                // Progressive optical depth-of-field blur: razor sharp on the
-                // active line and smoothly blurrier the farther above/below.
-                final sigma = depth <= .01
-                    ? 0.0
-                    : (math.pow(depth, 1.12) * (compact ? 1.15 : 1.38))
-                          .clamp(0.0, 6.0)
-                          .toDouble();
-                return Opacity(
-                  opacity: (1 - .76 * math.pow(depth / 5, 1.12)).clamp(
-                    .14,
-                    1.0,
-                  ),
-                  child: ImageFiltered(
-                    enabled: sigma > .05,
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: sigma,
-                      sigmaY: sigma,
-                      tileMode: TileMode.decal,
-                    ),
-                    child: child,
-                  ),
-                );
-              },
-              child: lineBlock,
-            );
-            final text = Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: textInset,
-                vertical: verticalPadding,
-              ),
-              child: TweenAnimationBuilder<double>(
-                duration: motionTime(context, 440),
-                curve: Curves.easeOutCubic,
-                tween: Tween(end: selected ? 1 : 0),
-                builder: (context, emphasis, child) => Transform.translate(
-                  offset: Offset(
-                    (widget.centered || reduced
-                            ? 0
-                            : compact
-                            ? 4
-                            : 10) *
-                        (1 - emphasis),
-                    0,
-                  ),
-                  child: Transform.scale(
-                    scale: reduced ? 1 : .90 + .10 * emphasis,
-                    alignment: widget.centered
-                        ? Alignment.center
-                        : Alignment.centerLeft,
-                    child: showCueBar
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Opacity(
-                                opacity: emphasis.clamp(0.0, 1.0),
-                                child: Transform.scale(
-                                  scaleY: .35 + .65 * emphasis,
-                                  child: Container(
-                                    width: 3.5,
-                                    height: (density.fontSize * .78).clamp(
-                                      18.0,
-                                      30.0,
-                                    ),
-                                    margin: const EdgeInsets.only(right: 12),
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(999),
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          colors.accent.withValues(alpha: .42),
-                                          colors.lyricInk,
-                                          colors.accent.withValues(alpha: .42),
-                                        ],
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: colors.accent.withValues(
-                                            alpha: colors.dark ? .55 : .32,
-                                          ),
-                                          blurRadius: 10,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Expanded(child: child!),
-                            ],
-                          )
-                        : child,
-                  ),
-                ),
-                child: AnimatedDefaultTextStyle(
-                  duration: motionTime(context, 400),
-                  curve: stateEase,
-                  style: style.copyWith(
-                    fontWeight: selected
-                        ? FontWeight.w700
-                        : (boldText ? FontWeight.w600 : FontWeight.w500),
-                    color: selected ? emphasisInk : colors.muted,
-                    shadows: selected ? activeHalo : inactiveHalo,
-                  ),
-                  child: widget.textHitOnly
-                      ? Align(
-                          alignment: Alignment.centerLeft,
-                          child: Semantics(
-                            key: ValueKey('lyric-$index'),
-                            button: canSeek,
-                            selected: selected,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: seek,
-                              onLongPress: canSeek ? seek : null,
-                              child: words,
-                            ),
-                          ),
-                        )
-                      : words,
-                ),
-              ),
-            );
-            if (widget.textHitOnly || !canSeek) {
-              return text;
-            }
-            return SpringTap(
-              key: ValueKey('lyric-$index'),
-              label: line.text,
+            return _SyncedLyricRow(
+              index: index,
+              line: line,
+              translation: bilingual ? line.translation : null,
               selected: selected,
-              hint: false,
-              hoverTint: false,
-              onTap: () => widget.onSeek!(index),
-              child: text,
+              distance: distance,
+              browsing: browsing,
+              compact: compact,
+              centered: widget.centered,
+              textHitOnly: widget.textHitOnly,
+              showCueBar: showCueBar,
+              canSeek: canSeek,
+              onSeek: canSeek ? () => widget.onSeek!(index) : null,
+              studio: widget.studio,
+              reduced: reduced,
+              colors: colors,
+              density: density,
+              emphasisInk: emphasisInk,
+              activeTranslationInk: activeTranslationInk,
+              inactiveTranslationInk: inactiveTranslationInk,
+              activeHalo: activeHalo,
+              inactiveHalo: inactiveHalo,
+              activeTransHalo: activeTransHalo,
+              inactiveTransHalo: inactiveTransHalo,
+              style: style,
+              translationStyle: translationStyle,
+              translationGap: translationGap,
+              textInset: textInset,
+              verticalPadding: verticalPadding,
+              boldText: boldText,
+              align: widget.centered ? TextAlign.center : TextAlign.start,
+              direction: direction,
+              scaler: scaler,
+              locale: locale,
+              textHeightBehavior: textHeightBehavior,
             );
           }),
         );
@@ -773,38 +639,37 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
         final content = Stack(
           fit: StackFit.expand,
           children: [
-            TweenAnimationBuilder<double>(
-              tween: Tween(
-                end: colors.high || browsing || viewport.height < 210
-                    ? 0.0
-                    : 1.0,
-              ),
-              duration: motionTime(context, 260),
-              curve: cleanEase,
-              child: RepaintBoundary(child: score),
-              builder: (_, amount, child) => _ScoreEdgeFade(
-                strength: amount,
-                child: AmbientMotion(
-                  enabled:
-                      widget.playing &&
-                      widget.active >= 0 &&
-                      !browsing &&
-                      !hovered &&
-                      pointers.isEmpty,
-                  period: const Duration(seconds: 18),
-                  builder: (context, phase) => AnimatedBuilder(
-                    animation: phase,
-                    child: child,
-                    builder: (_, child) => Transform.translate(
-                      key: const ValueKey('lyrics-ambient-drift'),
-                      transformHitTests: false,
-                      offset: Offset(
-                        math.sin(phase.value * 2 * math.pi) * .85,
-                        math.sin(phase.value * 4 * math.pi) * .65,
-                      ),
-                      child: child,
-                    ),
+            AmbientMotion(
+              enabled:
+                  widget.playing &&
+                  widget.active >= 0 &&
+                  !browsing &&
+                  !hovered &&
+                  pointers.isEmpty,
+              period: const Duration(seconds: 18),
+              builder: (context, phase) => AnimatedBuilder(
+                animation: phase,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(
+                    end: colors.high || browsing || viewport.height < 210
+                        ? 0.0
+                        : 1.0,
                   ),
+                  duration: motionTime(context, 260),
+                  curve: cleanEase,
+                  child: score,
+                  builder: (_, amount, child) => RepaintBoundary(
+                    child: _ScoreEdgeFade(strength: amount, child: child!),
+                  ),
+                ),
+                builder: (_, child) => Transform.translate(
+                  key: const ValueKey('lyrics-ambient-drift'),
+                  transformHitTests: false,
+                  offset: Offset(
+                    math.sin(phase.value * 2 * math.pi) * .85,
+                    math.sin(phase.value * 4 * math.pi) * .65,
+                  ),
+                  child: child,
                 ),
               ),
             ),
@@ -842,4 +707,409 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
       },
     );
   }
+}
+
+/// Single scrolling lyric row with synchronized highlight glide and GPU-cached
+/// bloom so switching the active line never triggers per-frame CPU text-shadow
+/// re-blurring or mid-tween font-weight layout pops.
+class _SyncedLyricRow extends StatefulWidget {
+  const _SyncedLyricRow({
+    required this.index,
+    required this.line,
+    required this.translation,
+    required this.selected,
+    required this.distance,
+    required this.browsing,
+    required this.compact,
+    required this.centered,
+    required this.textHitOnly,
+    required this.showCueBar,
+    required this.canSeek,
+    required this.onSeek,
+    required this.studio,
+    required this.reduced,
+    required this.colors,
+    required this.density,
+    required this.emphasisInk,
+    required this.activeTranslationInk,
+    required this.inactiveTranslationInk,
+    required this.activeHalo,
+    required this.inactiveHalo,
+    required this.activeTransHalo,
+    required this.inactiveTransHalo,
+    required this.style,
+    required this.translationStyle,
+    required this.translationGap,
+    required this.textInset,
+    required this.verticalPadding,
+    required this.boldText,
+    required this.align,
+    required this.direction,
+    required this.scaler,
+    required this.locale,
+    required this.textHeightBehavior,
+  });
+
+  final int index;
+  final LyricLine line;
+  final String? translation;
+  final bool selected,
+      browsing,
+      compact,
+      centered,
+      textHitOnly,
+      showCueBar,
+      canSeek,
+      reduced,
+      boldText;
+  final double distance, translationGap, textInset, verticalPadding;
+  final VoidCallback? onSeek;
+  final StudioController? studio;
+  final StudioPalette colors;
+  final LyricDensity density;
+  final Color emphasisInk, activeTranslationInk, inactiveTranslationInk;
+  final List<Shadow> activeHalo, inactiveHalo, activeTransHalo, inactiveTransHalo;
+  final TextStyle style, translationStyle;
+  final TextAlign align;
+  final TextDirection direction;
+  final TextScaler scaler;
+  final Locale? locale;
+  final TextHeightBehavior? textHeightBehavior;
+
+  @override
+  State<_SyncedLyricRow> createState() => _SyncedLyricRowState();
+}
+
+class _SyncedLyricRowState extends State<_SyncedLyricRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _emphasisCtrl = AnimationController(
+    vsync: this,
+    value: widget.selected ? 1.0 : 0.0,
+  );
+
+  @override
+  void didUpdateWidget(_SyncedLyricRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.line.text != oldWidget.line.text ||
+        widget.line.time != oldWidget.line.time) {
+      _emphasisCtrl.value = widget.selected ? 1.0 : 0.0;
+      return;
+    }
+    if (widget.selected != oldWidget.selected) {
+      final duration = motionTime(context, 460);
+      if (duration == Duration.zero) {
+        _emphasisCtrl.value = widget.selected ? 1.0 : 0.0;
+      } else {
+        _emphasisCtrl.animateTo(
+          widget.selected ? 1.0 : 0.0,
+          duration: duration,
+          curve: cleanEase,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _emphasisCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = widget.colors;
+    final fixedWeight = widget.boldText ? FontWeight.w700 : FontWeight.w600;
+    final fixedTransWeight = widget.boldText
+        ? FontWeight.w600
+        : FontWeight.w500;
+    final useTimedWords =
+        widget.selected &&
+        !widget.browsing &&
+        widget.line.words.isNotEmpty &&
+        widget.studio != null &&
+        !colors.high &&
+        !widget.reduced;
+    final activeGlowStyle = widget.style.copyWith(
+      fontWeight: fixedWeight,
+      color: widget.emphasisInk,
+      shadows: widget.activeHalo,
+    );
+
+    final Widget foregroundTitle = useTimedWords
+        ? _TimedWords(
+            line: widget.line,
+            studio: widget.studio!,
+            align: widget.align,
+          )
+        : Builder(
+            // Strip animated shadows from the live foreground paragraph so Skia
+            // never re-blurs 38px glyph masks on the CPU every frame; the static
+            // bloom sits in the GPU-cached RepaintBoundary directly behind.
+            builder: (context) => Text(
+              widget.line.text,
+              maxLines: null,
+              softWrap: true,
+              textAlign: widget.align,
+              style: DefaultTextStyle.of(
+                context,
+              ).style.copyWith(shadows: const []),
+            ),
+          );
+
+    final Widget title = useTimedWords || colors.high
+        ? foregroundTitle
+        : Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: -_StaticLyricGlowPainter.pad,
+                right: -_StaticLyricGlowPainter.pad,
+                top: -_StaticLyricGlowPainter.pad,
+                bottom: -_StaticLyricGlowPainter.pad,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: FadeTransition(
+                      opacity: _emphasisCtrl,
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _StaticLyricGlowPainter(
+                            text: widget.line.text,
+                            style: activeGlowStyle,
+                            align: widget.align,
+                            direction: widget.direction,
+                            scaler: widget.scaler,
+                            locale: widget.locale,
+                            textHeightBehavior: widget.textHeightBehavior,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              foregroundTitle,
+            ],
+          );
+
+    final translation = widget.translation;
+    final lineBlock = translation == null || translation.isEmpty
+        ? title
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: widget.centered
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            children: [
+              title,
+              SizedBox(height: widget.translationGap),
+              AnimatedDefaultTextStyle(
+                duration: motionTime(context, 460),
+                curve: cleanEase,
+                style: widget.translationStyle.copyWith(
+                  color: widget.selected
+                      ? widget.activeTranslationInk
+                      : widget.inactiveTranslationInk,
+                  fontWeight: fixedTransWeight,
+                  shadows: widget.selected
+                      ? widget.activeTransHalo
+                      : widget.inactiveTransHalo,
+                ),
+                child: Text(
+                  translation,
+                  maxLines: null,
+                  softWrap: true,
+                  textAlign: widget.align,
+                ),
+              ),
+            ],
+          );
+
+    final words = TweenAnimationBuilder<double>(
+      tween: Tween(end: widget.distance),
+      curve: cleanEase,
+      duration: motionTime(context, 460),
+      builder: (_, depth, child) {
+        // Gentle optical depth-of-field blur: razor sharp on the active line and
+        // softly diffused farther away without smearing nearby lines or choking GPU.
+        final rawSigma = colors.antiGhosting || depth <= .01
+            ? 0.0
+            : (math.pow(depth, 1.04) * (widget.compact ? .52 : .68))
+                  .clamp(0.0, 2.6)
+                  .toDouble();
+        final sigma = rawSigma <= .05
+            ? 0.0
+            : (rawSigma * 8).roundToDouble() / 8;
+        return Opacity(
+          opacity: (1 - .76 * math.pow(depth / 5, 1.12)).clamp(.14, 1.0),
+          child: ImageFiltered(
+            enabled: sigma > .05,
+            imageFilter: ImageFilter.blur(
+              sigmaX: sigma,
+              sigmaY: sigma,
+              tileMode: TileMode.decal,
+            ),
+            child: child,
+          ),
+        );
+      },
+      child: lineBlock,
+    );
+
+    final styledWords = AnimatedDefaultTextStyle(
+      duration: motionTime(context, 460),
+      curve: cleanEase,
+      style: widget.style.copyWith(
+        fontWeight: fixedWeight,
+        color: widget.selected ? widget.emphasisInk : colors.muted,
+        shadows: widget.selected ? widget.activeHalo : widget.inactiveHalo,
+      ),
+      child: widget.textHitOnly
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: Semantics(
+                key: ValueKey('lyric-${widget.index}'),
+                button: widget.canSeek,
+                selected: widget.selected,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onSeek,
+                  onLongPress: widget.onSeek,
+                  child: words,
+                ),
+              ),
+            )
+          : words,
+    );
+
+    final Widget cueBar = Container(
+      width: 3.5,
+      height: (widget.density.fontSize * .78).clamp(18.0, 30.0),
+      margin: const EdgeInsets.only(right: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            colors.accent.withValues(alpha: .42),
+            colors.lyricInk,
+            colors.accent.withValues(alpha: .42),
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: colors.accent.withValues(alpha: colors.dark ? .55 : .32),
+            blurRadius: 10,
+          ),
+        ],
+      ),
+    );
+
+    final text = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: widget.textInset,
+        vertical: widget.verticalPadding,
+      ),
+      child: AnimatedBuilder(
+        animation: _emphasisCtrl,
+        child: styledWords,
+        builder: (context, child) {
+          final emphasis = _emphasisCtrl.value;
+          return Transform.translate(
+            offset: Offset(
+              (widget.centered || widget.reduced
+                      ? 0
+                      : widget.compact
+                      ? 4
+                      : 10) *
+                  (1 - emphasis),
+              0,
+            ),
+            child: Transform.scale(
+              scale: widget.reduced ? 1 : .91 + .09 * emphasis,
+              alignment: widget.centered
+                  ? Alignment.center
+                  : Alignment.centerLeft,
+              child: widget.showCueBar
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Opacity(
+                          opacity: emphasis.clamp(0.0, 1.0),
+                          child: Transform.scale(
+                            scaleY: .35 + .65 * emphasis,
+                            child: cueBar,
+                          ),
+                        ),
+                        Expanded(child: child!),
+                      ],
+                    )
+                  : child,
+            ),
+          );
+        },
+      ),
+    );
+
+    if (widget.textHitOnly || !widget.canSeek) {
+      return text;
+    }
+    return SpringTap(
+      key: ValueKey('lyric-${widget.index}'),
+      label: widget.line.text,
+      selected: widget.selected,
+      hint: false,
+      hoverTint: false,
+      onTap: widget.onSeek,
+      child: text,
+    );
+  }
+}
+
+class _StaticLyricGlowPainter extends CustomPainter {
+  const _StaticLyricGlowPainter({
+    required this.text,
+    required this.style,
+    required this.align,
+    required this.direction,
+    required this.scaler,
+    required this.locale,
+    required this.textHeightBehavior,
+  });
+
+  static const double pad = 42.0;
+
+  final String text;
+  final TextStyle style;
+  final TextAlign align;
+  final TextDirection direction;
+  final TextScaler scaler;
+  final Locale? locale;
+  final TextHeightBehavior? textHeightBehavior;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final contentWidth = math.max(1.0, size.width - pad * 2);
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textAlign: align,
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+      textHeightBehavior: textHeightBehavior,
+    )..layout(minWidth: contentWidth, maxWidth: contentWidth);
+    painter.paint(canvas, const Offset(pad, pad));
+    painter.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_StaticLyricGlowPainter old) =>
+      old.text != text ||
+      old.style != style ||
+      old.align != align ||
+      old.direction != direction ||
+      old.scaler != scaler ||
+      old.locale != locale ||
+      old.textHeightBehavior != textHeightBehavior;
 }

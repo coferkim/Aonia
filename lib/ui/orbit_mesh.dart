@@ -779,13 +779,14 @@ class _OrbitMesh extends CustomPainter {
   // Pack all 4 procedural point-cloud shapes into flat Float32Lists (x, y, z)
   // so every frame runs cache-hot with zero heap allocations.
   static final List<Float32List> _models = List.generate(4, (kind) {
-    final buffer = Float32List(28 * 12 * 3);
+    const uCount = 28, vCount = 12;
+    final buffer = Float32List(uCount * vCount * 3);
     var offset = 0;
-    for (var i = 0; i < 28; i++) {
-      final a = i * math.pi / 14;
+    for (var i = 0; i < uCount; i++) {
+      final a = i * (2 * math.pi / uCount);
       final ca = math.cos(a), sa = math.sin(a);
-      for (var j = 0; j < 12; j++) {
-        final b = j * math.pi / 6;
+      for (var j = 0; j < vCount; j++) {
+        final b = j * (2 * math.pi / vCount);
         final cb = math.cos(b), sb = math.sin(b);
         final r = .74 + .235 * cb;
         switch (kind) {
@@ -795,11 +796,11 @@ class _OrbitMesh extends CustomPainter {
             buffer[offset++] = .235 * sb;
           case 1:
             buffer[offset++] = .53 * ca;
-            buffer[offset++] = j * .15 - .825;
+            buffer[offset++] = j * .183 - .825;
             buffer[offset++] = .53 * sa;
           case 2:
-            buffer[offset++] = i / 14 - 1;
-            buffer[offset++] = j * .13 - .715;
+            buffer[offset++] = i * (2.0 / uCount) - 1;
+            buffer[offset++] = j * .158 - .715;
             buffer[offset++] = .31 * math.sin(a + b * .42);
           default:
             buffer[offset++] = ca * sb;
@@ -811,39 +812,40 @@ class _OrbitMesh extends CustomPainter {
     return buffer;
   });
 
-  // Pre-bake a tiny 128x64 GPU sprite atlas once (left 64x64: crisp AA circle
-  // for point-cloud vertices & trail dots; right 64x64: exact 3-layer beacon
-  // glow halo). Using drawRawAtlas collapses ~400 draw calls and ~8,700 Skia
-  // StrokeCap.round circle tessellations per frame into 2 batched GPU calls.
+  // Pre-bake a compact 64x32 GPU sprite atlas once (left 32x32: crisp AA dot
+  // for point-cloud vertices & trail dots; right 32x32: exact 3-layer beacon
+  // glow halo). Keeping texels close to on-screen dot size (1-5px) prevents
+  // L1 texture cache thrashing on mobile TBDR and desktop GPUs.
   static ui.Image? _spriteAtlas;
   static ui.Image _ensureAtlas() {
     final cached = _spriteAtlas;
     if (cached != null) return cached;
     final recorder = ui.PictureRecorder();
-    final c = Canvas(recorder, const Rect.fromLTWH(0, 0, 128, 64));
+    final c = Canvas(recorder, const Rect.fromLTWH(0, 0, 64, 32));
     final p = Paint()..isAntiAlias = true;
-    // Left sprite (0..64, 0..64): solid white AA circle, center (32,32), r=28.
+    // Left sprite (0..32, 0..32): solid white AA circle, center (16,16), r=12.
     p.color = const Color(0xffffffff);
-    c.drawCircle(const Offset(32, 32), 28, p);
-    // Right sprite (64..128, 0..64): exact 3-ring beacon glow, center (96,32),
-    // outer r=30 -> matches r*4.2 / r*2.8 / r*1.62 with 0.11 / 0.11 / 0.96 alpha.
+    c.drawCircle(const Offset(16, 16), 12, p);
+    // Right sprite (32..64, 0..32): exact 3-ring beacon glow, center (48,16),
+    // outer r=14 -> matches r*4.2 / r*2.8 / r*1.62 with 0.11 / 0.11 / 0.96 alpha.
     p.color = const Color(0xffffffff).withValues(alpha: .11);
-    c.drawCircle(const Offset(96, 32), 30, p);
-    c.drawCircle(const Offset(96, 32), 20, p);
+    c.drawCircle(const Offset(48, 16), 14, p);
+    c.drawCircle(const Offset(48, 16), 9.33, p);
     p.color = const Color(0xffffffff).withValues(alpha: .96);
-    c.drawCircle(const Offset(96, 32), 11.57, p);
+    c.drawCircle(const Offset(48, 16), 5.4, p);
     final picture = recorder.endRecording();
-    final image = picture.toImageSync(128, 64);
+    final image = picture.toImageSync(64, 32);
     picture.dispose();
     return _spriteAtlas = image;
   }
 
-  // Reusable batch buffers for zero-allocation per-frame drawRawAtlas calls.
+  // Shared static batch buffers: zero heap allocation across lyric changes and
+  // per-frame paints (CustomPainter.paint always runs synchronously on UI thread).
   static const int _batchCap = 4096;
-  final _transforms = Float32List(_batchCap * 4);
-  final _rects = Float32List(_batchCap * 4);
-  final _colors = Int32List(_batchCap);
-  final _atlasPaint = Paint()..filterQuality = FilterQuality.low;
+  static final _transforms = Float32List(_batchCap * 4);
+  static final _rects = Float32List(_batchCap * 4);
+  static final _colors = Int32List(_batchCap);
+  static final _atlasPaint = Paint()..filterQuality = FilterQuality.low;
 
   void _flushBatch(Canvas canvas, ui.Image atlas, int count) {
     if (count <= 0) return;
@@ -871,6 +873,7 @@ class _OrbitMesh extends CustomPainter {
     final baseR = size.shortestSide / 256;
     final origin = frame.distance.floor();
     final light = Color.lerp(ink, dark ? white : tint, .66)!;
+    final lightRgb = light.toARGB32() & 0x00ffffff;
     final time = frame.time;
     final transforms = _transforms;
     final rects = _rects;
@@ -906,27 +909,28 @@ class _OrbitMesh extends CustomPainter {
         final r = (baseR * invZ).clamp(.78, 4.2);
         final idx4 = count * 4;
         if (beacon) {
-          final scale = (r * 4.2) / 30.0;
+          final scale = (r * 4.2) / 14.0;
           transforms[idx4] = scale;
           transforms[idx4 + 1] = 0;
-          transforms[idx4 + 2] = cx - 32.0 * scale;
-          transforms[idx4 + 3] = cyPt - 32.0 * scale;
-          rects[idx4] = 64;
-          rects[idx4 + 1] = 0;
-          rects[idx4 + 2] = 128;
-          rects[idx4 + 3] = 64;
-          colors[count] = light.withValues(alpha: alpha).toARGB32();
-        } else {
-          final scale = (r * .81) / 28.0;
-          transforms[idx4] = scale;
-          transforms[idx4 + 1] = 0;
-          transforms[idx4 + 2] = cx - 32.0 * scale;
-          transforms[idx4 + 3] = cyPt - 32.0 * scale;
-          rects[idx4] = 0;
+          transforms[idx4 + 2] = cx - 16.0 * scale;
+          transforms[idx4 + 3] = cyPt - 16.0 * scale;
+          rects[idx4] = 32;
           rects[idx4 + 1] = 0;
           rects[idx4 + 2] = 64;
-          rects[idx4 + 3] = 64;
-          colors[count] = light.withValues(alpha: alpha * .75).toARGB32();
+          rects[idx4 + 3] = 32;
+          colors[count] = lightRgb | (((alpha * 255.0).round() & 0xff) << 24);
+        } else {
+          final scale = (r * .81) / 12.0;
+          transforms[idx4] = scale;
+          transforms[idx4 + 1] = 0;
+          transforms[idx4 + 2] = cx - 16.0 * scale;
+          transforms[idx4 + 3] = cyPt - 16.0 * scale;
+          rects[idx4] = 0;
+          rects[idx4 + 1] = 0;
+          rects[idx4 + 2] = 32;
+          rects[idx4 + 3] = 32;
+          colors[count] =
+              lightRgb | (((alpha * .75 * 255.0).round() & 0xff) << 24);
         }
         count++;
         if (count == _batchCap) {
@@ -944,6 +948,7 @@ class _OrbitMesh extends CustomPainter {
     final atlas = _ensureAtlas();
     final frame = frameBuilder(size);
     final ink = dark ? Color.lerp(tint, white, .42)! : tint;
+    final inkRgb = ink.toARGB32() & 0x00ffffff;
     final time = frame.time;
     final w = size.width, h = size.height;
     final halfW = w * .5, halfH = h * .5;
@@ -997,22 +1002,14 @@ class _OrbitMesh extends CustomPainter {
       final absCxRatio = cx.abs() * invW;
       final cyRatio = cyScreen * invH;
       final gap = math.max(absCxRatio, cyRatio.abs() * 2.2);
-      // Keep the transport rail legible in portrait as well.
-      final lower = Curves.easeInOutSine.transform(
-        ((cyRatio - .17) / .17).clamp(0.0, 1.0),
-      );
-      final middle =
-          1 -
-          Curves.easeInOutSine.transform(
-            ((absCxRatio - .24) / .18).clamp(0.0, 1.0),
-          );
-      final reduce =
-          (.2 +
-              .8 *
-                  Curves.easeInOutSine.transform(
-                    ((gap - .18) / .26).clamp(0.0, 1.0),
-                  )) *
-          (1 - .96 * lower * middle);
+      // Keep the transport rail legible in portrait as well (fast smoothstep).
+      final lu = ((cyRatio - .17) / .17).clamp(0.0, 1.0);
+      final lower = lu * lu * (3.0 - 2.0 * lu);
+      final mu = ((absCxRatio - .24) / .18).clamp(0.0, 1.0);
+      final middle = 1.0 - mu * mu * (3.0 - 2.0 * mu);
+      final gu = ((gap - .18) / .26).clamp(0.0, 1.0);
+      final reduce = (.2 + .8 * gu * gu * (3.0 - 2.0 * gu)) *
+          (1.0 - .96 * lower * middle);
       final alpha = (1.22 * invCz).clamp(.12, .85) * edgeFade * reduce;
       if (alpha < .018) continue;
 
@@ -1036,15 +1033,13 @@ class _OrbitMesh extends CustomPainter {
       final verts = _models[i & 3];
       final radiusOverW = radius * invW;
       final dotRadius = (strokeBase * invCz).clamp(.95, 4.5) * .5;
-      final spriteScale = dotRadius / 28.0;
-      final anchorShift = 32.0 * spriteScale;
-      // Distant clusters (cz > 3.5) project into tiny overlapping sub-pixel
-      // smudges; halving vertex density while compensating alpha preserves
-      // identical brightness with half the GPU quads.
+      final spriteScale = dotRadius / 12.0;
+      final anchorShift = 16.0 * spriteScale;
       final stride = cz > 3.5 ? 6 : 3;
-      final dotColor = ink
-          .withValues(alpha: (stride == 6 ? alpha * 1.24 : alpha).clamp(0, 1))
-          .toARGB32();
+      final dotAlpha =
+          ((stride == 6 ? alpha * 1.24 : alpha).clamp(0.0, 1.0) * 255.0)
+              .round();
+      final dotColor = inkRgb | ((dotAlpha & 0xff) << 24);
 
       for (var p = 0; p < verts.length; p += stride) {
         final px = verts[p], py = verts[p + 1], pz = verts[p + 2];
@@ -1054,6 +1049,7 @@ class _OrbitMesh extends CustomPainter {
         final scale = 1.0 / (cz + sz * radiusOverW);
         final x = halfW + (cxW + sx * radius) * scale;
         final y = halfH + (cyW + sy0 * radius) * scale;
+        if (x < -8 || x > w + 8 || y < -8 || y > h + 8) continue;
         final idx4 = count * 4;
         transforms[idx4] = spriteScale;
         transforms[idx4 + 1] = 0;
@@ -1061,8 +1057,8 @@ class _OrbitMesh extends CustomPainter {
         transforms[idx4 + 3] = y - anchorShift;
         rects[idx4] = 0;
         rects[idx4 + 1] = 0;
-        rects[idx4 + 2] = 64;
-        rects[idx4 + 3] = 64;
+        rects[idx4 + 2] = 32;
+        rects[idx4 + 3] = 32;
         colors[count] = dotColor;
         count++;
         if (count == _batchCap) {

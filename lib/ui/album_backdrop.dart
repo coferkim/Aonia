@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 
 import '../studio/track.dart';
 import 'design.dart';
@@ -145,7 +147,13 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
     final dark = colors.dark;
     final focus = widget.focus;
     final panel = widget.panel;
-    final base = focus && dark ? const Color(0xff0c1022) : colors.paper;
+    final base = focus && dark
+        ? (colors.antiGhosting
+              ? const Color(0xff1c202c)
+              : defaultTargetPlatform == TargetPlatform.android
+              ? const Color(0xff151926)
+              : const Color(0xff0c1022))
+        : colors.paper;
     final primary = focus ? Color.lerp(first, colors.accent, .52)! : first;
     final secondary = focus ? Color.lerp(second, colors.accent, .31)! : second;
     final strength = focus ? (dark ? .53 : .26) : (dark ? .33 : .24);
@@ -213,10 +221,8 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
                 animation: phase,
                 child: RepaintBoundary(child: widget.artwork!),
                 builder: (context, child) {
-                  if (quiet(context)) return child!;
+                  if (quiet(context) || colors.antiGhosting) return child!;
                   final t = phase.value * 2 * math.pi;
-                  // Keep the mask fixed. The minimum 2% bleed on each
-                  // edge covers both sine components even at their peak.
                   return FractionalTranslation(
                     key: const ValueKey('dynamic-backdrop-motion'),
                     translation: Offset(
@@ -232,27 +238,24 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
               ),
             ),
           ),
-          RepaintBoundary(
-            child: AnimatedContainer(
-              duration: motionTime(context, 260),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color.lerp(
-                      colors.paper,
-                      colors.accent,
-                      dark ? .06 : .04,
-                    )!.withValues(alpha: dark ? .51 : .60),
-                    colors.paper.withValues(alpha: dark ? .72 : .78),
-                    Color.lerp(
-                      colors.paper,
-                      colors.accent,
-                      .10,
-                    )!.withValues(alpha: dark ? .80 : .65),
-                  ],
-                ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(
+                    colors.paper,
+                    colors.accent,
+                    dark ? .06 : .04,
+                  )!.withValues(alpha: dark ? .51 : .60),
+                  colors.paper.withValues(alpha: dark ? .72 : .78),
+                  Color.lerp(
+                    colors.paper,
+                    colors.accent,
+                    .10,
+                  )!.withValues(alpha: dark ? .80 : .65),
+                ],
               ),
             ),
           ),

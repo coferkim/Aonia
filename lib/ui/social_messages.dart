@@ -1324,11 +1324,17 @@ class _MessageMvCard extends StatelessWidget {
                             ),
                       ColoredBox(
                         color: const Color(0x40000000),
-                        child: const Center(
-                          child: Icon(
-                            CupertinoIcons.play_fill,
-                            size: 16,
-                            color: white,
+                        child: Center(
+                          child: Transform.translate(
+                            offset: opticalIconOffset(
+                              CupertinoIcons.play_fill,
+                              16,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.play_fill,
+                              size: 16,
+                              color: white,
+                            ),
                           ),
                         ),
                       ),

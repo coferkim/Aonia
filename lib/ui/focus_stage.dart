@@ -372,6 +372,7 @@ class _FocusStage extends StatelessWidget {
                       _ => LyricDensity.focus,
                     },
                     centered: true,
+                    chromeVisible: visible,
                   ),
                 ),
               ),

@@ -1978,12 +1978,14 @@ class TrackLyrics extends StatefulWidget {
     this.onBackToCover,
     this.density = LyricDensity.standard,
     this.centered = false,
+    this.chromeVisible = true,
   });
   final StudioController studio;
   final StudioTrack track;
   final VoidCallback? onBackToCover;
   final LyricDensity density;
   final bool centered;
+  final bool chromeVisible;
   @override
   State<TrackLyrics> createState() => _LyricsState();
 }
@@ -2091,6 +2093,7 @@ class _LyricsState extends State<TrackLyrics> {
               textHitOnly: widget.onBackToCover != null,
               density: widget.density,
               centered: widget.centered,
+              chromeVisible: widget.chromeVisible,
             ),
           );
         },

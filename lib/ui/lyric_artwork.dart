@@ -105,20 +105,24 @@ class _LyricArtworkState extends State<LyricArtwork> {
         key: ObjectKey(source),
         image: source,
         fit: BoxFit.cover,
-        filterQuality: FilterQuality.medium,
+        filterQuality: widget.slot?.avatar == true
+            ? FilterQuality.medium
+            : FilterQuality.low,
         excludeFromSemantics: true,
         errorBuilder: (context, _, _) => emptyFallback,
       );
       if (syncBlur > .1) {
-        content = ClipRect(
+        content = RepaintBoundary(
           key: ValueKey((source, syncBlur.round())),
-          child: ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: syncBlur,
-              sigmaY: syncBlur,
-              tileMode: TileMode.clamp,
+          child: ClipRect(
+            child: ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(
+                sigmaX: syncBlur,
+                sigmaY: syncBlur,
+                tileMode: TileMode.clamp,
+              ),
+              child: content,
             ),
-            child: content,
           ),
         );
       }

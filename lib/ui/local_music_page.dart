@@ -55,7 +55,7 @@ enum _LocalSongOrder {
 
 class _LocalMusicPageState extends State<LocalMusicPage> {
   final _entrance = TrackListEntrance();
-  static const _tabLabels = ['全部', '按专辑', '按歌手', '我喜欢'];
+  static const _tabLabels = ['全部', '按专辑', '按歌手', '文件夹', '我喜欢'];
 
   final _search = TextEditingController();
   late int _tab = widget.initialTab.clamp(0, _tabLabels.length - 1);
@@ -77,7 +77,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
   final _expanded = <String>{};
   final _selected = <String>{};
 
-  Future<List<LocalTrack>>? _data;
+  Future<({List<LocalTrack> tracks, List<LocalFolder> folders})>? _data;
   List<LocalTrack>? _convertedFrom;
   List<StudioTrack>? _converted;
 
@@ -97,17 +97,20 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     super.dispose();
   }
 
-  Future<List<LocalTrack>> _load() async {
+  Future<({List<LocalTrack> tracks, List<LocalFolder> folders})> _load() async {
     final source = _library;
-    if (source == null) return const [];
+    if (source == null) {
+      return (tracks: const <LocalTrack>[], folders: const <LocalFolder>[]);
+    }
     final tracks = await source.tracks();
+    final folders = await source.folders();
     if (!_autoEnriched &&
         mounted &&
         tracks.any((track) => track.needsMetadataEnrichment)) {
       _autoEnriched = true;
       unawaited(widget.studio.enrichMissingLocalTracks());
     }
-    return tracks;
+    return (tracks: tracks, folders: folders);
   }
 
   void _reload() => setState(() {
@@ -579,22 +582,284 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     }
   }
 
+  Future<LocalFolder?> _promptCreateFolder(Rect anchor) async {
+    final library = _library;
+    if (library == null) return null;
+    var draft = '';
+    final name = await glassPopover<String>(
+      context,
+      anchor,
+      title: '新建文件夹',
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => Column(
+          children: [
+            GlassInput(
+              key: const ValueKey('local-folder-name-input'),
+              placeholder: '文件夹名称',
+              decoration: fieldDecoration(context),
+              onChanged: (value) => update(() => draft = value),
+              onSubmitted: (value) {
+                if (value.trim().isNotEmpty) {
+                  Navigator.pop(context, value.trim());
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            ActionPill(
+              '创建',
+              key: const ValueKey('local-folder-name-submit'),
+              primary: true,
+              onTap: draft.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(context, draft.trim()),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || name == null || name.trim().isEmpty) return null;
+    final created = await library.createFolder(name);
+    if (!mounted) return created;
+    widget.studio.localLibraryChanged();
+    setState(() {
+      _expanded.add('folder:custom:${created.fid}');
+      _message = '已新建文件夹「${created.name}」';
+    });
+    return created;
+  }
+
+  Future<void> _renameFolder(Rect anchor, _LocalFolderGroup folder) async {
+    final library = _library;
+    final fid = folder.fid;
+    if (library == null || fid == null) return;
+    final controller = TextEditingController(text: folder.name);
+    var draft = folder.name;
+    try {
+      final nextName = await glassPopover<String>(
+        context,
+        anchor,
+        title: '重命名文件夹',
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => Column(
+            children: [
+              GlassInput(
+                controller: controller,
+                placeholder: '文件夹名称',
+                decoration: fieldDecoration(context),
+                onChanged: (value) => update(() => draft = value),
+                onSubmitted: (value) {
+                  if (value.trim().isNotEmpty) {
+                    Navigator.pop(context, value.trim());
+                  }
+                },
+              ),
+              const SizedBox(height: 10),
+              ActionPill(
+                '保存',
+                primary: true,
+                onTap: draft.trim().isEmpty
+                    ? null
+                    : () => Navigator.pop(context, draft.trim()),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || nextName == null || nextName.trim().isEmpty) return;
+      if (await library.renameFolder(fid, nextName)) {
+        widget.studio.localLibraryChanged();
+        if (mounted) setState(() => _message = '已重命名为「${nextName.trim()}」');
+      }
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _deleteFolder(_LocalFolderGroup folder) async {
+    final library = _library;
+    final fid = folder.fid;
+    if (library == null || fid == null) return;
+    final confirmed = await confirmFeature(
+      context,
+      '删除文件夹「${folder.name}」',
+      detail: '仅删除此分组文件夹，不会删除歌曲或硬盘上的原音频文件。',
+      submit: '删除',
+    );
+    if (!confirmed || !mounted) return;
+    if (await library.deleteFolder(fid)) {
+      widget.studio.localLibraryChanged();
+      if (mounted) setState(() => _message = '已删除文件夹「${folder.name}」');
+    }
+  }
+
+  Future<void> _batchAddToFolder(Rect anchor, List<StudioTrack> chosen) async {
+    final library = _library;
+    if (library == null || chosen.isEmpty || _work != null) return;
+    final folders = await library.folders();
+    if (!mounted) return;
+    final targetFid = await glassPopover<String>(
+      context,
+      anchor,
+      title: '添加到文件夹（${chosen.length} 首）',
+      width: 248,
+      compact: true,
+      builder: (context) => Column(
+        children: [
+          for (final folder in folders)
+            MenuLine(
+              folder.name,
+              CupertinoIcons.folder,
+              () => Navigator.pop(context, folder.fid),
+              compact: true,
+            ),
+          MenuLine(
+            '新建文件夹…',
+            CupertinoIcons.folder_badge_plus,
+            () => Navigator.pop(context, '__new__'),
+            compact: true,
+          ),
+        ],
+      ),
+    );
+    if (!mounted || targetFid == null) return;
+    String? fid = targetFid;
+    if (fid == '__new__') {
+      final created = await _promptCreateFolder(anchor);
+      if (!mounted || created == null) return;
+      fid = created.fid;
+    }
+    setState(() {
+      _work = _LibraryWork.batching;
+      _message = '正在添加到文件夹…';
+    });
+    try {
+      final added = await library.addTracksToFolder(
+        fid,
+        chosen.map((song) => song.id),
+      );
+      if (!mounted) return;
+      widget.studio.localLibraryChanged();
+      _editing = false;
+      _selected.clear();
+      _message = added > 0 ? '已添加 $added 首到文件夹' : '所选歌曲已在目标文件夹中';
+    } finally {
+      _endWork();
+    }
+  }
+
+  Future<void> _uploadFolderToCloud(_LocalFolderGroup folder) async {
+    if (_library == null || folder.songs.isEmpty || _work != null) return;
+    final confirmed = await confirmFeature(
+      context,
+      '上传文件夹「${folder.name}」到云盘',
+      detail: '将依次上传该文件夹内的 ${folder.songs.length} 首歌曲到当前账号的音乐云盘。',
+      submit: '上传全部',
+    );
+    if (!confirmed || !mounted) return;
+    await _batchUploadToCloud(folder.songs);
+  }
+
+  Future<void> _openFolderMenu(Rect anchor, _LocalFolderGroup folder) async {
+    final action = await glassPopover<String>(
+      context,
+      anchor,
+      title: folder.name,
+      width: 236,
+      compact: true,
+      builder: (context) => Column(
+        children: [
+          if (folder.songs.isNotEmpty)
+            MenuLine(
+              '上传整个文件夹到云盘（${folder.songs.length} 首）',
+              CupertinoIcons.cloud_upload,
+              () => Navigator.pop(context, 'upload'),
+              compact: true,
+            ),
+          if (folder.songs.isNotEmpty)
+            MenuLine(
+              '播放文件夹',
+              CupertinoIcons.play_fill,
+              () => Navigator.pop(context, 'play'),
+              compact: true,
+            ),
+          if (folder.songs.isNotEmpty)
+            MenuLine(
+              '批量选中文件夹内歌曲',
+              CupertinoIcons.checkmark_circle,
+              () => Navigator.pop(context, 'select'),
+              compact: true,
+            ),
+          if (folder.isCustom)
+            MenuLine(
+              '重命名文件夹',
+              CupertinoIcons.pencil,
+              () => Navigator.pop(context, 'rename'),
+              compact: true,
+            ),
+          if (folder.isCustom)
+            MenuLine(
+              '删除文件夹',
+              CupertinoIcons.trash,
+              () => Navigator.pop(context, 'delete'),
+              compact: true,
+            ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'upload':
+        await _uploadFolderToCloud(folder);
+      case 'play':
+        if (folder.songs.isNotEmpty) {
+          await widget.studio.play(folder.songs.first, folder.songs);
+        }
+      case 'select':
+        setState(() {
+          _editing = true;
+          _expanded.add(folder.key);
+          _selected.addAll(folder.songs.map((song) => song.id));
+        });
+      case 'rename':
+        await _renameFolder(anchor, folder);
+      case 'delete':
+        await _deleteFolder(folder);
+    }
+  }
+
+  Future<void> _removeFromFolder(String fid, StudioTrack song) async {
+    final library = _library;
+    if (library == null) return;
+    if (await library.removeFromFolder(fid, song.id)) {
+      widget.studio.localLibraryChanged();
+      if (mounted) setState(() => _message = '已将《${song.title}》移出文件夹');
+    }
+  }
+
   Widget _selectableRow(
     BuildContext context,
     StudioTrack song,
     int order,
-    List<StudioTrack> playlist,
-  ) {
+    List<StudioTrack> playlist, {
+    String? customFolderId,
+  }) {
     final row = TrackRow(
       track: song,
       order: order,
       studio: widget.studio,
       playlist: playlist,
       numbered: true,
-      removal: (label: '从本地音乐删除', run: () => _deleteTrack(song)),
+      removal: customFolderId != null
+          ? (
+              label: '移出此文件夹',
+              run: () => _removeFromFolder(customFolderId, song),
+            )
+          : (label: '从本地音乐删除', run: () => _deleteTrack(song)),
     );
     return TrackSelection(
-      key: ValueKey(song.id),
+      key: ValueKey(
+        customFolderId == null ? song.id : '$customFolderId:${song.id}',
+      ),
       selectionKey: ValueKey('local-select-${song.id}'),
       title: song.title,
       editing: _editing,
@@ -602,6 +867,89 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
       onSelect: _busy ? null : () => _toggleSelected(song.id),
       child: row,
     );
+  }
+
+  static String _directoryLabel(String dirPath) {
+    final cleaned = dirPath.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) return '根目录';
+    final slash = cleaned.lastIndexOf('/');
+    return slash >= 0 ? cleaned.substring(slash + 1) : cleaned;
+  }
+
+  List<_LocalFolderGroup> _foldersOf(
+    List<LocalTrack> allLocal,
+    List<StudioTrack> visible,
+    List<LocalFolder> customFolders,
+  ) {
+    final byId = {for (final song in visible) song.id: song};
+    final localById = {for (final track in allLocal) track.id: track};
+    final groups = <_LocalFolderGroup>[];
+
+    for (final folder in customFolders) {
+      final songs = <StudioTrack>[
+        for (final digest in folder.digests) ?byId['local:$digest'],
+      ];
+      if (_query.isNotEmpty &&
+          songs.isEmpty &&
+          !folder.name.toLowerCase().contains(_query)) {
+        continue;
+      }
+      groups.add(
+        _LocalFolderGroup(
+          key: 'folder:custom:${folder.fid}',
+          fid: folder.fid,
+          name: folder.name,
+          subtitle: '自定义文件夹 · ${songs.length} 首',
+          isCustom: true,
+          songs: songs,
+        ),
+      );
+    }
+
+    final diskGroups = <String, List<StudioTrack>>{};
+    final imported = <StudioTrack>[];
+    for (final song in visible) {
+      final local = localById[song.id];
+      final source = local?.source.trim() ?? '';
+      if (source.isEmpty) {
+        imported.add(song);
+      } else {
+        final dirPath = File(source).parent.path;
+        (diskGroups[dirPath] ??= <StudioTrack>[]).add(song);
+      }
+    }
+
+    final sortedDirs = diskGroups.keys.toList()
+      ..sort(
+        (a, b) => _directoryLabel(
+          a,
+        ).toLowerCase().compareTo(_directoryLabel(b).toLowerCase()),
+      );
+    for (final dirPath in sortedDirs) {
+      final songs = diskGroups[dirPath]!;
+      final label = _directoryLabel(dirPath);
+      groups.add(
+        _LocalFolderGroup(
+          key: 'folder:dir:$dirPath',
+          name: label,
+          subtitle: '${songs.length} 首 · $dirPath',
+          isCustom: false,
+          songs: songs,
+        ),
+      );
+    }
+    if (imported.isNotEmpty) {
+      groups.add(
+        _LocalFolderGroup(
+          key: 'folder:imported',
+          name: '已导入音频',
+          subtitle: '${imported.length} 首 · 应用托管曲库',
+          isCustom: false,
+          songs: imported,
+        ),
+      );
+    }
+    return groups;
   }
 
   List<({String title, String artist, List<StudioTrack> songs})> _albums(
@@ -668,12 +1016,16 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
     final side = pageInset(MediaQuery.sizeOf(context).width);
     return ListenableBuilder(
       listenable: studio,
-      builder: (context, _) => FutureBuilder<List<LocalTrack>>(
+      builder: (context, _) => FutureBuilder<
+        ({List<LocalTrack> tracks, List<LocalFolder> folders})
+      >(
         future: _data,
         builder: (context, result) {
-          final allLocal = result.data ?? const <LocalTrack>[];
+          final allLocal = result.data?.tracks ?? const <LocalTrack>[];
+          final customFolders = result.data?.folders ?? const <LocalFolder>[];
           final allTracks = _tracksOf(allLocal);
-          final favoritesOnly = _tab == 3;
+          final foldersTab = _tab == 3;
+          final favoritesOnly = _tab == 4;
           final scoped = _orderedTracks(
             favoritesOnly
                 ? allTracks.where(studio.liked).toList(growable: false)
@@ -712,14 +1064,15 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
             })
           >
           artists = _tab == 2 ? _artists(visible) : const [];
+          final List<_LocalFolderGroup> folderGroups = foldersTab
+              ? _foldersOf(allLocal, visible, customFolders)
+              : const [];
           final bottom = widget.embedded
               ? dockClearance(studio.current != null)
               : detailClearance(studio.current != null);
 
           return CustomScrollView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+            physics: studioScrollPhysics(),
             slivers: [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(side, 8, side, 0),
@@ -892,6 +1245,22 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                                       Builder(
                                         builder: (button) => RoundTool(
                                           key: const ValueKey(
+                                            'local-batch-folder',
+                                          ),
+                                          label: '批量添加到文件夹',
+                                          icon: CupertinoIcons.folder_fill,
+                                          onTap: _busy || chosen.isEmpty
+                                              ? null
+                                              : () => _batchAddToFolder(
+                                                  anchorRect(button),
+                                                  chosen,
+                                                ),
+                                        ),
+                                      ),
+                                    if (_library != null)
+                                      Builder(
+                                        builder: (button) => RoundTool(
+                                          key: const ValueKey(
                                             'local-batch-playlist',
                                           ),
                                           label: '批量添加到本地歌单',
@@ -953,6 +1322,40 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                       ),
                       reveal(
                         context,
+                        !foldersTab || _library == null
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    ActionPill(
+                                      '扫描文件夹',
+                                      key: const ValueKey('local-folder-scan'),
+                                      icon: CupertinoIcons.folder_badge_plus,
+                                      onTap: _work != null ? null : _scan,
+                                    ),
+                                    Builder(
+                                      builder: (button) => ActionPill(
+                                        '新建文件夹',
+                                        key: const ValueKey(
+                                          'local-folder-create',
+                                        ),
+                                        icon: CupertinoIcons.plus_circle,
+                                        onTap: _work != null
+                                            ? null
+                                            : () => _promptCreateFolder(
+                                                anchorRect(button),
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                      reveal(
+                        context,
                         !_busy && _message.isEmpty
                             ? null
                             : Padding(
@@ -987,6 +1390,118 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                     ? const SliverToBoxAdapter(
                         child: TrackListSkeleton(count: 8, numbered: true),
                       )
+                    : foldersTab
+                    ? folderGroups.isEmpty
+                        ? SliverToBoxAdapter(
+                            child: EmptyShelf(
+                              icon: CupertinoIcons.folder,
+                              text: _query.isNotEmpty
+                                  ? '没有匹配的文件夹'
+                                  : '扫描磁盘文件夹或新建本地文件夹，即可整目录一键上传到云盘',
+                              action: _query.isNotEmpty || _library == null
+                                  ? null
+                                  : '扫描文件夹',
+                              onTap: _query.isNotEmpty || _library == null
+                                  ? null
+                                  : _scan,
+                            ),
+                          )
+                        : SliverList.builder(
+                            itemCount: folderGroups.length,
+                            itemBuilder: (context, index) {
+                              final folder = folderGroups[index];
+                              final open = _expanded.contains(folder.key);
+                              final colors = palette(context);
+                              return _LocalGroupCard(
+                                key: ValueKey(folder.key),
+                                studio: studio,
+                                title: folder.name,
+                                subtitle: folder.subtitle,
+                                coverTrack: folder.songs.firstOrNull,
+                                circularCover: false,
+                                emptyIcon: CupertinoIcons.folder_fill,
+                                open: open,
+                                playLabel: '播放文件夹',
+                                onToggle: () => setState(() {
+                                  if (!_expanded.remove(folder.key)) {
+                                    _expanded.add(folder.key);
+                                  }
+                                }),
+                                onPlay: folder.songs.isEmpty
+                                    ? null
+                                    : () => studio.play(
+                                        folder.songs.first,
+                                        folder.songs,
+                                      ),
+                                trailingActions: [
+                                  if (_library != null &&
+                                      folder.songs.isNotEmpty)
+                                    RoundTool(
+                                      key: ValueKey(
+                                        'local-folder-upload-${folder.key}',
+                                      ),
+                                      label: '上传整个文件夹到云盘',
+                                      icon: CupertinoIcons.cloud_upload,
+                                      fill: colors.accent.withValues(
+                                        alpha: colors.dark ? .22 : .13,
+                                      ),
+                                      color: colors.accent,
+                                      size: 34,
+                                      iconSize: 16,
+                                      onTap: _busy
+                                          ? null
+                                          : () => _uploadFolderToCloud(folder),
+                                    ),
+                                  Builder(
+                                    builder: (button) => RoundTool(
+                                      key: ValueKey(
+                                        'local-folder-more-${folder.key}',
+                                      ),
+                                      label: '更多文件夹操作',
+                                      icon: CupertinoIcons.ellipsis,
+                                      color: colors.muted,
+                                      size: 32,
+                                      iconSize: 15,
+                                      onTap: _busy
+                                          ? null
+                                          : () => _openFolderMenu(
+                                              anchorRect(button),
+                                              folder,
+                                            ),
+                                    ),
+                                  ),
+                                ],
+                                children: folder.songs.isEmpty
+                                    ? [
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 14,
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              '暂无歌曲，可在「全部」中批量管理并添加到此文件夹',
+                                              style: type(
+                                                12.5,
+                                                color: colors.muted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ]
+                                    : [
+                                        for (final (i, song)
+                                            in folder.songs.indexed)
+                                          _selectableRow(
+                                            context,
+                                            song,
+                                            i,
+                                            folder.songs,
+                                            customFolderId: folder.fid,
+                                          ),
+                                      ],
+                              );
+                            },
+                          )
                     : scoped.isEmpty
                     ? SliverToBoxAdapter(
                         child: EmptyShelf(
@@ -1417,6 +1932,22 @@ class _LibraryStatusBanner extends StatelessWidget {
   }
 }
 
+class _LocalFolderGroup {
+  const _LocalFolderGroup({
+    required this.key,
+    required this.name,
+    required this.subtitle,
+    required this.isCustom,
+    required this.songs,
+    this.fid,
+  });
+
+  final String key, name, subtitle;
+  final String? fid;
+  final bool isCustom;
+  final List<StudioTrack> songs;
+}
+
 class _LocalGroupCard extends StatelessWidget {
   const _LocalGroupCard({
     super.key,
@@ -1430,25 +1961,41 @@ class _LocalGroupCard extends StatelessWidget {
     required this.onToggle,
     required this.onPlay,
     required this.children,
+    this.emptyIcon = CupertinoIcons.music_albums,
+    this.trailingActions = const [],
   });
 
   final StudioController studio;
   final String title, subtitle, playLabel;
-  final StudioTrack coverTrack;
+  final StudioTrack? coverTrack;
   final bool circularCover, open;
-  final VoidCallback onToggle, onPlay;
+  final VoidCallback onToggle;
+  final VoidCallback? onPlay;
   final List<Widget> children;
+  final IconData emptyIcon;
+  final List<Widget> trailingActions;
 
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
-    final art = RecordArt(
-      coverTrack,
-      backend: studio.backend,
-      online: false,
-      size: 46,
-      radius: circularCover ? 23 : 11,
-    );
+    final Widget art = coverTrack != null
+        ? RecordArt(
+            coverTrack!,
+            backend: studio.backend,
+            online: false,
+            size: 46,
+            radius: circularCover ? 23 : 11,
+          )
+        : Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: colors.accent.withValues(alpha: colors.dark ? .20 : .12),
+              borderRadius: BorderRadius.circular(circularCover ? 23 : 11),
+            ),
+            alignment: Alignment.center,
+            child: Icon(emptyIcon, size: 22, color: colors.accent),
+          );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: DecoratedBox(
@@ -1493,16 +2040,22 @@ class _LocalGroupCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      RoundTool(
-                        label: playLabel,
-                        icon: CupertinoIcons.play_fill,
-                        fill: colors.fill.withValues(alpha: .72),
-                        color: colors.ink,
-                        size: 34,
-                        iconSize: 13,
-                        onTap: onPlay,
-                      ),
-                      const SizedBox(width: 6),
+                      for (final action in trailingActions) ...[
+                        action,
+                        const SizedBox(width: 4),
+                      ],
+                      if (onPlay != null) ...[
+                        RoundTool(
+                          label: playLabel,
+                          icon: CupertinoIcons.play_fill,
+                          fill: colors.fill.withValues(alpha: .72),
+                          color: colors.ink,
+                          size: 34,
+                          iconSize: 13,
+                          onTap: onPlay,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       AnimatedRotation(
                         turns: open ? .25 : 0,
                         duration: motionTime(context, 180),

@@ -105,6 +105,23 @@ class AppearancePage extends StatelessWidget {
                       onChanged: model.setReduceMotion,
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  StudioRow(
+                    title: '屏幕防拖影优化',
+                    detail: model.antiGhosting
+                        ? '已抬升暗部灰阶并关闭滚动模糊，减轻老旧/更换屏幕残影'
+                        : '针对老旧或更换屏幕减轻滑动与歌词拖影',
+                    leading: Icon(
+                      CupertinoIcons.eye,
+                      color: palette(context).muted,
+                    ),
+                    trailing: CupertinoSwitch(
+                      key: const ValueKey('anti-ghosting'),
+                      value: model.antiGhosting,
+                      activeTrackColor: palette(context).lyricInk,
+                      onChanged: model.setAntiGhosting,
+                    ),
+                  ),
                   const _SettingDivider(),
                   const _SettingLabel('全屏样式'),
                   AdaptiveLyricOptions(

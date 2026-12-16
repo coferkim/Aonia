@@ -13,6 +13,7 @@ class ProfileCard extends StatelessWidget {
     required this.user,
     required this.onArchive,
     this.onLogin,
+    this.onArtist,
     this.membership,
     this.pendant,
     this.total,
@@ -27,7 +28,7 @@ class ProfileCard extends StatelessWidget {
   final Future<Uint8List?>? deviceCover;
   final ValueChanged<BuildContext>? onEditCover;
   final ValueChanged<bool>? onConnections;
-  final VoidCallback? onArchive, onLogin;
+  final VoidCallback? onArchive, onLogin, onArtist;
 
   @override
   Widget build(BuildContext context) {
@@ -242,6 +243,8 @@ class ProfileCard extends StatelessWidget {
                                   ),
                                   if (account?.level case final int level)
                                     _ProfileBadge(label: 'Lv.$level'),
+                                  if (onArtist != null)
+                                    _ArtistEntryPill(onTap: onArtist!),
                                 ],
                               ),
                             ),
@@ -364,6 +367,54 @@ class _Adornment extends StatelessWidget {
     frameBuilder: (context, child, frame, sync) =>
         artworkFrame(context, child, frame, sync, const SizedBox.shrink()),
   );
+}
+
+class _ArtistEntryPill extends StatelessWidget {
+  const _ArtistEntryPill({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final fill = colors.high
+        ? colors.ink
+        : colors.accent.withValues(alpha: colors.dark ? .22 : .12);
+    final border = colors.high
+        ? colors.ink
+        : colors.accent.withValues(alpha: colors.dark ? .44 : .28);
+    final fg = colors.high ? colors.paper : colors.accent;
+    return SpringTap(
+      key: const ValueKey('profile-artist'),
+      label: '音乐人主页',
+      radius: 14,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: border, width: .9),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(CupertinoIcons.music_mic, size: 12, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                '音乐人主页',
+                maxLines: 1,
+                softWrap: false,
+                style: type(11.5, weight: FontWeight.w600, color: fg),
+              ),
+              const SizedBox(width: 2),
+              Icon(CupertinoIcons.chevron_forward, size: 11, color: fg),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ProfileBadge extends StatelessWidget {

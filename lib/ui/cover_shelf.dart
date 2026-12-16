@@ -675,9 +675,7 @@ class _CoverShelfState<T> extends State<CoverShelf<T>> {
   Widget build(BuildContext context) {
     final side = pageInset(MediaQuery.sizeOf(context).width);
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: studioScrollPhysics(pullToRefresh: true),
       slivers: [
         GlassRefresh(onRefresh: refresh),
         SliverPadding(

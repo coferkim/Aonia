@@ -193,6 +193,38 @@ class LocalPlaylist {
   }
 }
 
+class LocalFolder {
+  const LocalFolder._(this.fid, this.name, this.digests, this.createdAt);
+  final String fid, name;
+  final List<String> digests;
+  final int createdAt;
+
+  Map<String, dynamic> toJson() => {
+    'fid': fid,
+    'name': name,
+    'digests': digests,
+    'createdAt': createdAt,
+  };
+
+  factory LocalFolder._read(dynamic value) {
+    if (value is! Map ||
+        value['fid'] is! String ||
+        !LocalMusicLibrary._pid.hasMatch(value['fid']) ||
+        value['name'] is! String ||
+        (value['name'] as String).trim().isEmpty ||
+        value['digests'] is! List ||
+        (value['digests'] as List).any(
+          (digest) => digest is! String || !_digest.hasMatch(digest),
+        ) ||
+        value['createdAt'] is! int) {
+      throw const FormatException('本机文件夹索引损坏');
+    }
+    return LocalFolder._(value['fid'], (value['name'] as String).trim(), [
+      for (final digest in value['digests'] as List) digest as String,
+    ], value['createdAt']);
+  }
+}
+
 class LocalMusicLibrary {
   LocalMusicLibrary(this.directory);
   final Directory directory;
@@ -205,6 +237,7 @@ class LocalMusicLibrary {
   Uri get _root => directory.absolute.uri;
   File get _index => File.fromUri(_root.resolve('library.json'));
   File get _playlists => File.fromUri(_root.resolve('playlists.json'));
+  File get _folders => File.fromUri(_root.resolve('folders.json'));
   Directory get _media => Directory.fromUri(_root.resolve('media/'));
   File _file(LocalTrack track) =>
       File.fromUri(_media.uri.resolve('${track.digest}.${track.extension}'));
@@ -719,6 +752,25 @@ class LocalMusicLibrary {
       }
     }
     if (playlistsChanged) await _savePlaylists(updated);
+    final folders = await _readFolders();
+    var foldersChanged = false;
+    final updatedFolders = <LocalFolder>[];
+    for (final folder in folders) {
+      if (folder.digests.contains(removed.digest)) {
+        foldersChanged = true;
+        updatedFolders.add(
+          _replaceFolder(
+            folder,
+            digests: folder.digests
+                .where((digest) => digest != removed.digest)
+                .toList(),
+          ),
+        );
+      } else {
+        updatedFolders.add(folder);
+      }
+    }
+    if (foldersChanged) await _saveFolders(updatedFolders);
     final managedCopy = _file(removed);
     final sourcePath = removed.source.isEmpty
         ? null
@@ -966,6 +1018,125 @@ class LocalMusicLibrary {
     final byDigest = {for (final track in await _read()) track.digest: track};
     return [for (final digest in list.digests) ?byDigest[digest]];
   });
+
+  Future<List<LocalFolder>> _readFolders() async {
+    if (!await _folders.exists()) return [];
+    final document = jsonDecode(await _folders.readAsString());
+    if (document is! Map ||
+        document['schema'] != 1 ||
+        document['folders'] is! List) {
+      throw const FormatException('不支持的本机文件夹格式');
+    }
+    return (document['folders'] as List).map(LocalFolder._read).toList();
+  }
+
+  Future<void> _saveFolders(List<LocalFolder> folders) async {
+    await directory.create(recursive: true);
+    final stage = File.fromUri(_root.resolve(_temporary()));
+    try {
+      await stage.writeAsString(
+        jsonEncode({
+          'schema': 1,
+          'folders': folders.map((folder) => folder.toJson()).toList(),
+        }),
+        flush: true,
+      );
+      await stage.rename(_folders.path);
+    } finally {
+      if (await stage.exists()) await stage.delete();
+    }
+  }
+
+  LocalFolder _replaceFolder(
+    LocalFolder folder, {
+    String? name,
+    List<String>? digests,
+  }) => LocalFolder._(
+    folder.fid,
+    name?.trim() ?? folder.name,
+    digests ?? folder.digests,
+    folder.createdAt,
+  );
+
+  Future<List<LocalFolder>> folders() => _serialized(() => _readFolders());
+
+  Future<LocalFolder> createFolder(String name) => _serialized(() async {
+    final title = name.trim();
+    if (title.isEmpty) throw const FormatException('请输入文件夹名称');
+    final list = await _readFolders();
+    var fid = _generatePid();
+    while (list.any((folder) => folder.fid == fid)) {
+      fid = _generatePid();
+    }
+    final created = LocalFolder._(
+      fid,
+      title,
+      const [],
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveFolders([...list, created]);
+    return created;
+  });
+
+  Future<bool> renameFolder(String fid, String name) => _serialized(() async {
+    final title = name.trim();
+    if (title.isEmpty) return false;
+    final list = await _readFolders();
+    final index = list.indexWhere((folder) => folder.fid == fid);
+    if (index < 0) return false;
+    list[index] = _replaceFolder(list[index], name: title);
+    await _saveFolders(list);
+    return true;
+  });
+
+  Future<bool> deleteFolder(String fid) => _serialized(() async {
+    final list = await _readFolders();
+    final kept = list.where((folder) => folder.fid != fid).toList();
+    if (kept.length == list.length) return false;
+    await _saveFolders(kept);
+    return true;
+  });
+
+  Future<int> addTracksToFolder(String fid, Iterable<String> trackIds) =>
+      _serialized(() async {
+        final list = await _readFolders();
+        final index = list.indexWhere((folder) => folder.fid == fid);
+        if (index < 0) return 0;
+        final known = {for (final track in await _read()) track.digest};
+        final folder = list[index];
+        final merged = [...folder.digests];
+        var added = 0;
+        for (final id in trackIds) {
+          final digest = _digestOf(id);
+          if (digest == null || !known.contains(digest)) continue;
+          if (!merged.contains(digest)) {
+            merged.add(digest);
+            added++;
+          }
+        }
+        if (added > 0) {
+          list[index] = _replaceFolder(folder, digests: merged);
+          await _saveFolders(list);
+        }
+        return added;
+      });
+
+  Future<bool> removeFromFolder(String fid, String trackId) =>
+      _serialized(() async {
+        final digest = _digestOf(trackId);
+        if (digest == null) return false;
+        final list = await _readFolders();
+        final index = list.indexWhere((folder) => folder.fid == fid);
+        if (index < 0) return false;
+        final folder = list[index];
+        if (!folder.digests.contains(digest)) return false;
+        list[index] = _replaceFolder(
+          folder,
+          digests: folder.digests.where((item) => item != digest).toList(),
+        );
+        await _saveFolders(list);
+        return true;
+      });
 
   Future<Uri?> audioUri(LocalTrack track) async {
     if (track.source.isNotEmpty) {

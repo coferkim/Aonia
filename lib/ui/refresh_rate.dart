@@ -89,6 +89,15 @@ class AoniaWidgetsBinding extends WidgetsFlutterBinding {
   @override
   void scheduleFrame() {
     if (hasScheduledFrame || !framesEnabled) return;
+    // On Android, hardware display mode switching (preferredDisplayModeId /
+    // preferredRefreshRate) paces Choreographer VSync 1:1; avoid Dart Timer
+    // software frame skipping which causes uneven cadence & ghosting on slower panels.
+    if (Platform.isAndroid) {
+      _paceTimer?.cancel();
+      _paceTimer = null;
+      super.scheduleFrame();
+      return;
+    }
     final rawDelayUs = DisplayRefresh.instance.pacer.delayMicros(
       _clock.elapsedMicroseconds,
       _lastFrameUs,

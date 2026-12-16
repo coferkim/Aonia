@@ -240,9 +240,7 @@ class _ProfilePageState extends State<ProfilePage> {
     }
     return CustomScrollView(
       key: ValueKey('profile-${user?.id ?? 'guest'}'),
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: studioScrollPhysics(pullToRefresh: true),
       slivers: [
         GlassRefresh(
           onRefresh: () async {
@@ -329,6 +327,22 @@ class _ProfilePageState extends State<ProfilePage> {
                   total: total,
                   pendant: pendant,
                   onLogin: user == null ? login : null,
+                  onArtist:
+                      user != null &&
+                          (user.artistId ?? widget.peer?.artistId) != null
+                      ? () => openSocial(
+                          context,
+                          ArtistPage(
+                            studio: widget.studio,
+                            credit: ArtistCredit(
+                              user.name,
+                              artistId:
+                                  (user.artistId ?? widget.peer?.artistId)!,
+                              userId: user.id,
+                            ),
+                          ),
+                        )
+                      : null,
                   onArchive: widget.peer != null
                       ? null
                       : user == null
@@ -584,26 +598,6 @@ class _ProfilePageState extends State<ProfilePage> {
                       }
                     }
                   },
-          ),
-        );
-      }
-      if ((user.artistId ?? widget.peer?.artistId) case final artist?) {
-        items.add(
-          _ProfileActionItem(
-            key: const ValueKey('profile-artist'),
-            label: '音乐人主页',
-            icon: CupertinoIcons.music_mic,
-            onTap: () => openSocial(
-              context,
-              ArtistPage(
-                studio: widget.studio,
-                credit: ArtistCredit(
-                  user.name,
-                  artistId: artist,
-                  userId: user.id,
-                ),
-              ),
-            ),
           ),
         );
       }

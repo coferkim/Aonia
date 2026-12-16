@@ -497,9 +497,7 @@ class _SocialFeedState<T> extends State<SocialFeed<T>> {
     );
     if (widget.sliver) return list;
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: studioScrollPhysics(pullToRefresh: true),
       slivers: [
         GlassRefresh(onRefresh: () => _read(reset: true)),
         list,

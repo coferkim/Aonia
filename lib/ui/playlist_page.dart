@@ -470,9 +470,7 @@ class _SocialPlaylistPageState extends State<SocialPlaylistPage> {
                 ? account.data?.name
                 : null;
             return CustomScrollView(
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
+              physics: studioScrollPhysics(pullToRefresh: true),
               slivers: [
                 GlassRefresh(onRefresh: busy ? () async {} : refresh),
                 SliverPadding(

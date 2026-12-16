@@ -8,11 +8,12 @@ class _KineticLyrics extends StatelessWidget {
     required this.chat,
     required this.showTranslation,
     required this.intro,
+    this.chromeVisible = true,
   });
   final StudioController studio;
   final List<LyricLine> lines;
   final int index;
-  final bool chat, showTranslation, intro;
+  final bool chat, showTranslation, intro, chromeVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -20,11 +21,19 @@ class _KineticLyrics extends StatelessWidget {
     final calm = colors.high || quiet(context);
     final line = lines[index];
     final translation = showTranslation && !intro ? line.translation : null;
+    final mobile =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     return LayoutBuilder(
       builder: (context, box) {
         final w = box.maxWidth, h = box.maxHeight;
         final tiny = h < 460;
-        final bottom = tiny ? 78.0 : math.max(114.0, h * .14);
+        final chatBottom = tiny ? 78.0 : math.max(114.0, h * .14);
+        final subtitleBottom = chromeVisible
+            ? (mobile
+                  ? (tiny ? 64.0 : 84.0)
+                  : (tiny ? 76.0 : math.max(106.0, h * .135)))
+            : (mobile ? (tiny ? 16.0 : 30.0) : (tiny ? 24.0 : 34.0));
         return Stack(
           key: ValueKey(chat ? 'chat-stage' : 'orbit-stage'),
           fit: StackFit.expand,
@@ -35,7 +44,8 @@ class _KineticLyrics extends StatelessWidget {
                 left: w < 580 ? 14 : w * .125,
                 right: w < 580 ? 14 : w * .125,
                 top: tiny ? 50 : 60,
-                bottom: bottom + (translation == null ? (tiny ? 4 : 20) : 44),
+                bottom:
+                    chatBottom + (translation == null ? (tiny ? 4 : 20) : 44),
                 child: _DialogueCamera(
                   playing: studio.playing,
                   calm: calm,
@@ -64,10 +74,13 @@ class _KineticLyrics extends StatelessWidget {
                 ),
               ),
             if (translation != null)
-              Positioned(
+              AnimatedPositioned(
+                key: const ValueKey('kinetic-translation'),
+                duration: motionTime(context, chromeVisible ? 260 : 480),
+                curve: Curves.easeInOutCubic,
                 left: w * .09,
                 right: w * .09,
-                bottom: bottom,
+                bottom: subtitleBottom,
                 child: softSwap(
                   context,
                   millis: 220,
@@ -125,6 +138,7 @@ class _FlyingLineState extends State<_FlyingLine>
     reverseDuration: const Duration(milliseconds: 420),
   );
   final _frameTick = ValueNotifier<int>(0);
+  ValueListenable<double>? _attachedPhase;
   double _phaseOrigin = 0;
   double _lastPhase = 0;
   Duration _lastFrame = Duration.zero;
@@ -137,7 +151,11 @@ class _FlyingLineState extends State<_FlyingLine>
   Size _stageSize = const Size(1280, 720);
   bool _hasStageSize = false;
   final _glowAlpha = <int, ValueNotifier<double>>{};
+  final _planeAlpha = <int, _OrbitAlphaRef>{};
   static final _blurFilters = <int, ImageFilter>{};
+
+  _OrbitAlphaRef _planeAlphaFor(int stopIndex) =>
+      _planeAlpha.putIfAbsent(stopIndex, _OrbitAlphaRef.new);
 
   static ImageFilter _cachedBlur(double sigma) {
     final bucket = (sigma / .32).round().clamp(1, 16);
@@ -182,6 +200,7 @@ class _FlyingLineState extends State<_FlyingLine>
     ];
     for (final key in stale) {
       _glowAlpha.remove(key)?.dispose();
+      _planeAlpha.remove(key);
     }
   }
 
@@ -259,6 +278,34 @@ class _FlyingLineState extends State<_FlyingLine>
     return stop.gazeSweep * (-.55 + 1.55 * p);
   }
 
+  bool _isInterlude(int nowMs) {
+    if (widget.intro) return true;
+    final row = widget.lines[widget.index];
+    if (stop.first == stop.last && row.words.isNotEmpty) {
+      final firstStart = row.words.first.startMs;
+      if (nowMs + 420 < firstStart) return true;
+      final lastWord = row.words.last;
+      final lastEnd =
+          lastWord.startMs +
+          (lastWord.durationMs > 0 ? lastWord.durationMs : 120);
+      return nowMs >= lastEnd + 420;
+    }
+    return stop.span >= 6000 && nowMs >= stop.startMs + 4200;
+  }
+
+  void _attachPhase(ValueListenable<double> phase) {
+    if (identical(_attachedPhase, phase)) return;
+    _attachedPhase?.removeListener(_onPhaseTick);
+    _attachedPhase = phase;
+    phase.addListener(_onPhaseTick);
+  }
+
+  void _onPhaseTick() {
+    if (_idleBlend.value > 0 && !widget.calm) {
+      _frameTick.value++;
+    }
+  }
+
   void _syncIdleSway({bool snapZero = false}) {
     if (snapZero || widget.calm) {
       _idleBlend.stop();
@@ -266,7 +313,13 @@ class _FlyingLineState extends State<_FlyingLine>
       _phaseOrigin = _lastPhase;
       return;
     }
-    final shouldIdle = !playing && !_ticker.isActive && widget.studio.current != null;
+    final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    final hasTrack = widget.studio.current != null;
+    final shouldIdle =
+        hasTrack &&
+        ((!playing && !_ticker.isActive) ||
+            widget.intro ||
+            _isInterlude(nowMs));
     if (shouldIdle) {
       if (_idleBlend.value == 0 && _idleBlend.status != AnimationStatus.forward) {
         _phaseOrigin = _lastPhase;
@@ -343,6 +396,7 @@ class _FlyingLineState extends State<_FlyingLine>
     }
     _reanchoredBySeek = false;
     if (!widget.studio.playing) return;
+    _syncIdleSway();
     if (_needsMotion(nowMs)) _ensureTicking();
   }
 
@@ -475,6 +529,9 @@ class _FlyingLineState extends State<_FlyingLine>
       } else if (!wasPlaying && playing) {
         _syncIdleSway();
         if (_needsMotion(nowMs)) _ensureTicking();
+      } else if (oldWidget.intro != widget.intro) {
+        _syncIdleSway();
+        if (playing && _needsMotion(nowMs)) _ensureTicking();
       }
       return;
     }
@@ -504,6 +561,8 @@ class _FlyingLineState extends State<_FlyingLine>
   @override
   void dispose() {
     widget.studio.lyricTimeline.removeListener(_onClock);
+    _attachedPhase?.removeListener(_onPhaseTick);
+    _attachedPhase = null;
     _ticker.dispose();
     _idleBlend.dispose();
     _frameTick.dispose();
@@ -511,6 +570,7 @@ class _FlyingLineState extends State<_FlyingLine>
       notifier.dispose();
     }
     _glowAlpha.clear();
+    _planeAlpha.clear();
     super.dispose();
   }
 
@@ -544,10 +604,39 @@ class _FlyingLineState extends State<_FlyingLine>
         final w = size.width;
         final index = widget.index;
         final labelSize = _OrbitFrame.labelBounds(size);
-        Widget phrase(int i, {bool cue = false, bool run = false}) {
+        Widget phrase(
+          int i, {
+          bool cue = false,
+          bool run = false,
+          bool emissive = false,
+        }) {
           final current = i == index;
           final live = current && !widget.intro;
           final row = widget.lines[i];
+          if (emissive) {
+            if (!glow || cue || widget.intro) {
+              return ExcludeSemantics(
+                child: RichText(
+                  softWrap: false,
+                  overflow: TextOverflow.visible,
+                  textAlign: TextAlign.center,
+                  textScaler: MediaQuery.textScalerOf(context),
+                  text: TextSpan(
+                    text: row.text,
+                    style: font.copyWith(color: clear),
+                  ),
+                ),
+              );
+            }
+            final stopIdx = route.stopFor[i];
+            return _OrbitLight(
+              row.text,
+              font,
+              opacity: _glowNotifierFor(stopIdx),
+              planeAlpha: _planeAlphaFor(stopIdx),
+              tick: _frameTick,
+            );
+          }
           final base = font.copyWith(
             color: cue
                 ? c.lyricInk.withValues(alpha: .84)
@@ -601,30 +690,6 @@ class _FlyingLineState extends State<_FlyingLine>
               child: text,
             );
           }
-          if (glow && !cue && !widget.intro) {
-            // Keep the emissive layer attached to the same world-space plane,
-            // independently of which sentence currently owns the word clock.
-            // Driving Opacity from a per-stop ValueNotifier avoids invalidating
-            // distant or settled RepaintBoundary caches every frame.
-            final glowNotifier = _glowNotifierFor(route.stopFor[i]);
-            text = Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: glowNotifier,
-                    child: _OrbitLight(row.text, font),
-                    builder: (context, opacity, child) => Opacity(
-                      key: ValueKey(('orbit-glow', i)),
-                      opacity: opacity,
-                      child: child,
-                    ),
-                  ),
-                ),
-                text,
-              ],
-            );
-          }
           return ExcludeSemantics(
             excluding: !current,
             child: DefaultTextStyle(style: base, child: text),
@@ -633,7 +698,9 @@ class _FlyingLineState extends State<_FlyingLine>
 
         Widget fitted(Widget child) =>
             FittedBox(fit: BoxFit.contain, child: child);
-        Widget caption(int position) {
+        ({Widget text, Widget? glow, List<Widget> glowMarkers}) caption(
+          int position,
+        ) {
           final group = route.stops[position];
           final first = group.first, last = group.last;
           final single = first == last;
@@ -646,22 +713,45 @@ class _FlyingLineState extends State<_FlyingLine>
                   340 &&
               group.span >= 1100 &&
               widget.lines[first].text.characters.length <= 12;
+          final glowMarkers = <Widget>[
+            if (glow && !widget.intro)
+              for (var i = first; i <= last; i++)
+                if (!(cue && i == first))
+                  ValueListenableBuilder<double>(
+                    valueListenable: _glowNotifierFor(position),
+                    builder: (_, opacity, _) => Opacity(
+                      key: ValueKey(('orbit-glow', i)),
+                      opacity: opacity,
+                      child: const SizedBox.shrink(),
+                    ),
+                  ),
+          ];
           final split = (first + last + 1) ~/ 2;
-          Widget row(int begin, int end) => fitted(
+          Widget row(int begin, int end, {required bool emissive}) => fitted(
             Row(
               mainAxisSize: MainAxisSize.min,
               spacing: 36,
               children: [
                 for (var i = begin; i < end; i++)
-                  phrase(i, cue: cue && i == first, run: !cue),
+                  phrase(
+                    i,
+                    cue: cue && i == first,
+                    run: !cue,
+                    emissive: emissive,
+                  ),
               ],
             ),
           );
           final stopBox = group.boxSize(size);
-          Widget styledSingle() {
+          ({Widget text, Widget? glow}) styledSingle() {
             if (group.layout == _OrbitLayout.singleWide ||
                 group.parts.isEmpty) {
-              return fitted(phrase(last));
+              return (
+                text: fitted(phrase(last)),
+                glow: glow && !widget.intro
+                    ? fitted(phrase(last, emissive: true))
+                    : null,
+              );
             }
             final current = last == index;
             final live = current && !widget.intro;
@@ -685,7 +775,14 @@ class _FlyingLineState extends State<_FlyingLine>
             }) {
               final partStyle = styleOverride ?? baseStyle;
               if (emissive) {
-                return _OrbitLight(part.text, partStyle, align: align);
+                return _OrbitLight(
+                  part.text,
+                  partStyle,
+                  align: align,
+                  opacity: _glowNotifierFor(position),
+                  planeAlpha: _planeAlphaFor(position),
+                  tick: _frameTick,
+                );
               }
               final Widget content = live
                   ? _TimedWords(
@@ -943,53 +1040,19 @@ class _FlyingLineState extends State<_FlyingLine>
                 child: body,
               );
             }
-            if (glow && !widget.intro) {
-              final glowNotifier = _glowNotifierFor(route.stopFor[last]);
-              body = Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: glowNotifier,
-                      child: layoutBody(emissive: true),
-                      builder: (context, opacity, child) => Opacity(
-                        key: ValueKey(('orbit-glow', last)),
-                        opacity: opacity,
-                        child: child,
-                      ),
-                    ),
-                  ),
-                  body,
-                ],
-              );
-            }
-            return ExcludeSemantics(
-              excluding: !current,
-              child: DefaultTextStyle(style: baseStyle, child: body),
+            final Widget? glowBody = glow && !widget.intro
+                ? layoutBody(emissive: true)
+                : null;
+            return (
+              text: ExcludeSemantics(
+                excluding: !current,
+                child: DefaultTextStyle(style: baseStyle, child: body),
+              ),
+              glow: glowBody,
             );
           }
 
-          final boxWidget = SizedBox.fromSize(
-            key: ValueKey(('orbit-box', last)),
-            size: stopBox,
-            child: single
-                ? styledSingle()
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        flex: cue ? 30 : 48,
-                        child: row(first, split),
-                      ),
-                      const Spacer(flex: 4),
-                      Expanded(
-                        flex: cue ? 66 : 48,
-                        child: row(split, last + 1),
-                      ),
-                    ],
-                  ),
-          );
-          return SizedBox(
+          Widget wrapBox(Widget child, {Key? boxKey}) => SizedBox(
             width: math.min(size.width, stopBox.width),
             height: math.min(size.height, stopBox.height),
             child: OverflowBox(
@@ -997,14 +1060,47 @@ class _FlyingLineState extends State<_FlyingLine>
               maxWidth: stopBox.width,
               minHeight: stopBox.height,
               maxHeight: stopBox.height,
-              // Only wrap inactive/distant planes in an outer RepaintBoundary;
-              // the active plane keeps separate boundaries on static _OrbitLight
-              // and live _TimedWords so 60fps word highlights never invalidate
-              // a giant 4000px offscreen texture every frame.
-              child: position == goal
-                  ? boxWidget
-                  : RepaintBoundary(child: boxWidget),
+              child: SizedBox.fromSize(
+                key: boxKey,
+                size: stopBox,
+                child: child,
+              ),
             ),
+          );
+
+          if (single) {
+            final built = styledSingle();
+            return (
+              text: wrapBox(built.text, boxKey: ValueKey(('orbit-box', last))),
+              glow: built.glow == null ? null : wrapBox(built.glow!),
+              glowMarkers: glowMarkers,
+            );
+          }
+
+          Widget multiColumn({required bool emissive}) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: cue ? 30 : 48,
+                child: row(first, split, emissive: emissive),
+              ),
+              const Spacer(flex: 4),
+              Expanded(
+                flex: cue ? 66 : 48,
+                child: row(split, last + 1, emissive: emissive),
+              ),
+            ],
+          );
+
+          return (
+            text: wrapBox(
+              multiColumn(emissive: false),
+              boxKey: ValueKey(('orbit-box', last)),
+            ),
+            glow: glow && !widget.intro
+                ? wrapBox(multiColumn(emissive: true))
+                : null,
+            glowMarkers: glowMarkers,
           );
         }
 
@@ -1024,10 +1120,11 @@ class _FlyingLineState extends State<_FlyingLine>
             enabled: !widget.calm,
             period: const Duration(seconds: 26),
             builder: (_, phase) {
-              final idleActive = !playing && widget.studio.current != null;
-              final planeListenable = idleActive
-                  ? Listenable.merge([_frameTick, _idleBlend, phase])
-                  : Listenable.merge([_frameTick, _idleBlend]);
+              _attachPhase(phase);
+              final planeListenable = Listenable.merge([
+                _frameTick,
+                _idleBlend,
+              ]);
               return Stack(
                 alignment: Alignment.center,
                 children: [
@@ -1091,23 +1188,42 @@ class _FlyingLineState extends State<_FlyingLine>
                               (w / 1240).clamp(.42, 1.6);
                           final blurActive = sigma > .055;
                           final clampedAlpha = alpha >= .995 ? 1.0 : alpha;
-                          Widget planeContent = !blur
-                              ? entry.value
-                              : ImageFiltered(
-                                  key: ValueKey(('orbit-blur', line)),
-                                  enabled: blurActive,
-                                  imageFilter: blurActive
-                                      ? _cachedBlur(sigma)
-                                      : _cachedBlur(.32),
-                                  child: entry.value,
-                                );
-                          // Cache blurred distant planes inside a RepaintBoundary
-                          // so Skia reuses the blurred GPU texture across frames
-                          // instead of running 2-pass Gaussian blur 60x/sec.
-                          if (blur && blurActive && i != goal) {
-                            planeContent = RepaintBoundary(
-                              key: ValueKey(('orbit-blur-cache', line)),
-                              child: planeContent,
+                          // Keep a permanent RepaintBoundary around each plane's
+                          // text + ImageFiltered layer (never toggling it on goal
+                          // transitions) and mount the animated glow halo as an
+                          // external sibling so 60/120fps glow alpha fades NEVER
+                          // invalidate distant Gaussian blur caches.
+                          final Widget textPlane = RepaintBoundary(
+                            key: ValueKey(('orbit-blur-cache', line)),
+                            child: !blur
+                                ? entry.value.text
+                                : ImageFiltered(
+                                    key: ValueKey(('orbit-blur', line)),
+                                    enabled: blurActive,
+                                    imageFilter: blurActive
+                                        ? _cachedBlur(sigma)
+                                        : _cachedBlur(.32),
+                                    child: entry.value.text,
+                                  ),
+                          );
+                          planes.addAll(entry.value.glowMarkers);
+                          final glowPlane = entry.value.glow;
+                          final glowVal = glowPlane == null
+                              ? 0.0
+                              : _glowValueFor(i);
+                          _planeAlphaFor(i).value = clampedAlpha;
+                          // Render the pre-baked emissive bloom as a separate
+                          // sibling Transform ONLY while glowing (>0.004) so
+                          // Opacity(clampedAlpha) wraps a single RepaintBoundary
+                          // child and never allocates a full-plane Stack FBO.
+                          if (glowPlane != null && glowVal > .004) {
+                            planes.add(
+                              Transform(
+                                key: ValueKey(('orbit-glow-plane', line)),
+                                alignment: Alignment.center,
+                                transform: matrix,
+                                child: glowPlane,
+                              ),
                             );
                           }
                           planes.add(
@@ -1117,7 +1233,7 @@ class _FlyingLineState extends State<_FlyingLine>
                               transform: matrix,
                               child: Opacity(
                                 opacity: clampedAlpha,
-                                child: planeContent,
+                                child: textPlane,
                               ),
                             ),
                           );
@@ -1139,50 +1255,235 @@ class _FlyingLineState extends State<_FlyingLine>
   }
 }
 
-/// Paint soft light behind the run. Cache the shaped glyphs, so camera
-/// motion only composites opacity and the unblurred type stays crisp.
-class _OrbitLight extends StatelessWidget {
-  const _OrbitLight(this.text, this.font, {this.align = TextAlign.center});
+class _OrbitAlphaRef {
+  double value = 1.0;
+}
+
+/// Asynchronously pre-bake the soft 3-layer emissive bloom into a compact GPU
+/// texture once per lyric line (zero UI-thread stall on line switch).
+/// _OrbitLightPainter applies opacity directly through Paint.color so bloom
+/// handoffs composite as a single textured quad with zero OpacityLayer FBOs.
+class _OrbitLight extends StatefulWidget {
+  const _OrbitLight(
+    this.text,
+    this.font, {
+    this.align = TextAlign.center,
+    required this.opacity,
+    required this.planeAlpha,
+    required this.tick,
+  });
   final String text;
   final TextStyle font;
   final TextAlign align;
+  final ValueListenable<double> opacity;
+  final _OrbitAlphaRef planeAlpha;
+  final Listenable tick;
+
+  @override
+  State<_OrbitLight> createState() => _OrbitLightState();
+}
+
+class _OrbitLightState extends State<_OrbitLight> {
+  // >= 3.9x blur sigma (blurRadius 42 -> sigma ~24.75) so the Gaussian tail
+  // decays strictly below 1/255 before reaching the texture border.
+  static const double _pad = 96.0;
+  static const double _maxEdge = 512.0;
+
+  ui.Image? _baked;
+  Size _logicalSize = Size.zero;
+  double _scale = .42;
+  int _bakeGen = 0;
+  bool _disposed = false;
+  final _imageReady = ValueNotifier<int>(0);
+  late Listenable _repaint = Listenable.merge([
+    widget.opacity,
+    _imageReady,
+    widget.tick,
+  ]);
+  String? _keyText;
+  TextStyle? _keyFont;
+  TextAlign? _keyAlign;
+  TextDirection? _keyDir;
+  TextScaler? _keyScaler;
+  Color? _keyBloom;
+  Color? _keyCore;
+  bool? _keyDark;
+
+  @override
+  void didUpdateWidget(_OrbitLight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.opacity != widget.opacity || oldWidget.tick != widget.tick) {
+      _repaint = Listenable.merge([widget.opacity, _imageReady, widget.tick]);
+    }
+  }
+
+  void _bake(
+    BuildContext context,
+    Color bloom,
+    Color core,
+    bool dark,
+  ) {
+    final dir = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    if (_keyText == widget.text &&
+        _keyFont == widget.font &&
+        _keyAlign == widget.align &&
+        _keyDir == dir &&
+        _keyScaler == scaler &&
+        _keyBloom == bloom &&
+        _keyCore == core &&
+        _keyDark == dark) {
+      return;
+    }
+    final gen = ++_bakeGen;
+    _baked?.dispose();
+    _baked = null;
+    _keyText = widget.text;
+    _keyFont = widget.font;
+    _keyAlign = widget.align;
+    _keyDir = dir;
+    _keyScaler = scaler;
+    _keyBloom = bloom;
+    _keyCore = core;
+    _keyDark = dark;
+
+    final painter = TextPainter(
+      text: TextSpan(
+        text: widget.text,
+        style: widget.font.copyWith(
+          color: clear,
+          shadows: [
+            Shadow(
+              color: bloom.withValues(alpha: dark ? .36 : .21),
+              blurRadius: 42,
+            ),
+            Shadow(
+              color: core.withValues(alpha: dark ? .22 : .48),
+              blurRadius: 16,
+            ),
+            Shadow(
+              color: core.withValues(alpha: dark ? .28 : .67),
+              blurRadius: 5,
+            ),
+          ],
+        ),
+      ),
+      textAlign: widget.align,
+      textDirection: dir,
+      textScaler: scaler,
+    )..layout();
+
+    _logicalSize = painter.size;
+    final totalW = _logicalSize.width + _pad * 2;
+    final totalH = _logicalSize.height + _pad * 2;
+    final maxDim = math.max(totalW, totalH);
+    // Low-frequency Gaussian bloom halo looks indistinguishable at <= 0.42x
+    // (<= 512px) with hardware bilinear filtering while cutting bake & blend
+    // bandwidth by >3x.
+    _scale = maxDim > 0 ? math.min(.42, _maxEdge / maxDim) : .42;
+    final pxW = (totalW * _scale).ceil().clamp(1, _maxEdge.toInt());
+    final pxH = (totalH * _scale).ceil().clamp(1, _maxEdge.toInt());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, pxW.toDouble(), pxH.toDouble()),
+    );
+    canvas.scale(_scale, _scale);
+    canvas.translate(_pad, _pad);
+    painter.paint(canvas, Offset.zero);
+    final picture = recorder.endRecording();
+    painter.dispose();
+    picture.toImage(pxW, pxH).then((image) {
+      picture.dispose();
+      if (_disposed || gen != _bakeGen) {
+        image.dispose();
+        return;
+      }
+      _baked?.dispose();
+      _baked = image;
+      _imageReady.value++;
+    }, onError: (Object _, StackTrace _) {
+      picture.dispose();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _bakeGen++;
+    _baked?.dispose();
+    _baked = null;
+    _imageReady.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = palette(context);
     final core = Color.lerp(white, c.accent, c.dark ? .16 : .04)!;
     final bloom = Color.lerp(c.accent, white, c.dark ? .32 : .56)!;
+    _bake(context, bloom, core, c.dark);
     return ExcludeSemantics(
-      child: RepaintBoundary(
-        child: RichText(
-          softWrap: false,
-          overflow: TextOverflow.visible,
-          textAlign: align,
-          textScaler: MediaQuery.textScalerOf(context),
-          text: TextSpan(
-            text: text,
-            style: font.copyWith(
-              color: clear,
-              shadows: [
-                Shadow(
-                  color: bloom.withValues(alpha: c.dark ? .36 : .21),
-                  blurRadius: 42,
-                ),
-                Shadow(
-                  color: core.withValues(alpha: c.dark ? .22 : .48),
-                  blurRadius: 16,
-                ),
-                Shadow(
-                  color: core.withValues(alpha: c.dark ? .28 : .67),
-                  blurRadius: 5,
-                ),
-              ],
-            ),
+      child: SizedBox.fromSize(
+        size: _logicalSize,
+        child: CustomPaint(
+          painter: _OrbitLightPainter(
+            image: () => _baked,
+            pad: _pad,
+            scale: _scale,
+            opacity: widget.opacity,
+            planeAlpha: widget.planeAlpha,
+            repaint: _repaint,
           ),
         ),
       ),
     );
   }
+}
+
+class _OrbitLightPainter extends CustomPainter {
+  const _OrbitLightPainter({
+    required this.image,
+    required this.pad,
+    required this.scale,
+    required this.opacity,
+    required this.planeAlpha,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+  static final _paint = Paint()..filterQuality = FilterQuality.low;
+
+  final ui.Image? Function() image;
+  final double pad;
+  final double scale;
+  final ValueListenable<double> opacity;
+  final _OrbitAlphaRef planeAlpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final img = image();
+    if (img == null || size.isEmpty) return;
+    final a = (opacity.value * planeAlpha.value).clamp(0.0, 1.0);
+    if (a <= .004) return;
+    _paint.color = Color.fromRGBO(255, 255, 255, a);
+    canvas.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+      Rect.fromLTWH(
+        -pad,
+        -pad,
+        img.width / scale,
+        img.height / scale,
+      ),
+      _paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_OrbitLightPainter old) =>
+      old.scale != scale ||
+      old.pad != pad ||
+      old.opacity != opacity ||
+      old.planeAlpha != planeAlpha;
 }
 
 /// Place the echoes in the same shaped run as the base lyrics. Only words
@@ -1297,6 +1598,11 @@ class _GlyphEcho extends StatelessWidget {
                     Curves.easeInOutSine.transform(
                       ((t - .21) / .79).clamp(0, 1),
                     );
+                final baseColor = style.color ?? white;
+                final alpha = (baseColor.a * .68 * attack * fade).clamp(
+                  0.0,
+                  1.0,
+                );
                 return Transform.translate(
                   offset: Offset(
                     driftSpan * twist * rise * .53,
@@ -1307,18 +1613,21 @@ class _GlyphEcho extends StatelessWidget {
                     angle: twist * (rise + .18 * math.sin(math.pi * t)),
                     child: Transform.scale(
                       scale: 1 + .13 * math.sin(math.pi * rise) - .23 * rise,
-                      child: Opacity(
-                        opacity: .68 * attack * fade,
-                        child: glyph,
+                      child: OverflowBox(
+                        maxWidth: double.infinity,
+                        child: Text(
+                          hit.glyph,
+                          style: style.copyWith(
+                            color: baseColor.withValues(alpha: alpha),
+                          ),
+                          maxLines: 1,
+                        ),
                       ),
                     ),
                   ),
                 );
               },
-              child: OverflowBox(
-                maxWidth: double.infinity,
-                child: Text(hit.glyph, style: style, maxLines: 1),
-              ),
+              child: const SizedBox.shrink(),
             ),
           ),
         ),

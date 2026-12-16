@@ -60,11 +60,14 @@ class _WordLightState extends State<_WordLight>
   Duration _lastTick = Duration.zero;
   late Float64List _glow;
   late Float64List _sung;
+  late Float64List _paintedGlow;
+  late Float64List _paintedSung;
   int active = -1, done = 0;
   int? _lastNowMs;
   double _sampleMs = 0;
   double _playMs = 0;
   bool _playing = false;
+  bool _useSweep = true;
 
   ValueNotifier<Timeline> get _clock => widget.studio.lyricTimeline;
 
@@ -80,6 +83,15 @@ class _WordLightState extends State<_WordLight>
     final count = widget.line.words.length;
     _glow = Float64List(count);
     _sung = Float64List(count);
+    _paintedGlow = Float64List(count);
+    _paintedSung = Float64List(count);
+  }
+
+  void _syncPaintedBuffers() {
+    for (var i = 0; i < _glow.length; i++) {
+      _paintedGlow[i] = _glow[i];
+      _paintedSung[i] = _sung[i];
+    }
   }
 
   void _snapState() {
@@ -89,6 +101,7 @@ class _WordLightState extends State<_WordLight>
       _sung[i] = (i < done || i == active) ? 1.0 : 0.0;
       _glow[i] = i == active ? 1.0 : 0.0;
     }
+    _syncPaintedBuffers();
   }
 
   void _ensureTicking() {
@@ -105,6 +118,12 @@ class _WordLightState extends State<_WordLight>
     _clock.addListener(_onClock);
     widget.studio.addListener(_onStudio);
     sync(initial: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _useSweep = !quiet(context) && !palette(context).high;
   }
 
   @override
@@ -217,6 +236,7 @@ class _WordLightState extends State<_WordLight>
         _sung[k] = 1.0;
       }
     }
+    _syncPaintedBuffers();
     _ensureTicking();
     if (!initial) {
       _repaint.value++;
@@ -283,6 +303,10 @@ class _WordLightState extends State<_WordLight>
       }
     }
 
+    // In sweep mode the hidden RichText is opacity-0 metadata only; throttle
+    // its span rebuilds to coarse milestones (~8% delta or settled endpoints)
+    // so we avoid 60-120fps invisible TextSpan reshaping on the CPU.
+    final minDelta = _useSweep ? .12 : .012;
     for (var i = 0; i < _glow.length; i++) {
       final isActive = i == active;
       final targetGlow = isActive ? 1.0 : 0.0;
@@ -290,7 +314,8 @@ class _WordLightState extends State<_WordLight>
 
       final double tauGlow;
       if (isActive) {
-        final dur = (words[i].durationMs > 0 ? words[i].durationMs : 120) / speed;
+        final dur =
+            (words[i].durationMs > 0 ? words[i].durationMs : 120) / speed;
         tauGlow = (dur * .22).clamp(42.0, 118.0) / 1000.0;
       } else {
         tauGlow = .092 / math.max(.75, math.min(1.6, speed));
@@ -305,10 +330,8 @@ class _WordLightState extends State<_WordLight>
         } else {
           anyPending = true;
         }
-        spanChanged = true;
       } else if (_glow[i] != targetGlow) {
         _glow[i] = targetGlow;
-        spanChanged = true;
       }
 
       final sGap = targetSung - _sung[i];
@@ -319,15 +342,23 @@ class _WordLightState extends State<_WordLight>
         } else {
           anyPending = true;
         }
-        spanChanged = true;
       } else if (_sung[i] != targetSung) {
         _sung[i] = targetSung;
+      }
+
+      if ((_glow[i] - _paintedGlow[i]).abs() >= minDelta ||
+          (_glow[i] == targetGlow && _paintedGlow[i] != targetGlow) ||
+          (_sung[i] - _paintedSung[i]).abs() >= minDelta ||
+          (_sung[i] == targetSung && _paintedSung[i] != targetSung)) {
         spanChanged = true;
       }
     }
 
-    if (spanChanged) _repaint.value++;
-    if (sweepChanged || spanChanged) _sweepTick.value++;
+    if (spanChanged) {
+      _syncPaintedBuffers();
+      _repaint.value++;
+    }
+    if (sweepChanged) _sweepTick.value++;
     if (!anyPending) _ticker.stop();
   }
 
@@ -467,7 +498,26 @@ class _WordLightState extends State<_WordLight>
 
     if (reduced || colors.high) return richText;
 
-    final baseStyle = DefaultTextStyle.of(context).style;
+    // Strip animated color/shadows from the inherited DefaultTextStyle so
+    // _KaraokeLayoutCache never tears down and re-bakes its GPU texture every
+    // frame while an enclosing AnimatedDefaultTextStyle transitions on line switch.
+    final inheritedStyle = DefaultTextStyle.of(context).style;
+    final baseStyle = TextStyle(
+      inherit: inheritedStyle.inherit,
+      fontSize: inheritedStyle.fontSize,
+      fontWeight: inheritedStyle.fontWeight,
+      fontStyle: inheritedStyle.fontStyle,
+      letterSpacing: inheritedStyle.letterSpacing,
+      wordSpacing: inheritedStyle.wordSpacing,
+      textBaseline: inheritedStyle.textBaseline,
+      height: inheritedStyle.height,
+      leadingDistribution: inheritedStyle.leadingDistribution,
+      locale: inheritedStyle.locale,
+      fontFamily: inheritedStyle.fontFamily,
+      fontFamilyFallback: inheritedStyle.fontFamilyFallback,
+      fontFeatures: inheritedStyle.fontFeatures,
+      fontVariations: inheritedStyle.fontVariations,
+    );
     final sweepUnsung = widget.orbit
         ? sung.withValues(alpha: colors.dark ? .44 : .40)
         : sung.withValues(alpha: colors.dark ? .36 : .34);
@@ -530,10 +580,14 @@ class _WordLightState extends State<_WordLight>
                   align: widget.align,
                   direction: Directionality.of(context),
                   scaler: MediaQuery.textScalerOf(context),
+                  pixelRatio: MediaQuery.devicePixelRatioOf(context),
                   unsungColor: sweepUnsung,
                   litColor: sweepLit,
                   litShadows: sweepShadows,
                   playMs: () => _playMs,
+                  onBaked: () {
+                    if (mounted) _sweepTick.value++;
+                  },
                   repaint: _sweepTick,
                 ),
               ),
@@ -563,9 +617,14 @@ typedef _SweepLineBand = ({
   List<_WordSegment> segments,
 });
 
-/// Caches shaped unsung & lit TextPainters plus per-word bounding boxes so the
-/// 60/120fps left-to-right karaoke wipe runs with zero per-frame text shaping.
+/// Caches shaped unsung & lit TextPainters, an asynchronously pre-baked GPU
+/// bitmap for the glowing lit pass (zero UI-thread raster stall on line switch),
+/// and per-word bounding boxes so 60/120fps karaoke sweeps run with zero
+/// per-frame text shaping, zero per-frame shadow blurs, and zero saveLayer calls.
 class _KaraokeLayoutCache {
+  static const double pad = 44.0;
+  static const double _maxTextureEdge = 1600.0;
+
   String? _text;
   TextStyle? _style;
   TextAlign? _align;
@@ -575,9 +634,16 @@ class _KaraokeLayoutCache {
   Color? _litColor;
   int _shadowHash = 0;
   double _width = -1;
+  double _pixelRatio = -1;
+  int _bakeGen = 0;
+  bool _disposed = false;
 
   TextPainter? basePainter;
   TextPainter? litPainter;
+  ui.Image? litImage;
+  double imageScale = 1.0;
+  double logicalWidth = 0;
+  double logicalHeight = 0;
   List<_SweepLineBand> bands = const [];
   bool isVertical = false;
   double fontSize = 24;
@@ -586,18 +652,55 @@ class _KaraokeLayoutCache {
     _text = null;
   }
 
+  void _bakeLitAsync(
+    TextPainter painter,
+    double width,
+    double height,
+    double scale,
+    VoidCallback? onBaked,
+  ) {
+    final pxW = ((width + pad * 2) * scale).ceil();
+    final pxH = ((height + pad * 2) * scale).ceil();
+    if (pxW <= 0 || pxH <= 0) return;
+    final gen = ++_bakeGen;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, pxW.toDouble(), pxH.toDouble()),
+    );
+    canvas.scale(scale, scale);
+    canvas.translate(pad, pad);
+    painter.paint(canvas, Offset.zero);
+    final picture = recorder.endRecording();
+    picture.toImage(pxW, pxH).then((image) {
+      picture.dispose();
+      if (_disposed || gen != _bakeGen) {
+        image.dispose();
+        return;
+      }
+      litImage?.dispose();
+      litImage = image;
+      onBaked?.call();
+    }, onError: (Object _, StackTrace _) {
+      picture.dispose();
+    });
+  }
+
   void ensure({
     required LyricLine line,
     required TextStyle style,
     required TextAlign align,
     required TextDirection direction,
     required TextScaler scaler,
+    required double pixelRatio,
     required Color unsungColor,
     required Color litColor,
     required List<Shadow> litShadows,
     required double width,
+    VoidCallback? onBaked,
   }) {
     final sHash = Object.hashAll(litShadows);
+    final clampedDpr = pixelRatio.clamp(1.0, 2.0);
     if (_text == line.text &&
         _style == style &&
         _align == align &&
@@ -607,12 +710,16 @@ class _KaraokeLayoutCache {
         _litColor == litColor &&
         _shadowHash == sHash &&
         (_width - width).abs() < .25 &&
+        (_pixelRatio - clampedDpr).abs() < .05 &&
         basePainter != null &&
         litPainter != null) {
       return;
     }
+    _bakeGen++;
     basePainter?.dispose();
     litPainter?.dispose();
+    litImage?.dispose();
+    litImage = null;
 
     _text = line.text;
     _style = style;
@@ -623,6 +730,7 @@ class _KaraokeLayoutCache {
     _litColor = litColor;
     _shadowHash = sHash;
     _width = width;
+    _pixelRatio = clampedDpr;
     fontSize = scaler.scale(style.fontSize ?? 24.0);
 
     final base = TextPainter(
@@ -647,6 +755,15 @@ class _KaraokeLayoutCache {
 
     basePainter = base;
     litPainter = lit;
+    logicalWidth = width;
+    logicalHeight = math.max(base.height, lit.height);
+
+    final maxDim = math.max(logicalWidth + pad * 2, logicalHeight + pad * 2);
+    final scale = maxDim > 0
+        ? math.min(clampedDpr, _maxTextureEdge / maxDim)
+        : 1.0;
+    imageScale = scale > 0 ? scale : 1.0;
+    _bakeLitAsync(lit, logicalWidth, logicalHeight, imageScale, onBaked);
 
     final metrics = base.computeLineMetrics();
     final rawLines = line.text.split('\n');
@@ -755,10 +872,14 @@ class _KaraokeLayoutCache {
   }
 
   void dispose() {
+    _disposed = true;
+    _bakeGen++;
     basePainter?.dispose();
     litPainter?.dispose();
+    litImage?.dispose();
     basePainter = null;
     litPainter = null;
+    litImage = null;
   }
 }
 
@@ -770,12 +891,29 @@ class _KaraokeSweepPainter extends CustomPainter {
     required this.align,
     required this.direction,
     required this.scaler,
+    required this.pixelRatio,
     required this.unsungColor,
     required this.litColor,
     required this.litShadows,
     required this.playMs,
+    this.onBaked,
     required Listenable repaint,
   }) : super(repaint: repaint);
+
+  static const int _featherSteps = 8;
+  static final _imgPaint = Paint()..filterQuality = FilterQuality.low;
+  // Pre-allocated cosine-eased alpha strip paints avoid canvas.saveLayer and
+  // per-frame Gradient allocations across the narrow moving feather edge.
+  static final List<Paint> _featherPaints = List<Paint>.generate(
+    _featherSteps,
+    (k) {
+      final t = (k + .5) / _featherSteps;
+      final a = (.5 + .5 * math.cos(math.pi * t)).clamp(0.0, 1.0);
+      return Paint()
+        ..filterQuality = FilterQuality.low
+        ..color = Color.fromRGBO(255, 255, 255, a);
+    },
+  );
 
   final _KaraokeLayoutCache cache;
   final LyricLine line;
@@ -783,10 +921,94 @@ class _KaraokeSweepPainter extends CustomPainter {
   final TextAlign align;
   final TextDirection direction;
   final TextScaler scaler;
+  final double pixelRatio;
   final Color unsungColor;
   final Color litColor;
   final List<Shadow> litShadows;
   final double Function() playMs;
+  final VoidCallback? onBaked;
+
+  void _drawTextureSlice(
+    Canvas canvas,
+    ui.Image image,
+    Rect dst, [
+    Paint? paint,
+  ]) {
+    if (dst.width <= .1 || dst.height <= .1) return;
+    final pad = _KaraokeLayoutCache.pad;
+    final scale = cache.imageScale;
+    final imgW = image.width.toDouble();
+    final imgH = image.height.toDouble();
+    final srcL = ((dst.left + pad) * scale).clamp(0.0, imgW);
+    final srcT = ((dst.top + pad) * scale).clamp(0.0, imgH);
+    final srcR = ((dst.right + pad) * scale).clamp(0.0, imgW);
+    final srcB = ((dst.bottom + pad) * scale).clamp(0.0, imgH);
+    if (srcR <= srcL + .1 || srcB <= srcT + .1) return;
+    final clampedDst = Rect.fromLTRB(
+      srcL / scale - pad,
+      srcT / scale - pad,
+      srcR / scale - pad,
+      srcB / scale - pad,
+    );
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTRB(srcL, srcT, srcR, srcB),
+      clampedDst,
+      paint ?? _imgPaint,
+    );
+  }
+
+  void _drawFeatheredHorizontal(
+    Canvas canvas,
+    ui.Image image,
+    double top,
+    double bottom,
+    double fadeStart,
+    double fadeEnd,
+    double clipLeft,
+    double clipRight,
+  ) {
+    final span = fadeEnd - fadeStart;
+    if (span <= .25) return;
+    final step = span / _featherSteps;
+    for (var k = 0; k < _featherSteps; k++) {
+      final l = (fadeStart + step * k).clamp(clipLeft, clipRight);
+      final r = (fadeStart + step * (k + 1)).clamp(clipLeft, clipRight);
+      if (r <= l + .1) continue;
+      _drawTextureSlice(
+        canvas,
+        image,
+        Rect.fromLTRB(l, top, r, bottom),
+        _featherPaints[k],
+      );
+    }
+  }
+
+  void _drawFeatheredVertical(
+    Canvas canvas,
+    ui.Image image,
+    double left,
+    double right,
+    double fadeStart,
+    double fadeEnd,
+    double clipTop,
+    double clipBottom,
+  ) {
+    final span = fadeEnd - fadeStart;
+    if (span <= .25) return;
+    final step = span / _featherSteps;
+    for (var k = 0; k < _featherSteps; k++) {
+      final t = (fadeStart + step * k).clamp(clipTop, clipBottom);
+      final b = (fadeStart + step * (k + 1)).clamp(clipTop, clipBottom);
+      if (b <= t + .1) continue;
+      _drawTextureSlice(
+        canvas,
+        image,
+        Rect.fromLTRB(left, t, right, b),
+        _featherPaints[k],
+      );
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -797,24 +1019,34 @@ class _KaraokeSweepPainter extends CustomPainter {
       align: align,
       direction: direction,
       scaler: scaler,
+      pixelRatio: pixelRatio,
       unsungColor: unsungColor,
       litColor: litColor,
       litShadows: litShadows,
       width: size.width,
+      onBaked: onBaked,
     );
     final base = cache.basePainter;
     final lit = cache.litPainter;
     if (base == null || lit == null) return;
+    final litImg = cache.litImage;
+    const glowPad = _KaraokeLayoutCache.pad;
+    final fullBounds = Rect.fromLTRB(
+      -glowPad,
+      -glowPad,
+      size.width + glowPad,
+      size.height + glowPad,
+    );
 
-    // 1. Paint crisp unsung base layer once.
+    // 1. Paint crisp unsung base directly through the native glyph atlas
+    // (zero shadows -> zero offscreen bitmap or toImageSync stall).
     base.paint(canvas, Offset.zero);
 
     final now = playMs();
     final bands = cache.bands;
     if (bands.isEmpty) return;
 
-    const glowPad = 32.0;
-    final feather = (cache.fontSize * .56).clamp(16.0, 48.0);
+    final feather = (cache.fontSize * .56).clamp(16.0, 44.0);
 
     if (cache.isVertical) {
       // Top-to-bottom continuous sweep for vertical Orbit lyric columns.
@@ -841,14 +1073,12 @@ class _KaraokeSweepPainter extends CustomPainter {
         }
       }
       if (!anyStarted) return;
-      final bounds = Rect.fromLTRB(
-        -glowPad,
-        -glowPad,
-        size.width + glowPad,
-        size.height + glowPad,
-      );
       if (allDone && now >= lastEndMs + 110) {
-        lit.paint(canvas, Offset.zero);
+        if (litImg != null) {
+          _drawTextureSlice(canvas, litImg, fullBounds);
+        } else {
+          lit.paint(canvas, Offset.zero);
+        }
         return;
       }
       final tail = allDone
@@ -856,24 +1086,53 @@ class _KaraokeSweepPainter extends CustomPainter {
           : 0.0;
       final front = (sweepY ?? 0.0) + tail;
       final fadeStart = front - feather * .55;
-      final fadeEnd = front + feather * .45;
-      canvas.saveLayer(bounds, Paint());
-      lit.paint(canvas, Offset.zero);
-      canvas.drawRect(
-        bounds,
-        Paint()
-          ..blendMode = BlendMode.dstIn
-          ..shader = ui.Gradient.linear(
-            Offset(0, fadeStart),
-            Offset(0, fadeEnd),
-            const [Color(0xffffffff), Color(0x00ffffff)],
+      final fadeEnd = math.max(fadeStart + .5, front + feather * .45);
+      if (litImg != null) {
+        final solidBottom = fadeStart.clamp(fullBounds.top, fullBounds.bottom);
+        if (solidBottom > fullBounds.top + .25) {
+          _drawTextureSlice(
+            canvas,
+            litImg,
+            Rect.fromLTRB(
+              fullBounds.left,
+              fullBounds.top,
+              fullBounds.right,
+              solidBottom,
+            ),
+          );
+        }
+        _drawFeatheredVertical(
+          canvas,
+          litImg,
+          fullBounds.left,
+          fullBounds.right,
+          fadeStart,
+          fadeEnd,
+          fullBounds.top,
+          fullBounds.bottom,
+        );
+        return;
+      }
+      // First-frame fallback while async litImage finishes baking: zero saveLayer.
+      final clipBottom = front.clamp(fullBounds.top, fullBounds.bottom);
+      if (clipBottom > fullBounds.top + .25) {
+        canvas.save();
+        canvas.clipRect(
+          Rect.fromLTRB(
+            fullBounds.left,
+            fullBounds.top,
+            fullBounds.right,
+            clipBottom,
           ),
-      );
-      canvas.restore();
+        );
+        lit.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
       return;
     }
 
-    // 2. Paint each visual line left-to-right with feathered gradient front.
+    // 2. Paint each visual line left-to-right: direct GPU texture blit for the
+    // already-lit span + zero-saveLayer cosine-eased alpha strips at the edge.
     for (final band in bands) {
       final segs = band.segments;
       if (segs.isEmpty) continue;
@@ -912,11 +1171,14 @@ class _KaraokeSweepPainter extends CustomPainter {
       );
 
       if (allDone && now >= lastEndMs + 100) {
-        // Fast path: already-sung line stays 100% lit with zero saveLayer cost.
-        canvas.save();
-        canvas.clipRect(bandRect);
-        lit.paint(canvas, Offset.zero);
-        canvas.restore();
+        if (litImg != null) {
+          _drawTextureSlice(canvas, litImg, bandRect);
+        } else {
+          canvas.save();
+          canvas.clipRect(bandRect);
+          lit.paint(canvas, Offset.zero);
+          canvas.restore();
+        }
         continue;
       }
 
@@ -927,22 +1189,50 @@ class _KaraokeSweepPainter extends CustomPainter {
       final ramp = ((now - firstStartMs) / 80.0).clamp(0.0, 1.0);
       final front = (sweepX ?? band.left) + tail;
       final fadeStart = front - feather * .58;
-      final fadeEnd = front + feather * .42 * ramp;
+      final fadeEnd = math.max(fadeStart + .5, front + feather * .42 * ramp);
 
-      canvas.saveLayer(bandRect, Paint());
-      canvas.clipRect(bandRect);
-      lit.paint(canvas, Offset.zero);
-      canvas.drawRect(
-        bandRect,
-        Paint()
-          ..blendMode = BlendMode.dstIn
-          ..shader = ui.Gradient.linear(
-            Offset(fadeStart, 0),
-            Offset(math.max(fadeStart + .5, fadeEnd), 0),
-            const [Color(0xffffffff), Color(0x00ffffff)],
+      if (litImg != null) {
+        final solidRight = fadeStart.clamp(bandRect.left, bandRect.right);
+        if (solidRight > bandRect.left + .25) {
+          _drawTextureSlice(
+            canvas,
+            litImg,
+            Rect.fromLTRB(
+              bandRect.left,
+              bandRect.top,
+              solidRight,
+              bandRect.bottom,
+            ),
+          );
+        }
+        _drawFeatheredHorizontal(
+          canvas,
+          litImg,
+          bandRect.top,
+          bandRect.bottom,
+          fadeStart,
+          fadeEnd,
+          bandRect.left,
+          bandRect.right,
+        );
+        continue;
+      }
+
+      // First-frame fallback while async litImage finishes baking: zero saveLayer.
+      final clipRight = front.clamp(bandRect.left, bandRect.right);
+      if (clipRight > bandRect.left + .25) {
+        canvas.save();
+        canvas.clipRect(
+          Rect.fromLTRB(
+            bandRect.left,
+            bandRect.top,
+            clipRight,
+            bandRect.bottom,
           ),
-      );
-      canvas.restore();
+        );
+        lit.paint(canvas, Offset.zero);
+        canvas.restore();
+      }
     }
   }
 
@@ -951,6 +1241,7 @@ class _KaraokeSweepPainter extends CustomPainter {
       old.line != line ||
       old.style != style ||
       old.align != align ||
+      old.pixelRatio != pixelRatio ||
       old.unsungColor != unsungColor ||
       old.litColor != litColor ||
       old.scaler != scaler;

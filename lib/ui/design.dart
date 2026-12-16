@@ -66,13 +66,43 @@ class StudioPalette {
     this.high, [
     this.tint = StudioTint.graphite,
     this.rgb,
+    this.antiGhosting = false,
   ]);
   final int? rgb;
   final StudioTint tint;
-  final bool dark, high;
-  Color get paper => dark ? const Color(0xff121419) : const Color(0xfff6f7fa);
-  Color get surface => dark ? const Color(0xff20232b) : white;
-  Color get ink => dark ? const Color(0xfff7f7f9) : const Color(0xff151821);
+  final bool dark, high, antiGhosting;
+  bool get _androidSoftDark =>
+      defaultTargetPlatform == TargetPlatform.android && dark && !high;
+  Color get paper {
+    if (dark) {
+      if (antiGhosting && !high) return const Color(0xff1d2029);
+      if (_androidSoftDark) return const Color(0xff171a22);
+      return const Color(0xff121419);
+    }
+    return antiGhosting && !high
+        ? const Color(0xfff0f2f6)
+        : const Color(0xfff6f7fa);
+  }
+
+  Color get surface {
+    if (dark) {
+      return antiGhosting && !high
+          ? const Color(0xff262a34)
+          : const Color(0xff20232b);
+    }
+    return antiGhosting && !high ? const Color(0xfff8f9fb) : white;
+  }
+
+  Color get ink {
+    if (dark) {
+      return antiGhosting && !high
+          ? const Color(0xffdfe3ec)
+          : const Color(0xfff7f7f9);
+    }
+    return antiGhosting && !high
+        ? const Color(0xff242834)
+        : const Color(0xff151821);
+  }
   Color get muted => high
       ? ink
       : dark
@@ -123,8 +153,31 @@ class StudioPalette {
   );
 }
 
+/// Platform-tuned scrollable physics: Android uses clamping physics on standard
+/// lists (and fast-decelerating bounce only where CupertinoSliverRefreshControl
+/// requires top overscroll) to curb LCD/OLED ghosting while iOS/desktop retain
+/// gentle bounce.
+ScrollPhysics studioScrollPhysics({
+  bool always = true,
+  bool pullToRefresh = false,
+}) {
+  final base = defaultTargetPlatform == TargetPlatform.android
+      ? (pullToRefresh
+            ? const BouncingScrollPhysics(
+                decelerationRate: ScrollDecelerationRate.fast,
+              )
+            : const ClampingScrollPhysics())
+      : const BouncingScrollPhysics();
+  return always ? AlwaysScrollableScrollPhysics(parent: base) : base;
+}
+
 class StudioScrollBehavior extends CupertinoScrollBehavior {
   const StudioScrollBehavior();
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      getPlatform(context) == TargetPlatform.android
+          ? const ClampingScrollPhysics()
+          : super.getScrollPhysics(context);
   @override
   Widget buildScrollbar(
     BuildContext context,
@@ -290,13 +343,19 @@ StudioPalette palette(BuildContext context) => StudioPalette(
   MediaQuery.highContrastOf(context),
   AppearanceScope.of(context)?.tint ?? StudioTint.graphite,
   AppearanceScope.of(context)?.rgb,
+  AppearanceScope.of(context)?.antiGhosting ?? false,
 );
 
 bool quiet(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context) ||
     MediaQuery.accessibleNavigationOf(context);
-Duration motionTime(BuildContext context, [int millis = 200]) =>
-    quiet(context) ? Duration.zero : Duration(milliseconds: millis);
+Duration motionTime(BuildContext context, [int millis = 200]) {
+  if (quiet(context)) return Duration.zero;
+  if (AppearanceScope.of(context)?.antiGhosting == true) {
+    return Duration(milliseconds: (millis * .55).round().clamp(55, millis));
+  }
+  return Duration(milliseconds: millis);
+}
 double pageInset(double width) => width < 600 ? 16 : 32;
 // The toolbar and content have 32 logical pixels of padding on either side.
 // Retain the original reading width on laptops. Above that, leave 12% of
@@ -1149,6 +1208,14 @@ class _RenderSmoothTooltip extends RenderShiftedBox {
   }
 }
 
+/// Optical centering compensation for asymmetric glyphs inside circular buttons.
+/// A right-pointing play triangle's geometric bounding box sits visually left of
+/// its optical center of mass; nudging slightly right centers it cleanly.
+Offset opticalIconOffset(IconData icon, double size) =>
+    icon == CupertinoIcons.play_fill || icon == CupertinoIcons.play
+    ? Offset(size * .085, -size * .015)
+    : Offset.zero;
+
 class RoundTool extends StatelessWidget {
   const RoundTool({
     super.key,
@@ -1197,11 +1264,10 @@ class RoundTool extends StatelessWidget {
         builder: (context, foreground, _) => softSwap(
           context,
           millis: feedbackTime,
-          child: Icon(
-            icon,
+          child: Transform.translate(
             key: ValueKey(icon),
-            size: iconSize,
-            color: foreground,
+            offset: opticalIconOffset(icon, iconSize),
+            child: Icon(icon, size: iconSize, color: foreground),
           ),
         ),
       ),

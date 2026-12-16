@@ -257,7 +257,10 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
         .62,
         curve: Curves.easeOut,
       ).transform(opening);
-      final fill = colors.surface.withValues(alpha: density);
+      final antiGhost = colors.antiGhosting;
+      final fill = colors.surface.withValues(
+        alpha: antiGhost ? .92 : density,
+      );
       final glass = BoxDecoration(
         borderRadius: corners,
         gradient: LinearGradient(
@@ -304,7 +307,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
             borderRadius: corners,
             child: Stack(
               children: [
-                if (opacity < 1 && isLiquid) ...[
+                if (opacity < 1 && isLiquid && !antiGhost) ...[
                   Positioned.fill(
                     child: BackdropFilter(
                       filter: ui.ImageFilter.blur(
@@ -329,7 +332,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                     ),
                   ),
                 ] else ...[
-                  if (opacity < 1)
+                  if (opacity < 1 && !antiGhost)
                     Positioned.fill(
                       child: BackdropFilter(
                         filter: ui.ImageFilter.blur(
@@ -341,7 +344,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                       ),
                     ),
                   Positioned.fill(child: DecoratedBox(decoration: glass)),
-                  if (opacity < 1)
+                  if (opacity < 1 && !antiGhost)
                     Positioned.fill(
                       child: IgnorePointer(
                         child: CustomPaint(
@@ -391,6 +394,8 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
     final fill = colors.surface.withValues(
       alpha: high
           ? 1
+          : colors.antiGhosting
+          ? .92
           : (widget.density + offset).clamp(
               widget.windowFrame ? .08 : .12,
               widget.windowFrame ? .72 : .98,
@@ -405,7 +410,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
         borderRadius: widget.windowFrame ? BorderRadius.zero : corners,
         child: Stack(
           children: [
-            if (!high && widget.diffusion > 0)
+            if (!high && !colors.antiGhosting && widget.diffusion > 0)
               Positioned.fill(
                 child: BackdropFilter(
                   filter: ui.ImageFilter.blur(

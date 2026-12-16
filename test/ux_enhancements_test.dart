@@ -607,11 +607,13 @@ void main() {
       expect(keyed('profile-action-bar'), findsOneWidget);
       expect(keyed('profile-account-manager'), findsOneWidget);
       expect(keyed('profile-local-music'), findsOneWidget);
+      expect(keyed('profile-cloud-disk'), findsOneWidget);
       expect(keyed('profile-artist'), findsOneWidget);
 
       final barRect = tester.getRect(keyed('profile-action-bar'));
       final acctRect = tester.getRect(keyed('profile-account-manager'));
       final localRect = tester.getRect(keyed('profile-local-music'));
+      final cloudRect = tester.getRect(keyed('profile-cloud-disk'));
       final artistRect = tester.getRect(keyed('profile-artist'));
 
       expect(barRect.height, lessThanOrEqualTo(48));
@@ -620,11 +622,13 @@ void main() {
         lessThanOrEqualTo(1),
       );
       expect(
-        (localRect.center.dy - artistRect.center.dy).abs(),
+        (localRect.center.dy - cloudRect.center.dy).abs(),
         lessThanOrEqualTo(1),
       );
       expect(acctRect.right, lessThanOrEqualTo(localRect.left + 2));
-      expect(localRect.right, lessThanOrEqualTo(artistRect.left + 2));
+      expect(localRect.right, lessThanOrEqualTo(cloudRect.left + 2));
+      // Musician entry sits in the ProfileCard above the 3-slot quick action bar.
+      expect(artistRect.bottom, lessThanOrEqualTo(barRect.top));
     },
   );
 

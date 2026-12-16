@@ -68,6 +68,23 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.5': [
+    (
+      CupertinoIcons.sparkles,
+      '星轨性能大幅优化与前奏间奏呼吸运镜',
+      '保持原有画面效果不变的前提下重构星轨与逐行歌词渲染管线，消除切换卡顿并减轻非高亮歌词景深模糊；歌曲前奏与间奏支持柔和晃动，手机端译文字幕随界面隐藏平滑下移。',
+    ),
+    (
+      CupertinoIcons.folder,
+      '本地音乐文件夹与整夹上传云盘',
+      '本地音乐新增「文件夹」分栏，支持新建管理自建文件夹与按目录自动分组，一键将整个文件夹内的歌曲批量上传到网易云音乐云盘。',
+    ),
+    (
+      CupertinoIcons.eye,
+      '安卓老屏防拖影优化与界面细节打磨',
+      '安卓端采用原生 sRGB/VSync 对齐与防拖影滚动策略，并在设置中新增「屏幕防拖影优化」开关；重新排布音乐人主页入口避免挤压，修正圆形播放键光学居中对齐。',
+    ),
+  ],
   '1.7.4': [
     (
       CupertinoIcons.slider_horizontal_3,

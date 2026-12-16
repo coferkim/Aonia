@@ -1130,11 +1130,17 @@ class _FmTrackCard extends StatelessWidget {
                             ),
                             shape: BoxShape.circle,
                           ),
-                          child: Icon(
-                            CupertinoIcons.play_fill,
-                            size: 14,
-                            color: colors.ink.withValues(
-                              alpha: hovered ? .9 : .65,
+                          child: Transform.translate(
+                            offset: opticalIconOffset(
+                              CupertinoIcons.play_fill,
+                              14,
+                            ),
+                            child: Icon(
+                              CupertinoIcons.play_fill,
+                              size: 14,
+                              color: colors.ink.withValues(
+                                alpha: hovered ? .9 : .65,
+                              ),
                             ),
                           ),
                         ),

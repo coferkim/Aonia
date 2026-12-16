@@ -462,10 +462,16 @@ class _TrackCover extends StatelessWidget {
                           borderRadius: corners,
                           color: const Color(0xff000000).withValues(alpha: .28 * value),
                         ),
-                        child: Icon(
-                          CupertinoIcons.play_fill,
-                          size: 19,
-                          color: white.withValues(alpha: value),
+                        child: Transform.translate(
+                          offset: opticalIconOffset(
+                            CupertinoIcons.play_fill,
+                            19,
+                          ),
+                          child: Icon(
+                            CupertinoIcons.play_fill,
+                            size: 19,
+                            color: white.withValues(alpha: value),
+                          ),
                         ),
                       ),
                     ),

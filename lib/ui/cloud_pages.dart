@@ -157,9 +157,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
       sliver: child,
     );
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: studioScrollPhysics(pullToRefresh: true),
       slivers: [
         GlassRefresh(onRefresh: refresh),
         inset(
@@ -586,9 +584,7 @@ class _CloudLikesPageState extends State<CloudLikesPage> {
           child: CustomScrollView(
             key: ValueKey(phase),
             primary: false,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+            physics: studioScrollPhysics(pullToRefresh: true),
             slivers: [
               GlassRefresh(onRefresh: load),
               SliverPadding(
