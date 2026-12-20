@@ -31,24 +31,23 @@ class _ThemePanel extends StatelessWidget {
     final c = palette(context);
     final size = MediaQuery.sizeOf(context);
     final inset = size.width < 390 ? 10.0 : 20.0;
-    // Keep the four targets stationary when scene-specific tools unfold.
-    final top = math.max(inset, (size.height - 520) * .5);
-    Widget card(LyricScene mode) => Expanded(
-      child: _SceneCard(
-        mode: mode,
-        selected: mode == scene,
-        onTap: () => onScene(mode),
-        cover: mode == LyricScene.classic
-            ? RecordArt(
-                track,
-                backend: studio.backend,
-                online: true,
-                size: 54,
-                radius: 8,
-              )
-            : null,
-      ),
+    // Keep the theme targets stationary when scene-specific tools unfold.
+    final top = math.max(inset, (size.height - 610) * .5);
+    Widget card(LyricScene mode) => _SceneCard(
+      mode: mode,
+      selected: mode == scene,
+      onTap: () => onScene(mode),
+      cover: mode == LyricScene.classic
+          ? RecordArt(
+              track,
+              backend: studio.backend,
+              online: true,
+              size: 54,
+              radius: 8,
+            )
+          : null,
     );
+    Widget half(LyricScene mode) => Expanded(child: card(mode));
     return Stack(
       children: [
         Positioned.fill(
@@ -177,17 +176,37 @@ class _ThemePanel extends StatelessWidget {
                                       const SizedBox(height: 16),
                                       Row(
                                         children: [
-                                          card(LyricScene.classic),
+                                          half(LyricScene.classic),
                                           const SizedBox(width: 12),
-                                          card(LyricScene.focus),
+                                          half(LyricScene.focus),
                                         ],
                                       ),
                                       const SizedBox(height: 10),
                                       Row(
                                         children: [
-                                          card(LyricScene.orbit),
+                                          half(LyricScene.orbit),
                                           const SizedBox(width: 12),
-                                          card(LyricScene.chat),
+                                          half(LyricScene.chat),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      // The depth family: the paper sheet
+                                      // sits centred over its leaning pair.
+                                      Row(
+                                        children: [
+                                          const Spacer(),
+                                          Expanded(
+                                            child: card(LyricScene.paper),
+                                          ),
+                                          const Spacer(),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          half(LyricScene.depthLeft),
+                                          const SizedBox(width: 12),
+                                          half(LyricScene.depthRight),
                                         ],
                                       ),
                                       StageOptions(scene: scene),
@@ -615,6 +634,9 @@ class _PreviewBackdrop extends StatelessWidget {
       LyricScene.focus => const [Color(0xfff6e7d8), Color(0xffe8b5aa)],
       LyricScene.orbit => const [Color(0xff1b1c40), Color(0xff8068b5)],
       LyricScene.chat => const [Color(0xffcceee4), Color(0xff8ab8c1)],
+      LyricScene.paper => const [Color(0xff131c33), Color(0xff48739c)],
+      LyricScene.depthLeft => const [Color(0xff191634), Color(0xff6f5fb5)],
+      LyricScene.depthRight => const [Color(0xff10272d), Color(0xff3d8f8b)],
     };
     final base = DecoratedBox(
       decoration: BoxDecoration(
@@ -791,6 +813,234 @@ class _SceneTypography extends CustomPainter {
           );
           words(right ? '我在这里' : '你听见吗', x, y, 10.5, ink);
         }
+        break;
+      case LyricScene.paper ||
+          LyricScene.depthLeft ||
+          LyricScene.depthRight:
+        const accent = Color(0xffb9a7ff);
+        final book = mode != LyricScene.paper;
+        final lyricsOnLeft = mode == LyricScene.depthLeft;
+        void depthWords(
+          String text,
+          double y,
+          double size,
+          double alpha, {
+          double x = 0,
+          double blur = 0,
+          bool glow = false,
+        }) {
+          final style = type(size, weight: FontWeight.w700).copyWith(
+            foreground: Paint()
+              ..color = white.withValues(alpha: alpha)
+              ..maskFilter = blur > 0
+                  ? MaskFilter.blur(BlurStyle.normal, blur)
+                  : null,
+            shadows: glow
+                ? [
+                    Shadow(
+                      color: accent.withValues(alpha: .80),
+                      blurRadius: 8,
+                    ),
+                  ]
+                : null,
+          );
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: style),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          painter.paint(
+            canvas,
+            Offset(x - painter.width / 2, y - painter.height / 2),
+          );
+          painter.dispose();
+        }
+
+        if (!book) {
+          // 纸面歌词: one tilted sheet, far (top) lines shrink and blur,
+          // near (bottom) lines swell toward the lens.
+          const columnX = 80.0;
+          canvas.drawOval(
+            Rect.fromCenter(
+              center: Offset(columnX, 42 - phase * 2),
+              width: 132 + 10 * phase,
+              height: 40 + 4 * phase,
+            ),
+            paint
+              ..color = accent.withValues(alpha: .22)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
+          );
+          paint.maskFilter = null;
+          canvas.save();
+          canvas.translate(columnX, 47);
+          canvas.transform(
+            (Matrix4.identity()
+                  ..setEntry(3, 2, 1.32 / 94)
+                  ..rotateY(phase * .028)
+                  ..rotateX(-.60))
+                .storage,
+          );
+          depthWords('穿过寂静回廊', -48.6 - phase * 2.5, 10, .34, blur: 1.1);
+          depthWords('在三维夜色里', -24.3 - phase * 1.8, 12.5, .60, blur: .35);
+          depthWords('听见你呼唤', 0, 15, 1, glow: true);
+          depthWords('向我走来', 24.3 - phase * .9, 15.5, .56, blur: 1.0);
+          canvas.restore();
+          break;
+        }
+
+        // 3D歌词·左倾/右倾: the same double-flank fold as the live stage, in
+        // miniature — each half hinges on the centre line and swings its
+        // outer flank toward the viewer, with no book surface drawn.
+        const theta = .62;
+        final lens = .26 / (80 * math.sin(theta));
+        final shade = const Color(0xff05060c);
+        void paintPage({
+          required bool leftPage,
+          required bool lyrics,
+          required double sway,
+        }) {
+          canvas.save();
+          canvas.clipRect(Rect.fromLTWH(leftPage ? 0 : 80, 0, 80, 94));
+          canvas.translate(80, 47);
+          canvas.transform(
+            (Matrix4.identity()
+                  ..setEntry(3, 2, lens)
+                  ..rotateY((leftPage ? -1 : 1) * theta + sway))
+                .storage,
+          );
+          canvas.translate(-80, -47);
+          if (lyrics) {
+            canvas.drawOval(
+              Rect.fromCenter(
+                center: Offset(40 + (leftPage ? -3 : 3), 47 - phase * 1.2),
+                width: 56 + 5 * phase,
+                height: 30 + 3 * phase,
+              ),
+              paint
+                ..color = accent.withValues(alpha: .24)
+                ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+            );
+            paint.maskFilter = null;
+            depthWords(
+              '穿过寂静',
+              47 - 28 - phase * 1.4,
+              8.4,
+              .30,
+              x: 40,
+              blur: 1.0,
+            );
+            depthWords(
+              '在三维夜',
+              47 - 14 - phase * 1.0,
+              9.8,
+              .58,
+              x: 40,
+              blur: .3,
+            );
+            depthWords('听见你呼唤', 47, 12.2, 1, x: 40, glow: true);
+            depthWords(
+              '向我走来',
+              47 + 14 - phase * .7,
+              12.6,
+              .54,
+              x: 40,
+              blur: .95,
+            );
+            depthWords(
+              '在夜色里',
+              47 + 28 - phase * .4,
+              8.8,
+              .24,
+              x: 40,
+              blur: 1.1,
+            );
+          } else {
+            // Miniature sleeve, accent rule and track lines on the flank.
+            const side = 30.0;
+            final rect = Rect.fromCenter(
+              center: const Offset(40, 34),
+              width: side,
+              height: side,
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                rect.shift(const Offset(0, 2.2)).inflate(1.6),
+                const Radius.circular(5),
+              ),
+              paint
+                ..color = shade.withValues(alpha: .30)
+                ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+            );
+            paint.maskFilter = null;
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(rect, const Radius.circular(3.6)),
+              paint..shader = const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xffeee2d0), Color(0xffc38d72), Color(0xff5b4a72)],
+              ).createShader(rect),
+            );
+            paint.shader = null;
+            canvas.drawCircle(
+              const Offset(36.5, 32),
+              5.2,
+              paint..color = white.withValues(alpha: .52),
+            );
+            canvas.drawCircle(
+              const Offset(36.5, 32),
+              1.8,
+              paint..color = const Color(0xff8c5a52).withValues(alpha: .85),
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                  center: Offset(40, 56.5 - phase),
+                  width: 17,
+                  height: 2.6,
+                ),
+                const Radius.circular(2),
+              ),
+              paint..color = accent.withValues(alpha: .90),
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                  center: Offset(40, 63 - phase),
+                  width: 32,
+                  height: 3.6,
+                ),
+                const Radius.circular(2),
+              ),
+              paint..color = white.withValues(alpha: .90),
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                  center: Offset(40, 69.5 - phase),
+                  width: 20,
+                  height: 2.6,
+                ),
+                const Radius.circular(1.5),
+              ),
+              paint..color = white.withValues(alpha: .48),
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                  center: Offset(40, 74.5 - phase),
+                  width: 13,
+                  height: 1.8,
+                ),
+                const Radius.circular(1),
+              ),
+              paint..color = white.withValues(alpha: .30),
+            );
+          }
+          canvas.restore();
+        }
+
+        final sway = phase * .022;
+        paintPage(leftPage: true, lyrics: lyricsOnLeft, sway: sway);
+        paintPage(leftPage: false, lyrics: !lyricsOnLeft, sway: sway);
         break;
     }
   }

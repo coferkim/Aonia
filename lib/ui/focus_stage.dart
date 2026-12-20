@@ -332,7 +332,7 @@ class _FocusStage extends StatelessWidget {
             defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS;
         final inset = narrow ? 14.0 : 28.0;
-        final immersive = scene.isDynamic;
+        final immersive = scene.immersive;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -369,6 +369,9 @@ class _FocusStage extends StatelessWidget {
                     density: switch (scene) {
                       LyricScene.orbit => LyricDensity.orbit,
                       LyricScene.chat => LyricDensity.chat,
+                      LyricScene.paper => LyricDensity.paper,
+                      LyricScene.depthLeft => LyricDensity.depthLeft,
+                      LyricScene.depthRight => LyricDensity.depthRight,
                       _ => LyricDensity.focus,
                     },
                     centered: true,

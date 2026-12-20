@@ -19,7 +19,7 @@ import 'package:flutter/rendering.dart'
 
 import '../studio/controller.dart';
 import '../studio/lyrics.dart';
-import '../studio/track.dart' show clockText;
+import '../studio/track.dart' show StudioTrack, clockText;
 import 'appearance.dart';
 import 'design.dart';
 import 'lyric_artwork.dart';
@@ -30,6 +30,7 @@ part 'lyric_scroll.dart';
 part 'focus_lyrics.dart';
 part 'kinetic_lyrics.dart';
 part 'orbit_mesh.dart';
+part 'depth_lyrics.dart';
 
 enum LyricDensity {
   standard(28, 1.4, 10),
@@ -39,10 +40,17 @@ enum LyricDensity {
   spacious(36, 1.36, 16),
   focus(52, 1.32, 0),
   orbit(48, 1.3, 0),
-  chat(24, 1.3, 0);
+  chat(24, 1.3, 0),
+  paper(48, 1.28, 0),
+  depthLeft(48, 1.28, 0),
+  depthRight(48, 1.28, 0);
 
   const LyricDensity(this.fontSize, this.leading, this.padding);
   final double fontSize, leading, padding;
+
+  /// Densities rendered by the depth-plane lyric stage (纸面歌词 / 左倾 / 右倾).
+  bool get isDepth =>
+      this == paper || this == depthLeft || this == depthRight;
 }
 
 List<Shadow> lyricHalo(
@@ -245,14 +253,15 @@ class _LyricViewState extends State<LyricView> {
     final theatre =
         widget.density == LyricDensity.chat ||
         widget.density == LyricDensity.orbit;
-    if ((theatre || widget.density == LyricDensity.focus) &&
+    final depth = widget.density.isDepth;
+    if ((theatre || depth || widget.density == LyricDensity.focus) &&
         widget.lines.isNotEmpty &&
         widget.lines.first.time != null) {
       final index = active;
       final track = widget.studio.current;
       final c = palette(context);
       final Widget content;
-      if (index < 0 && !theatre) {
+      if (index < 0 && !theatre && !depth) {
         content = Center(
           key: const ValueKey('lyric-intro'),
           child: Padding(
@@ -280,6 +289,20 @@ class _LyricViewState extends State<LyricView> {
               ),
             ),
           ),
+        );
+      } else if (depth) {
+        content = _DepthLyrics(
+          studio: widget.studio,
+          lines: widget.lines,
+          index: math.max(index, 0),
+          intro: index < 0,
+          showTranslation: showTranslation,
+          chromeVisible: widget.chromeVisible,
+          pose: switch (widget.density) {
+            LyricDensity.depthLeft => _DepthPose.left,
+            LyricDensity.depthRight => _DepthPose.right,
+            _ => _DepthPose.paper,
+          },
         );
       } else if (theatre) {
         content = _KineticLyrics(
@@ -312,7 +335,7 @@ class _LyricViewState extends State<LyricView> {
       lines: widget.lines,
       active: active,
       textHitOnly: widget.textHitOnly,
-      density: theatre || widget.density == LyricDensity.focus
+      density: theatre || depth || widget.density == LyricDensity.focus
           ? LyricDensity.standard
           : widget.density,
       centered: widget.centered,
