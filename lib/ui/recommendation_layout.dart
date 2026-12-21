@@ -787,7 +787,7 @@ class _RecommendedTracksState extends State<_RecommendedTracks> {
 }
 
 class _ShelfAction extends StatelessWidget {
-  const _ShelfAction(this.label, {super.key, required this.onTap});
+  const _ShelfAction(this.label, {required this.onTap});
   final String label;
   final VoidCallback onTap;
 
