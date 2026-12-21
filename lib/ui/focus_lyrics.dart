@@ -625,6 +625,13 @@ class _KaraokeLayoutCache {
   static const double pad = 44.0;
   static const double _maxTextureEdge = 1600.0;
 
+  /// Extra layout width handed to the shaping painters. The widget's own
+  /// width can come out a float hair narrower than the paragraph's intrinsic
+  /// width (e.g. 426.71994 vs 426.72 for a full 7-glyph line), which made the
+  /// last glyph wrap onto a second line and paint as a centred ghost over the
+  /// row below. A one-pixel slack keeps single-line karaoke lyrics on one line.
+  static const double _layoutSlack = 1.0;
+
   String? _text;
   TextStyle? _style;
   TextAlign? _align;
@@ -733,6 +740,7 @@ class _KaraokeLayoutCache {
     _pixelRatio = clampedDpr;
     fontSize = scaler.scale(style.fontSize ?? 24.0);
 
+    final layoutWidth = width + _layoutSlack;
     final base = TextPainter(
       text: TextSpan(
         text: line.text,
@@ -741,7 +749,7 @@ class _KaraokeLayoutCache {
       textAlign: align,
       textDirection: direction,
       textScaler: scaler,
-    )..layout(minWidth: width, maxWidth: width);
+    )..layout(minWidth: width, maxWidth: layoutWidth);
 
     final lit = TextPainter(
       text: TextSpan(
@@ -751,11 +759,11 @@ class _KaraokeLayoutCache {
       textAlign: align,
       textDirection: direction,
       textScaler: scaler,
-    )..layout(minWidth: width, maxWidth: width);
+    )..layout(minWidth: width, maxWidth: layoutWidth);
 
     basePainter = base;
     litPainter = lit;
-    logicalWidth = width;
+    logicalWidth = layoutWidth;
     logicalHeight = math.max(base.height, lit.height);
 
     final maxDim = math.max(logicalWidth + pad * 2, logicalHeight + pad * 2);

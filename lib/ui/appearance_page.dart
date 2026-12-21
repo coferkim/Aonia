@@ -479,31 +479,22 @@ class AdaptiveLyricOptions extends StatelessWidget {
   final Widget layout, tone;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      Widget group(String name, Widget field) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [_SettingLabel(name), field],
-      );
-      final first = group('歌词布局', layout);
-      final second = group('全屏配色', tone);
-      if (box.maxWidth < 740 ||
-          MediaQuery.textScalerOf(context).scale(14) > 18) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [first, const SizedBox(height: 16), second],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(flex: 4, child: first),
-          const SizedBox(width: 24),
-          Expanded(flex: 3, child: second),
-        ],
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    Widget group(String name, Widget field) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [_SettingLabel(name), field],
+    );
+    // The scene strip now carries seven labels, so it spans the full row
+    // instead of sharing it with the tone picker.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        group('歌词布局', layout),
+        const SizedBox(height: 16),
+        group('全屏配色', tone),
+      ],
+    );
+  }
 }
 
 class _SettingsSection extends StatelessWidget {

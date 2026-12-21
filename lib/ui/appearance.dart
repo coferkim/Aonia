@@ -82,12 +82,24 @@ enum LyricScene {
   classic('逐行'),
   focus('双句'),
   orbit('星轨'),
-  chat('对话');
+  chat('对话'),
+  paper('纸面歌词'),
+  depthLeft('3D歌词·左倾'),
+  depthRight('3D歌词·右倾');
 
   const LyricScene(this.label);
   final String label;
 
   bool get isDynamic => background != null;
+
+  /// Scenes that hang their lines on a tilted depth plane: the paper-like
+  /// column and its two sideways-leaning 3D variants.
+  bool get depth =>
+      this == paper || this == depthLeft || this == depthRight;
+
+  /// Full-bleed theatre scenes: lyrics may flow under the glass panel instead
+  /// of being inset into a reading column.
+  bool get immersive => isDynamic || depth;
 
   LyricArt? get background => switch (this) {
     LyricScene.orbit => LyricArt.orbitBackground,
@@ -547,10 +559,11 @@ class Appearance extends ChangeNotifier {
       spatial = data['spatial'] == true;
       reduceMotion = data['reduceMotion'] == true;
       antiGhosting = data['antiGhosting'] == true;
-      lyricScene =
-          LyricScene.values
+      lyricScene = LyricScene.values
               .where((scene) => scene.name == data['lyricScene'])
               .firstOrNull ??
+          // The 3D scene shipped as `depth3d` before it was renamed to 纸面歌词.
+          (data['lyricScene'] == 'depth3d' ? LyricScene.paper : null) ??
           (data['focusLyrics'] == true ? LyricScene.focus : LyricScene.classic);
       orbitGlow = data['orbitGlow'] != false;
       orbitBlur = data['orbitBlur'] != false;

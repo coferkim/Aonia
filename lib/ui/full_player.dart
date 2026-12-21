@@ -218,7 +218,7 @@ class _FullPlayerState extends State<_FullPlayer> {
   }
 
   void _syncIdlePolicy() {
-    final immersive = scene.isDynamic;
+    final immersive = scene.immersive;
     final keepVisible =
         MediaQuery.accessibleNavigationOf(context) ||
         (_mobile &&
