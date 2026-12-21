@@ -104,6 +104,43 @@ void main() {
     );
   }
 
+  testWidgets('classic tilt leaves the follow control level', (tester) async {
+    final lines = List.generate(
+      36,
+      (index) => LyricLine(Duration(seconds: index), '歌词 $index'),
+    );
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Center(
+          child: SizedBox(
+            width: 440,
+            height: 340,
+            child: SyncedLyrics(
+              lines: lines,
+              active: 8,
+              density: LyricDensity.spacious,
+              classicTilt: true,
+              onSeek: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pane = keyed('lyrics-lines');
+    await tester.drag(pane, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(keyed('lyrics-follow'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: keyed('lyrics-follow'),
+        matching: find.byType(Transform),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets(
     'long wrapped lyrics mount a window of rows and follow interrupted seeks to both ends',
     (tester) async {

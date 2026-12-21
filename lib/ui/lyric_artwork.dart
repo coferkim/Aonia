@@ -145,33 +145,15 @@ class StageOptions extends StatelessWidget {
     final model = AppearanceScope.of(context);
     if (model == null) return const SizedBox.shrink();
     final c = palette(context);
-    if (scene == LyricScene.classic) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('唱片位置', style: type(13, color: c.muted)),
-            const SizedBox(height: 7),
-            ModeSelector(
-              FullVinylStyle.values.map((style) => style.label).toList(),
-              model.fullVinyl.index,
-              (index) => model.setFullVinyl(FullVinylStyle.values[index]),
-              key: const ValueKey('theme-vinyl'),
-            ),
-          ],
-        ),
-      );
-    }
-    if (scene != LyricScene.orbit) return const SizedBox.shrink();
     Widget toggle(
       String key,
       String title,
       bool enabled,
-      VoidCallback change,
-    ) => Expanded(
+      VoidCallback change, {
+      String prefix = 'orbit',
+    }) => Expanded(
       child: SpringTap(
-        key: ValueKey('orbit-$key'),
+        key: ValueKey('$prefix-$key'),
         label: title,
         selected: enabled,
         onTap: change,
@@ -215,6 +197,66 @@ class StageOptions extends StatelessWidget {
         ),
       ),
     );
+    if (scene == LyricScene.classic) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('唱片位置', style: type(13, color: c.muted)),
+            const SizedBox(height: 7),
+            ModeSelector(
+              FullVinylStyle.values.map((style) => style.label).toList(),
+              model.fullVinyl.index,
+              (index) => model.setFullVinyl(FullVinylStyle.values[index]),
+              key: const ValueKey('theme-vinyl'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                toggle(
+                  'tilt',
+                  '3D倾斜',
+                  model.classicTilt,
+                  () => model.setClassicTilt(!model.classicTilt),
+                  prefix: 'classic',
+                ),
+                const SizedBox(width: 6),
+                const Spacer(flex: 2),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+    if (scene == LyricScene.snow) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Row(
+            children: [
+              toggle(
+                'blur',
+                '旋转模糊',
+                model.snowBlur,
+                () => model.setSnowEffects(blur: !model.snowBlur),
+                prefix: 'snow',
+              ),
+              const SizedBox(width: 8),
+              toggle(
+                'flakes',
+                '飘雪',
+                model.snowflakes,
+                () => model.setSnowEffects(flakes: !model.snowflakes),
+                prefix: 'snow',
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (scene != LyricScene.orbit) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: ConstrainedBox(

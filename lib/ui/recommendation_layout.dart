@@ -85,8 +85,10 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
         1,
       )
       ..setEntry(3, 2, -1.15 / math.max(560.0, width))
-      ..rotateX(_y.value * .068)
-      ..rotateY(-_x.value * math.min(.035, 39 / width))
+      // Keep the established pointer direction while making the tilt visible
+      // on the cover as well as the card surface.
+      ..rotateX(_y.value * .105)
+      ..rotateY(-_x.value * math.min(.095, 105 / width))
       ..scaleByDouble(scale, scale, 1, 1);
   }
 
@@ -201,24 +203,19 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
                 alignment: Alignment.center,
                 transformHitTests: false,
                 transform: matrix,
-                filterQuality: matrix.isIdentity() ? null : FilterQuality.high,
                 child: child,
               ),
               child: RepaintBoundary(
                 key: const ValueKey('mix-moving-card'),
-                child: AnimatedContainer(
-                  duration: motionTime(context, stateDuration),
-                  curve: cleanEase,
+                child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(radius),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xff101521).withValues(
-                          alpha:
-                              (colors.dark ? .24 : .12) + (_hovered ? .05 : 0),
-                        ),
-                        blurRadius: _hovered ? 24 : 19,
-                        offset: Offset(0, _hovered ? 12 : 7),
+                        color: const Color(0xff101521)
+                            .withValues(alpha: colors.dark ? .24 : .12),
+                        blurRadius: 19,
+                        offset: const Offset(0, 7),
                       ),
                     ],
                   ),
@@ -235,6 +232,7 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
                               label:
                                   '个人心动，私人 FM${current == null ? '' : '，$subtitle'}',
                               hint: false,
+                              showFocusRing: false,
                               onTap: widget.onOpen,
                               radius: radius,
                               hoverTint: false,
@@ -243,14 +241,11 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
                                 fit: StackFit.expand,
                                 children: [
                                   _MixBackdrop(track: lead, studio: studio),
-                                  TiltSurface(
-                                    angle: .016,
-                                    child: _MixSleeves(
-                                      entries,
-                                      studio: studio,
-                                      hovered: _hovered && !reduced,
-                                      entrance: _entrance,
-                                    ),
+                                  _MixSleeves(
+                                    entries,
+                                    studio: studio,
+                                    hovered: _hovered && !reduced,
+                                    entrance: _entrance,
                                   ),
                                 ],
                               ),
@@ -566,25 +561,15 @@ class _MixSleeves extends StatelessWidget {
                   ),
                 ],
               ),
-              child: DecoratedBox(
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: radius,
-                  border: Border.all(
-                    color: const Color(0x35ffffff),
-                    width: .85,
-                  ),
-                ),
-                child: softSwap(
-                  context,
-                  child: RecordArt(
-                    track,
-                    key: ValueKey(track.id),
-                    backend: studio.backend,
-                    online: true,
-                    size: edge,
-                    radius: radius.topLeft.x,
-                  ),
+              child: softSwap(
+                context,
+                child: RecordArt(
+                  track,
+                  key: ValueKey(track.id),
+                  backend: studio.backend,
+                  online: true,
+                  size: edge,
+                  radius: radius.topLeft.x,
                 ),
               ),
             ),

@@ -93,6 +93,22 @@ void main() {
         greaterThanOrEqualTo(6),
       );
 
+      await tester.tap(keyed('mini-more'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(keyed('glass-popover-card'), findsOneWidget);
+      final transitioningPopover = tester.getRect(
+        keyed('glass-popover-card'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(keyed('glass-popover-card')).width,
+        greaterThan(transitioningPopover.width),
+        reason: 'the playback options popover keeps its opening transition',
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
       final scrim = tester
           .widget<WindowChrome>(find.byType(WindowChrome))
           .scrim!;
@@ -371,6 +387,63 @@ void main() {
       await tester.pumpAndSettle();
       expect(appearance.tint, StudioTint.pureWhite);
       expect(appearance.accent(true), const Color(0xffffffff));
+    },
+  );
+
+  testWidgets(
+    'wide fullscreen lyrics shift right inside the existing lyrics pane',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        windowChannel,
+        (_) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          windowChannel,
+          null,
+        ),
+      );
+
+      final studio = StudioController(TestStudio());
+      final appearance = Appearance();
+      addTearDown(() {
+        studio.dispose();
+        appearance.dispose();
+      });
+      await studio.initialize();
+      await studio.play(fixtureTracks.first, fixtureTracks);
+
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: appearance,
+          child: CupertinoApp(
+            home: Builder(
+              builder: (context) => Center(
+                child: ActionPill(
+                  'open',
+                  onTap: () => openFullPlayer(context, studio),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final pane = tester.getRect(keyed('lyrics-pane'));
+      final lines = tester.getRect(keyed('lyrics-lines'));
+      expect(lines.left - pane.left, closeTo(40, 2));
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
     },
   );
 
@@ -700,6 +773,12 @@ void main() {
       );
       await tapKey(tester, 'track-cloud:101');
       await tapKey(tester, 'mini-queue');
+      expect(
+        (ModalRoute.of(tester.element(keyed('glass-popover-card')))!
+                as TransitionRoute<dynamic>)
+            .transitionDuration,
+        Duration.zero,
+      );
 
       final firstEntry = keyed('queue-entry-cloud:101');
       expect(firstEntry, findsOneWidget);
@@ -720,6 +799,12 @@ void main() {
       await tester.pumpAndSettle();
 
       await tapKey(tester, 'mini-more');
+      expect(
+        (ModalRoute.of(tester.element(keyed('glass-popover-card')))!
+                as TransitionRoute<dynamic>)
+            .transitionDuration,
+        const Duration(milliseconds: 185),
+      );
       final cardSize = tester.getSize(keyed('glass-popover-card'));
       expect(cardSize.width, lessThanOrEqualTo(248));
     },
@@ -2132,10 +2217,11 @@ void main() {
       final look = Appearance();
       addTearDown(look.dispose);
       expect(look.tint, StudioTint.graphite);
-      expect(
-        GlassFinish.values.map((f) => f.label).toList(),
-        const ['通透', '均衡', '浓郁'],
-      );
+      expect(GlassFinish.values.map((f) => f.label).toList(), const [
+        '通透',
+        '均衡',
+        '浓郁',
+      ]);
       expect(look.finish, GlassFinish.balanced);
       expect(look.finish.index, 1);
       expect(look.finish.liquid, isFalse);
@@ -2148,7 +2234,8 @@ void main() {
           appearance: look,
           child: ListenableBuilder(
             listenable: look,
-            builder: (_, _) => CupertinoApp(home: AppearancePage(studio: studio)),
+            builder: (_, _) =>
+                CupertinoApp(home: AppearancePage(studio: studio)),
           ),
         ),
       );
@@ -2184,12 +2271,75 @@ void main() {
       final look = Appearance(directory: root);
       addTearDown(look.dispose);
       final coverBytes = Uint8List.fromList(const [
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-        0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x60, 0xF8, 0x0F,
-        0x00, 0x01, 0x04, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00, 0x00,
-        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x00,
+        0x00,
+        0x00,
+        0x0D,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x08,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x1F,
+        0x15,
+        0xC4,
+        0x89,
+        0x00,
+        0x00,
+        0x00,
+        0x0D,
+        0x49,
+        0x44,
+        0x41,
+        0x54,
+        0x78,
+        0x9C,
+        0x63,
+        0x60,
+        0x60,
+        0xF8,
+        0x0F,
+        0x00,
+        0x01,
+        0x04,
+        0x01,
+        0x00,
+        0x18,
+        0xDD,
+        0x8D,
+        0xB4,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x49,
+        0x45,
+        0x4E,
+        0x44,
+        0xAE,
+        0x42,
+        0x60,
+        0x82,
       ]);
       look.setTrackCoverBackground('track-1', MemoryImage(coverBytes));
 
@@ -2311,7 +2461,10 @@ void main() {
 
       expect(find.text('第一句风声'), findsOneWidget);
       expect(find.text('第二句海浪'), findsOneWidget);
-      expect(find.byKey(const ValueKey(('focus-next-line', 1))), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey(('focus-next-line', 1))),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey(('focus-next-line', 1))));
       await tester.pumpAndSettle();

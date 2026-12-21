@@ -98,14 +98,18 @@ void main() {
       // Intro phase (before first lyric at 10000ms): plane(0) should gently sway.
       backend.output.positions.add(const Duration(milliseconds: 1000));
       await tester.pump();
-      Matrix4 plane0() =>
-          tester.widget<Transform>(find.byKey(const ValueKey(('orbit-plane', 0)))).transform;
+      Matrix4 plane0() => tester
+          .widget<Transform>(find.byKey(const ValueKey(('orbit-plane', 0))))
+          .transform;
       final introStart = plane0();
       await tester.pump(const Duration(seconds: 2));
       final introSwayed = plane0();
       expect(
-        (introSwayed[12] / introSwayed[15] - introStart[12] / introStart[15]).abs() +
-            (introSwayed[13] / introSwayed[15] - introStart[13] / introStart[15]).abs(),
+        (introSwayed[12] / introSwayed[15] - introStart[12] / introStart[15])
+                .abs() +
+            (introSwayed[13] / introSwayed[15] -
+                    introStart[13] / introStart[15])
+                .abs(),
         greaterThan(.5),
       );
 
@@ -359,10 +363,7 @@ void main() {
       addTearDown(look.dispose);
 
       // Baseline Android scroll physics & lifted dark floor.
-      expect(
-        studioScrollPhysics(always: false),
-        isA<ClampingScrollPhysics>(),
-      );
+      expect(studioScrollPhysics(always: false), isA<ClampingScrollPhysics>());
       final baselineDark = const StudioPalette(true, false);
       expect(baselineDark.paper, const Color(0xff171a22));
 
@@ -504,8 +505,10 @@ void main() {
         animStyle('当前高亮句').style.fontWeight,
         animStyle('近下第五行').style.fontWeight,
       );
-      // Foreground Text strips live CPU shadows (handled by GPU-cached glow layer).
-      expect(tester.widget<Text>(find.text('当前高亮句')).style?.shadows, isEmpty);
+      // A small text-shadow stack keeps the active line crisp while adding glow.
+      final activeHalo = animStyle('当前高亮句').style.shadows!;
+      expect(activeHalo, hasLength(3));
+      expect(activeHalo.last.blurRadius, 38);
 
       // Gentle depth-of-field blur keeps nearby lines readable and caps max sigma.
       ImageFiltered blurFor(String text) => tester.widget<ImageFiltered>(

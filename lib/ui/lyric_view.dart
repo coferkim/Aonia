@@ -31,6 +31,7 @@ part 'focus_lyrics.dart';
 part 'kinetic_lyrics.dart';
 part 'orbit_mesh.dart';
 part 'depth_lyrics.dart';
+part 'snow_lyrics.dart';
 
 enum LyricDensity {
   standard(28, 1.4, 10),
@@ -42,15 +43,13 @@ enum LyricDensity {
   orbit(48, 1.3, 0),
   chat(24, 1.3, 0),
   paper(48, 1.28, 0),
-  depthLeft(48, 1.28, 0),
-  depthRight(48, 1.28, 0);
+  snow(32, 1.2, 0);
 
   const LyricDensity(this.fontSize, this.leading, this.padding);
   final double fontSize, leading, padding;
 
-  /// Densities rendered by the depth-plane lyric stage (纸面歌词 / 左倾 / 右倾).
-  bool get isDepth =>
-      this == paper || this == depthLeft || this == depthRight;
+  /// Densities rendered by the depth-plane lyric stage (纸面歌词).
+  bool get isDepth => this == paper;
 }
 
 List<Shadow> lyricHalo(
@@ -180,11 +179,15 @@ class LyricView extends StatefulWidget {
     this.density = LyricDensity.standard,
     this.centered = false,
     this.chromeVisible = true,
+    this.classicTilt = false,
+    this.horizontalOffset = 0,
   });
   final List<LyricLine> lines;
   final StudioController studio;
   final LyricDensity density;
   final bool textHitOnly, centered, chromeVisible;
+  final bool classicTilt;
+  final double horizontalOffset;
   @override
   State<LyricView> createState() => _LyricViewState();
 }
@@ -254,6 +257,16 @@ class _LyricViewState extends State<LyricView> {
         widget.density == LyricDensity.chat ||
         widget.density == LyricDensity.orbit;
     final depth = widget.density.isDepth;
+    final snow = widget.density == LyricDensity.snow;
+    if (snow && widget.lines.isNotEmpty && widget.lines.first.time != null) {
+      return _SnowRows(
+        studio: widget.studio,
+        lines: widget.lines,
+        index: active,
+        showTranslation: showTranslation,
+        chromeVisible: widget.chromeVisible,
+      );
+    }
     if ((theatre || depth || widget.density == LyricDensity.focus) &&
         widget.lines.isNotEmpty &&
         widget.lines.first.time != null) {
@@ -298,11 +311,7 @@ class _LyricViewState extends State<LyricView> {
           intro: index < 0,
           showTranslation: showTranslation,
           chromeVisible: widget.chromeVisible,
-          pose: switch (widget.density) {
-            LyricDensity.depthLeft => _DepthPose.left,
-            LyricDensity.depthRight => _DepthPose.right,
-            _ => _DepthPose.paper,
-          },
+          pose: _DepthPose.paper,
         );
       } else if (theatre) {
         content = _KineticLyrics(
@@ -335,13 +344,15 @@ class _LyricViewState extends State<LyricView> {
       lines: widget.lines,
       active: active,
       textHitOnly: widget.textHitOnly,
-      density: theatre || depth || widget.density == LyricDensity.focus
+      density: theatre || depth || snow || widget.density == LyricDensity.focus
           ? LyricDensity.standard
           : widget.density,
       centered: widget.centered,
       playing: playing,
       showTranslation: showTranslation,
       onSeek: (index) => widget.studio.seekLyric(widget.lines[index].time!),
+      classicTilt: widget.classicTilt,
+      horizontalOffset: widget.horizontalOffset,
     );
   }
 }
@@ -358,6 +369,8 @@ class SyncedLyrics extends StatefulWidget {
     this.centered = false,
     this.playing = false,
     this.showTranslation = true,
+    this.classicTilt = false,
+    this.horizontalOffset = 0,
   });
   final List<LyricLine> lines;
   final int active;
@@ -365,6 +378,8 @@ class SyncedLyrics extends StatefulWidget {
   final StudioController? studio;
   final LyricDensity density;
   final bool textHitOnly, centered, playing, showTranslation;
+  final bool classicTilt;
+  final double horizontalOffset;
   @override
   State<SyncedLyrics> createState() => _SyncedLyricsState();
 }
@@ -659,41 +674,66 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
             ),
           ),
         );
-        final content = Stack(
-          fit: StackFit.expand,
-          children: [
-            AmbientMotion(
-              enabled:
-                  widget.playing &&
-                  widget.active >= 0 &&
-                  !browsing &&
-                  !hovered &&
-                  pointers.isEmpty,
-              period: const Duration(seconds: 18),
-              builder: (context, phase) => AnimatedBuilder(
-                animation: phase,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(
-                    end: colors.high || browsing || viewport.height < 210
-                        ? 0.0
-                        : 1.0,
-                  ),
-                  duration: motionTime(context, 260),
-                  curve: cleanEase,
-                  child: score,
-                  builder: (_, amount, child) => RepaintBoundary(
-                    child: _ScoreEdgeFade(strength: amount, child: child!),
-                  ),
-                ),
-                builder: (_, child) => Transform.translate(
-                  key: const ValueKey('lyrics-ambient-drift'),
-                  transformHitTests: false,
-                  offset: Offset(
-                    math.sin(phase.value * 2 * math.pi) * .85,
-                    math.sin(phase.value * 4 * math.pi) * .65,
-                  ),
+        final scoreLayer = AmbientMotion(
+          enabled:
+              widget.playing &&
+              widget.active >= 0 &&
+              !browsing &&
+              !hovered &&
+              pointers.isEmpty,
+          period: const Duration(seconds: 18),
+          builder: (context, phase) => AnimatedBuilder(
+            animation: phase,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(
+                end: colors.high || browsing || viewport.height < 210
+                    ? 0.0
+                    : 1.0,
+              ),
+              duration: motionTime(context, 260),
+              curve: cleanEase,
+              child: score,
+              builder: (_, amount, child) => RepaintBoundary(
+                child: _ScoreEdgeFade(strength: amount, child: child!),
+              ),
+            ),
+            builder: (_, child) => Transform.translate(
+              key: const ValueKey('lyrics-ambient-drift'),
+              transformHitTests: false,
+              offset: Offset(
+                math.sin(phase.value * 2 * math.pi) * .85,
+                math.sin(phase.value * 4 * math.pi) * .65,
+              ),
+              child: child,
+            ),
+          ),
+        );
+        final tiltedScore = widget.classicTilt && !colors.high && !reduced
+            ? TweenAnimationBuilder<double>(
+                key: const ValueKey('classic-tilt-3d'),
+                duration: motionTime(context, 360),
+                curve: cleanEase,
+                tween: Tween(end: 1.0),
+                child: scoreLayer,
+                builder: (_, t, child) => Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, .00082 * t)
+                    ..rotateY(.34 * t)
+                    ..scaleByDouble(.955, 1, 1, 1),
                   child: child,
                 ),
+              )
+            : scoreLayer;
+        final content = Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: Transform.translate(
+                key: const ValueKey('lyric-content-offset'),
+                offset: Offset(widget.horizontalOffset, 0),
+                child: tiltedScore,
               ),
             ),
             Positioned(
@@ -791,7 +831,10 @@ class _SyncedLyricRow extends StatefulWidget {
   final StudioPalette colors;
   final LyricDensity density;
   final Color emphasisInk, activeTranslationInk, inactiveTranslationInk;
-  final List<Shadow> activeHalo, inactiveHalo, activeTransHalo, inactiveTransHalo;
+  final List<Shadow> activeHalo,
+      inactiveHalo,
+      activeTransHalo,
+      inactiveTransHalo;
   final TextStyle style, translationStyle;
   final TextAlign align;
   final TextDirection direction;
@@ -852,68 +895,20 @@ class _SyncedLyricRowState extends State<_SyncedLyricRow>
         widget.studio != null &&
         !colors.high &&
         !widget.reduced;
-    final activeGlowStyle = widget.style.copyWith(
-      fontWeight: fixedWeight,
-      color: widget.emphasisInk,
-      shadows: widget.activeHalo,
-    );
-
     final Widget foregroundTitle = useTimedWords
         ? _TimedWords(
             line: widget.line,
             studio: widget.studio!,
             align: widget.align,
           )
-        : Builder(
-            // Strip animated shadows from the live foreground paragraph so Skia
-            // never re-blurs 38px glyph masks on the CPU every frame; the static
-            // bloom sits in the GPU-cached RepaintBoundary directly behind.
-            builder: (context) => Text(
-              widget.line.text,
-              maxLines: null,
-              softWrap: true,
-              textAlign: widget.align,
-              style: DefaultTextStyle.of(
-                context,
-              ).style.copyWith(shadows: const []),
-            ),
+        : Text(
+            widget.line.text,
+            maxLines: null,
+            softWrap: true,
+            textAlign: widget.align,
           );
 
-    final Widget title = useTimedWords || colors.high
-        ? foregroundTitle
-        : Stack(
-            fit: StackFit.passthrough,
-            clipBehavior: Clip.none,
-            children: [
-              Positioned(
-                left: -_StaticLyricGlowPainter.pad,
-                right: -_StaticLyricGlowPainter.pad,
-                top: -_StaticLyricGlowPainter.pad,
-                bottom: -_StaticLyricGlowPainter.pad,
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: FadeTransition(
-                      opacity: _emphasisCtrl,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _StaticLyricGlowPainter(
-                            text: widget.line.text,
-                            style: activeGlowStyle,
-                            align: widget.align,
-                            direction: widget.direction,
-                            scaler: widget.scaler,
-                            locale: widget.locale,
-                            textHeightBehavior: widget.textHeightBehavior,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              foregroundTitle,
-            ],
-          );
+    final Widget title = foregroundTitle;
 
     final translation = widget.translation;
     final lineBlock = translation == null || translation.isEmpty
@@ -1088,51 +1083,4 @@ class _SyncedLyricRowState extends State<_SyncedLyricRow>
       child: text,
     );
   }
-}
-
-class _StaticLyricGlowPainter extends CustomPainter {
-  const _StaticLyricGlowPainter({
-    required this.text,
-    required this.style,
-    required this.align,
-    required this.direction,
-    required this.scaler,
-    required this.locale,
-    required this.textHeightBehavior,
-  });
-
-  static const double pad = 42.0;
-
-  final String text;
-  final TextStyle style;
-  final TextAlign align;
-  final TextDirection direction;
-  final TextScaler scaler;
-  final Locale? locale;
-  final TextHeightBehavior? textHeightBehavior;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final contentWidth = math.max(1.0, size.width - pad * 2);
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textAlign: align,
-      textDirection: direction,
-      textScaler: scaler,
-      locale: locale,
-      textHeightBehavior: textHeightBehavior,
-    )..layout(minWidth: contentWidth, maxWidth: contentWidth);
-    painter.paint(canvas, const Offset(pad, pad));
-    painter.dispose();
-  }
-
-  @override
-  bool shouldRepaint(_StaticLyricGlowPainter old) =>
-      old.text != text ||
-      old.style != style ||
-      old.align != align ||
-      old.direction != direction ||
-      old.scaler != scaler ||
-      old.locale != locale ||
-      old.textHeightBehavior != textHeightBehavior;
 }

@@ -20,6 +20,7 @@ Future<void> openQueuePopover(
   title: '播放队列',
   showTitle: false,
   scrollContent: false,
+  transitionDuration: Duration.zero,
   width: 372,
   maxHeight: 492,
   builder: (context) => _QueuePanel(studio),
@@ -171,8 +172,18 @@ class _QueuePanelState extends State<_QueuePanel> {
                           builder: (context) {
                             final track = queue[index];
                             final current = index == active;
-                            void tools(Rect anchor) =>
-                                songTools(context, studio, track, anchor);
+                            void tools(Rect anchor) => songTools(
+                              context,
+                              studio,
+                              track,
+                              anchor,
+                              removal: studio.together.room != null
+                                  ? null
+                                  : (
+                                      label: '从队列删除',
+                                      run: () => studio.removeFromQueue(track),
+                                    ),
+                            );
                             return CallbackShortcuts(
                               bindings: {
                                 const SingleActivator(
@@ -207,6 +218,7 @@ class _QueuePanelState extends State<_QueuePanel> {
                                       : null,
                                   selected: current,
                                   compact: true,
+                                  showFocusRing: false,
                                   subtitle: track.credit,
                                   trailing:
                                       showTimes &&
@@ -247,70 +259,64 @@ class _QueueArt extends StatelessWidget {
         size: 42,
         radius: 10,
       ),
-      softSwap(
-        context,
-        millis: 160,
-        child: !current
-            ? const SizedBox.shrink()
-            : Container(
-                key: const ValueKey('queue-active-art'),
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: const Color(0x80000000),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      studio.playing
-                          ? CupertinoIcons.waveform
-                          : CupertinoIcons.pause_fill,
-                      size: 18,
-                      color: white,
-                    ),
-                    const SizedBox(height: 5),
-                    RepaintBoundary(
-                      child: ValueListenableBuilder<Timeline>(
-                        valueListenable: studio.timeline,
-                        builder: (_, time, _) {
-                          final total = time.total > Duration.zero
-                              ? time.total
-                              : track.duration;
-                          if (total.inMilliseconds <= 0) {
-                            return const SizedBox.shrink();
-                          }
-                          final fraction =
-                              (time.position.inMilliseconds /
-                                      total.inMilliseconds)
-                                  .clamp(0.0, 1.0);
-                          return ClipRRect(
-                            borderRadius: BorderRadius.circular(2),
-                            child: SizedBox(
-                              width: 26,
-                              height: 2,
-                              child: ColoredBox(
-                                color: const Color(0x70ffffff),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FractionallySizedBox(
-                                    widthFactor: fraction,
-                                    heightFactor: 1,
-                                    child: const ColoredBox(color: white),
-                                  ),
-                                ),
-                              ),
+      if (current)
+        Container(
+          key: const ValueKey('queue-active-art'),
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: const Color(0x80000000),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                studio.playing
+                    ? CupertinoIcons.waveform
+                    : CupertinoIcons.pause_fill,
+                size: 18,
+                color: white,
+              ),
+              const SizedBox(height: 5),
+              RepaintBoundary(
+                child: ValueListenableBuilder<Timeline>(
+                  valueListenable: studio.timeline,
+                  builder: (_, time, _) {
+                    final total = time.total > Duration.zero
+                        ? time.total
+                        : track.duration;
+                    if (total.inMilliseconds <= 0) {
+                      return const SizedBox.shrink();
+                    }
+                    final fraction =
+                        (time.position.inMilliseconds / total.inMilliseconds)
+                            .clamp(0.0, 1.0);
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: SizedBox(
+                        width: 26,
+                        height: 2,
+                        child: ColoredBox(
+                          color: const Color(0x70ffffff),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: fraction,
+                              heightFactor: 1,
+                              child: const ColoredBox(color: white),
                             ),
-                          );
-                        },
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
               ),
-      ),
+            ],
+          ),
+        ),
     ],
   );
 }

@@ -22,6 +22,7 @@ Future<T?> glassPopover<T>(
   bool compact = false,
   bool showTitle = true,
   bool scrollContent = true,
+  Duration? transitionDuration,
 }) {
   final navigator = Navigator.of(context),
       sourceScene = SceneScope.maybeOf(context),
@@ -33,7 +34,7 @@ Future<T?> glassPopover<T>(
       barrierColor: const Color(0x2408101a),
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
       requestFocus: true,
-      transitionDuration: motionTime(context, 185),
+      transitionDuration: transitionDuration ?? motionTime(context, 185),
       transitionBuilder: (_, animation, secondary, child) => child,
       pageBuilder: (context, animation, secondary) => LayoutBuilder(
         builder: (context, constraints) {
@@ -192,8 +193,6 @@ class _PopoverTransition extends StatefulWidget {
 }
 
 class _PopoverTransitionState extends State<_PopoverTransition> {
-  // Keep the same curve across a mid-flight reversal, even during a fast
-  // click-away. A completed menu starts closing immediately on the way back.
   late final _presence = CurvedAnimation(
     parent: widget.animation,
     curve: cleanEase,
@@ -232,6 +231,7 @@ class MenuLine extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.compact = false,
+    this.showFocusRing = true,
     this.focusNode,
   });
   final String label;
@@ -240,7 +240,7 @@ class MenuLine extends StatelessWidget {
   final Widget? leading;
   final VoidCallback? tap;
   final FocusNode? focusNode;
-  final bool selected, destructive, compact;
+  final bool selected, destructive, compact, showFocusRing;
   @override
   Widget build(BuildContext context) {
     final colors = palette(context),
@@ -265,6 +265,7 @@ class MenuLine extends StatelessWidget {
       hint: false,
       radius: radius,
       selected: selected,
+      showFocusRing: showFocusRing,
       child: AnimatedContainer(
         duration: motionTime(context, 145),
         curve: cleanEase,

@@ -4,11 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'social_test.dart' show login, ok, viewer;
 import 'support/studio_fixture.dart';
-import 'widget_test.dart' show launch, keyed, tapKey;
+import 'widget_test.dart' show launch, tapKey;
 
 void main() {
   testWidgets(
-    'discovery, charts and account favorites request only their selected source',
+    'home shows both recommendation sources; charts and favorites load on demand',
     (tester) async {
       final calls = <NeteaseEndpoint>[];
       final studio = TestStudio()
@@ -54,18 +54,16 @@ void main() {
         calls,
         containsAll([
           NeteaseEndpoint.loginStatus,
+          NeteaseEndpoint.personalized,
           NeteaseEndpoint.recommendResource,
           NeteaseEndpoint.recommendSongs,
         ]),
       );
       expect(find.text('每日歌曲'), findsOneWidget);
       expect(find.text('每日歌单'), findsOneWidget);
-      calls.clear();
-      await tester.ensureVisible(keyed('open-discovery'));
-      await tapKey(tester, 'open-discovery');
       expect(find.text('沿岸录音'), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
+      expect(find.text('更多歌单'), findsNothing);
+      calls.clear();
       await tapKey(tester, 'nav-1');
       await tapKey(tester, 'open-charts');
       expect(find.text('云音乐榜'), findsOneWidget);
@@ -74,7 +72,6 @@ void main() {
       await tapKey(tester, 'open-favorites');
       expect(find.text('云上的歌'), findsOneWidget);
       expect(calls, [
-        NeteaseEndpoint.personalized,
         NeteaseEndpoint.toplistDetail,
         NeteaseEndpoint.loginStatus,
         NeteaseEndpoint.likelist,

@@ -305,7 +305,10 @@ class _FullPlayerState extends State<_FullPlayer> {
           },
           child: CupertinoTheme(
             data: CupertinoTheme.of(context).copyWith(
-              brightness: tone ?? CupertinoTheme.brightnessOf(context),
+              brightness: tone ??
+                  (scene == LyricScene.snow
+                      ? Brightness.dark
+                      : CupertinoTheme.brightnessOf(context)),
             ),
             child: Builder(
               builder: (context) => DefaultTextStyle(
@@ -333,7 +336,8 @@ class _FullPlayerState extends State<_FullPlayer> {
                     final vinylActive =
                         vinylStage &&
                         landscape &&
-                        (mobile || (screen.width >= 650 && screen.height >= 410));
+                        (mobile ||
+                            (screen.width >= 650 && screen.height >= 410));
                     final topRightVinyl = fullStyle == FullVinylStyle.topRight;
                     final headingButtonFill =
                         topRightVinyl && vinylActive && !focusMode
@@ -354,7 +358,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                     );
                     final heading = Row(
                       children: [
-                        if (focusMode)
+                        if (focusMode && scene != LyricScene.snow)
                           Expanded(
                             child: _StageCredit(track, compact: compactChrome),
                           )
@@ -395,350 +399,407 @@ class _FullPlayerState extends State<_FullPlayer> {
                         ),
                       ],
                     );
-                return GlassPage(
-                  color: colors.paper,
-                  allowBackground: false,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _StageBackdrop(
-                        studio: studio,
-                        track: track,
-                        focusMode: focusMode,
-                        background: scene.background,
-                      ),
-                      if (!focusMode) PlayerAmbience(playing: studio.playing),
-                      if (vinylActive && !focusMode)
-                        _VinylLayer(
-                          studio: studio,
-                          track: track,
-                          style: fullStyle,
-                        ),
-                      SafeArea(
-                        child: softSwap(
-                          context,
-                          expand: true,
-                          millis: 240,
-                          lift: true,
-                          child: focusMode
-                              ? _FocusStage(
-                                  key: const ValueKey('focus-stage'),
-                                  panelInset: panelInset,
-                                  studio: studio,
-                                  track: track,
-                                  heading: heading,
-                                  scene: scene,
-                                  visible: chrome,
-                                )
-                              : Column(
-                                  key: const ValueKey('standard-stage'),
-                                  children: [
-                                    if (!phoneLandscape || vinylActive)
-                                      Padding(
-                                        padding: EdgeInsets.fromLTRB(
-                                          screen.width < 655 ? 14 : 28,
-                                          screen.height < 460 ? 4 : 14,
-                                          screen.width < 655 ? 14 : 28,
-                                          0,
-                                        ),
-                                        child: _fade(context, heading),
-                                      ),
-                                    Expanded(
-                                      child: LayoutBuilder(
-                                        builder: (context, box) {
-                                          final wide =
-                                              MediaQuery.orientationOf(
-                                                    context,
-                                                  ) ==
-                                                  Orientation.landscape &&
-                                              (mobile || box.maxWidth >= 650);
-                                          final low =
-                                              wide &&
-                                              (box.maxHeight < 410 ||
-                                                  phoneLandscape);
-                                          final cover = LayoutBuilder(
-                                            builder: (context, area) {
-                                              final size = math.max(
-                                                0.0,
-                                                math.min(
-                                                  420.0,
-                                                  math.min(
-                                                    (area.maxWidth - 40) / 1.24,
-                                                    area.maxHeight -
-                                                        92 -
-                                                        MediaQuery.textScalerOf(
-                                                          context,
-                                                        ).scale(52),
-                                                  ),
-                                                ),
-                                              );
-                                              return Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  if (size > 12)
-                                                    DecoratedBox(
-                                                      decoration: BoxDecoration(
-                                                        shape: BoxShape.circle,
-                                                        boxShadow: colors.high
-                                                            ? null
-                                                            : [
-                                                                BoxShadow(
-                                                                  color: colors
-                                                                      .accent
-                                                                      .withValues(
+                    return GlassPage(
+                      color: colors.paper,
+                      allowBackground: false,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (scene == LyricScene.snow)
+                            ColoredBox(
+                              color: colors.dark
+                                  ? (colors.antiGhosting ? colors.paper : const Color(0xff000000))
+                                  : const Color(0xfffaf8fc),
+                            )
+                          else
+                            _StageBackdrop(
+                              studio: studio,
+                              track: track,
+                              focusMode: focusMode,
+                              background: scene.background,
+                            ),
+                          if (!focusMode)
+                            PlayerAmbience(playing: studio.playing),
+                          if (vinylActive && !focusMode)
+                            _VinylLayer(
+                              studio: studio,
+                              track: track,
+                              style: fullStyle,
+                            ),
+                          SafeArea(
+                            child: softSwap(
+                              context,
+                              expand: true,
+                              millis: 240,
+                              lift: true,
+                              child: focusMode
+                                  ? _FocusStage(
+                                      key: const ValueKey('focus-stage'),
+                                      panelInset: panelInset,
+                                      studio: studio,
+                                      track: track,
+                                      heading: heading,
+                                      scene: scene,
+                                      visible: chrome,
+                                    )
+                                  : Column(
+                                      key: const ValueKey('standard-stage'),
+                                      children: [
+                                        if (!phoneLandscape || vinylActive)
+                                          Padding(
+                                            padding: EdgeInsets.fromLTRB(
+                                              screen.width < 655 ? 14 : 28,
+                                              screen.height < 460 ? 4 : 14,
+                                              screen.width < 655 ? 14 : 28,
+                                              0,
+                                            ),
+                                            child: _fade(context, heading),
+                                          ),
+                                        Expanded(
+                                          child: LayoutBuilder(
+                                            builder: (context, box) {
+                                              final wide =
+                                                  MediaQuery.orientationOf(
+                                                        context,
+                                                      ) ==
+                                                      Orientation.landscape &&
+                                                  (mobile ||
+                                                      box.maxWidth >= 650);
+                                              final low =
+                                                  wide &&
+                                                  (box.maxHeight < 410 ||
+                                                      phoneLandscape);
+                                              final cover = LayoutBuilder(
+                                                builder: (context, area) {
+                                                  final size = math.max(
+                                                    0.0,
+                                                    math.min(
+                                                      420.0,
+                                                      math.min(
+                                                        (area.maxWidth - 40) /
+                                                            1.24,
+                                                        area.maxHeight -
+                                                            92 -
+                                                            MediaQuery.textScalerOf(
+                                                              context,
+                                                            ).scale(52),
+                                                      ),
+                                                    ),
+                                                  );
+                                                  return Column(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      if (size > 12)
+                                                        DecoratedBox(
+                                                          decoration: BoxDecoration(
+                                                            shape:
+                                                                BoxShape.circle,
+                                                            boxShadow:
+                                                                colors.high
+                                                                ? null
+                                                                : [
+                                                                    BoxShadow(
+                                                                      color: colors.accent.withValues(
                                                                         alpha:
                                                                             colors.dark
                                                                             ? .22
                                                                             : .14,
                                                                       ),
-                                                                  blurRadius:
-                                                                      size *
-                                                                      .28,
-                                                                  spreadRadius:
-                                                                      -size *
-                                                                      .08,
-                                                                ),
-                                                              ],
-                                                      ),
-                                                      child: TiltCover(
-                                                        track: track,
-                                                        studio: studio,
-                                                        size: size,
-                                                        vinyl: true,
-                                                      ),
-                                                    ),
-                                                  SizedBox(
-                                                    height: size < 170
-                                                        ? 10
-                                                        : 22,
-                                                  ),
-                                                  ConstrainedBox(
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                          maxWidth: 460,
+                                                                      blurRadius:
+                                                                          size *
+                                                                          .28,
+                                                                      spreadRadius:
+                                                                          -size *
+                                                                          .08,
+                                                                    ),
+                                                                  ],
+                                                          ),
+                                                          child: TiltCover(
+                                                            track: track,
+                                                            studio: studio,
+                                                            size: size,
+                                                            vinyl: true,
+                                                          ),
                                                         ),
-                                                    child: Column(
-                                                      children: [
-                                                        Text(
-                                                          track.title,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          textAlign:
-                                                              TextAlign.center,
-                                                          style:
-                                                              type(
-                                                                27,
-                                                                color:
-                                                                    colors.ink,
-                                                                weight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                                height: 1.24,
-                                                              ).copyWith(
-                                                                letterSpacing:
-                                                                    -.3,
-                                                              ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 4,
-                                                        ),
-                                                        ArtistByline(
-                                                          track,
-                                                          studio,
-                                                          size: 15,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ],
-                                              );
-                                            },
-                                          );
-                                          final lyrics = TrackLyrics(
-                                            key: ValueKey(track.id),
-                                            density: low
-                                                ? LyricDensity.landscape
-                                                : wide
-                                                ? LyricDensity.spacious
-                                                : LyricDensity.standard,
-                                            centered: low && !vinylActive,
-                                            studio: studio,
-                                            track: track,
-                                          );
-                                          if (vinylActive) {
-                                            return _VinylStage(
-                                              studio: studio,
-                                              track: track,
-                                              lyrics: lyrics,
-                                              chrome: chrome,
-                                              style: fullStyle,
-                                              compact: phoneLandscape,
-                                            );
-                                          }
-                                          return AnimatedPadding(
-                                            duration: motionTime(context, 310),
-                                            curve: cleanEase,
-                                            padding: EdgeInsets.fromLTRB(
-                                              low
-                                                  ? 18
-                                                  : wide
-                                                  ? 42
-                                                  : 10,
-                                              0,
-                                              (low
-                                                      ? 16.0
-                                                      : wide
-                                                      ? 42.0
-                                                      : 10.0) +
-                                                  (screen.width >= 1100
-                                                      ? panelInset
-                                                      : 0),
-                                              8,
-                                            ),
-                                            child: wide
-                                                ? Row(
-                                                    children: [
-                                                      Expanded(
-                                                        flex: low
-                                                            ? 4
-                                                            : (box.maxWidth <
-                                                                      560
-                                                                  ? 50
-                                                                  : 46),
-                                                        child: low
-                                                            ? _LandscapeDeck(
-                                                                studio,
-                                                                track,
-                                                                compact:
-                                                                    phoneLandscape,
-                                                                showChrome:
-                                                                    chrome,
-                                                              )
-                                                            : cover,
-                                                      ),
                                                       SizedBox(
-                                                        width: low
-                                                            ? 16
-                                                            : (box.maxWidth <
-                                                                      560
-                                                                  ? 24
-                                                                  : 44),
+                                                        height: size < 170
+                                                            ? 10
+                                                            : 22,
                                                       ),
-                                                      Expanded(
-                                                        flex: low
-                                                            ? 6
-                                                            : (box.maxWidth <
-                                                                      560
-                                                                  ? 50
-                                                                  : 54),
-                                                        child: phoneLandscape
-                                                            ? Column(
-                                                                children: [
-                                                                  Padding(
-                                                                    padding:
-                                                                        const EdgeInsets.only(
+                                                      ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              maxWidth: 460,
+                                                            ),
+                                                        child: Column(
+                                                          children: [
+                                                            Text(
+                                                              track.title,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .center,
+                                                              style:
+                                                                  type(
+                                                                    27,
+                                                                    color: colors
+                                                                        .ink,
+                                                                    weight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    height:
+                                                                        1.24,
+                                                                  ).copyWith(
+                                                                    letterSpacing:
+                                                                        -.3,
+                                                                  ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            ArtistByline(
+                                                              track,
+                                                              studio,
+                                                              size: 15,
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  );
+                                                },
+                                              );
+                                              final classicTilt =
+                                                  !focusMode &&
+                                                  !colors.high &&
+                                                  !quiet(context) &&
+                                                  (AppearanceScope.of(context)
+                                                          ?.classicTilt ??
+                                                      false);
+                                              final rawLyrics = TrackLyrics(
+                                                key: ValueKey(track.id),
+                                                density: low
+                                                    ? LyricDensity.landscape
+                                                    : wide
+                                                    ? LyricDensity.spacious
+                                                    : LyricDensity.standard,
+                                                centered: low && !vinylActive,
+                                                studio: studio,
+                                                track: track,
+                                                classicTilt: classicTilt,
+                                                horizontalOffset:
+                                                    wide && !vinylActive
+                                                    ? 40
+                                                    : 0,
+                                              );
+                                              final lyrics = rawLyrics;
+                                              final coverStage =
+                                                  classicTilt && !low
+                                                  ? TweenAnimationBuilder<
+                                                      double
+                                                    >(
+                                                      key: const ValueKey(
+                                                        'classic-tilt-cover',
+                                                      ),
+                                                      duration: motionTime(
+                                                        context,
+                                                        360,
+                                                      ),
+                                                      curve: cleanEase,
+                                                      tween: Tween(end: 1.0),
+                                                      child: cover,
+                                                      builder: (_, t, child) =>
+                                                          Transform(
+                                                            alignment: Alignment
+                                                                .center,
+                                                            transform:
+                                                                Matrix4.identity()
+                                                                  ..setEntry(
+                                                                    3,
+                                                                    2,
+                                                                    .00082 * t,
+                                                                  )
+                                                                  ..rotateY(
+                                                                    -.34 * t,
+                                                                  )
+                                                                  ..scaleByDouble(
+                                                                    .955,
+                                                                    1,
+                                                                    1,
+                                                                    1,
+                                                                  ),
+                                                            child: child,
+                                                          ),
+                                                    )
+                                                  : cover;
+                                              if (vinylActive) {
+                                                return _VinylStage(
+                                                  studio: studio,
+                                                  track: track,
+                                                  lyrics: lyrics,
+                                                  chrome: chrome,
+                                                  style: fullStyle,
+                                                  compact: phoneLandscape,
+                                                );
+                                              }
+                                              return AnimatedPadding(
+                                                duration: motionTime(
+                                                  context,
+                                                  310,
+                                                ),
+                                                curve: cleanEase,
+                                                padding: EdgeInsets.fromLTRB(
+                                                  low
+                                                      ? 18
+                                                      : wide
+                                                      ? 36
+                                                      : 10,
+                                                  0,
+                                                  (low
+                                                          ? 16.0
+                                                          : wide
+                                                          ? 36.0
+                                                          : 10.0) +
+                                                      (screen.width >= 1100
+                                                          ? panelInset
+                                                          : 0),
+                                                  8,
+                                                ),
+                                                child: wide
+                                                    ? Row(
+                                                        children: [
+                                                          Expanded(
+                                                            flex: low
+                                                                ? 4
+                                                                : (box.maxWidth <
+                                                                          560
+                                                                      ? 50
+                                                                      : 46),
+                                                            child: low
+                                                                ? _LandscapeDeck(
+                                                                    studio,
+                                                                    track,
+                                                                    compact:
+                                                                        phoneLandscape,
+                                                                    showChrome:
+                                                                        chrome,
+                                                                  )
+                                                                : coverStage,
+                                                          ),
+                                                          SizedBox(
+                                                            width: low
+                                                                ? 16
+                                                                : (box.maxWidth <
+                                                                          560
+                                                                      ? 22
+                                                                      : 28),
+                                                          ),
+                                                          Expanded(
+                                                            flex: low
+                                                                ? 6
+                                                                : (box.maxWidth <
+                                                                          560
+                                                                      ? 50
+                                                                      : 55),
+                                                            child:
+                                                                phoneLandscape
+                                                                ? Column(
+                                                                    children: [
+                                                                      Padding(
+                                                                        padding: const EdgeInsets.only(
                                                                           left:
                                                                               14,
                                                                         ),
-                                                                    child: _fade(
-                                                                      context,
-                                                                      heading,
+                                                                        child: _fade(
+                                                                          context,
+                                                                          heading,
+                                                                        ),
+                                                                      ),
+                                                                      Expanded(
+                                                                        child:
+                                                                            lyrics,
+                                                                      ),
+                                                                    ],
+                                                                  )
+                                                                : lyrics,
+                                                          ),
+                                                        ],
+                                                      )
+                                                    : Column(
+                                                        children: [
+                                                          _fade(
+                                                            context,
+                                                            Padding(
+                                                              key:
+                                                                  const ValueKey(
+                                                                    'portrait-song-header',
+                                                                  ),
+                                                              padding:
+                                                                  const EdgeInsets.fromLTRB(
+                                                                    12,
+                                                                    8,
+                                                                    12,
+                                                                    10,
+                                                                  ),
+                                                              child: Row(
+                                                                children: [
+                                                                  CoverSwipe.forStudio(
+                                                                    studio,
+                                                                    child: DecoratedBox(
+                                                                      decoration: BoxDecoration(
+                                                                        borderRadius:
+                                                                            BorderRadius.circular(
+                                                                              18,
+                                                                            ),
+                                                                        boxShadow:
+                                                                            colors.high
+                                                                            ? null
+                                                                            : [
+                                                                                BoxShadow(
+                                                                                  color: const Color(0xff0b0f18).withValues(alpha: colors.dark ? .34 : .16),
+                                                                                  blurRadius: 16,
+                                                                                  offset: const Offset(0, 6),
+                                                                                ),
+                                                                              ],
+                                                                      ),
+                                                                      child: RecordArt(
+                                                                        track,
+                                                                        backend:
+                                                                            studio.backend,
+                                                                        online:
+                                                                            true,
+                                                                        size:
+                                                                            box.maxHeight >=
+                                                                                560
+                                                                            ? 78
+                                                                            : 62,
+                                                                        radius:
+                                                                            18,
+                                                                      ),
                                                                     ),
                                                                   ),
+                                                                  const SizedBox(
+                                                                    width: 16,
+                                                                  ),
                                                                   Expanded(
-                                                                    child:
-                                                                        lyrics,
-                                                                  ),
-                                                                ],
-                                                              )
-                                                            : lyrics,
-                                                      ),
-                                                    ],
-                                                  )
-                                                : Column(
-                                                    children: [
-                                                      _fade(
-                                                        context,
-                                                        Padding(
-                                                          key: const ValueKey(
-                                                            'portrait-song-header',
-                                                          ),
-                                                          padding:
-                                                              const EdgeInsets.fromLTRB(
-                                                                12,
-                                                                8,
-                                                                12,
-                                                                10,
-                                                              ),
-                                                          child: Row(
-                                                            children: [
-                                                              CoverSwipe.forStudio(
-                                                                studio,
-                                                                child: DecoratedBox(
-                                                                  decoration: BoxDecoration(
-                                                                    borderRadius:
-                                                                        BorderRadius.circular(
-                                                                          18,
-                                                                        ),
-                                                                    boxShadow:
-                                                                        colors.high
-                                                                        ? null
-                                                                        : [
-                                                                            BoxShadow(
-                                                                              color:
-                                                                                  const Color(
-                                                                                    0xff0b0f18,
-                                                                                  ).withValues(
-                                                                                    alpha:
-                                                                                        colors.dark
-                                                                                        ? .34
-                                                                                        : .16,
-                                                                                  ),
-                                                                              blurRadius:
-                                                                                  16,
-                                                                              offset: const Offset(
-                                                                                0,
-                                                                                6,
-                                                                              ),
-                                                                            ),
-                                                                          ],
-                                                                  ),
-                                                                  child: RecordArt(
-                                                                    track,
-                                                                    backend: studio
-                                                                        .backend,
-                                                                    online:
-                                                                        true,
-                                                                    size:
-                                                                        box.maxHeight >=
-                                                                            560
-                                                                        ? 78
-                                                                        : 62,
-                                                                    radius: 18,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                              const SizedBox(
-                                                                width: 16,
-                                                              ),
-                                                              Expanded(
-                                                                child: Column(
-                                                                  crossAxisAlignment:
-                                                                      CrossAxisAlignment
-                                                                          .start,
-                                                                  children: [
-                                                                    Text(
-                                                                      track
-                                                                          .title,
-                                                                      maxLines:
-                                                                          1,
-                                                                      overflow:
-                                                                          TextOverflow
-                                                                              .ellipsis,
-                                                                      style:
-                                                                          type(
+                                                                    child: Column(
+                                                                      crossAxisAlignment:
+                                                                          CrossAxisAlignment
+                                                                              .start,
+                                                                      children: [
+                                                                        Text(
+                                                                          track
+                                                                              .title,
+                                                                          maxLines:
+                                                                              1,
+                                                                          overflow:
+                                                                              TextOverflow.ellipsis,
+                                                                          style: type(
                                                                             22,
                                                                             color:
                                                                                 colors.ink,
@@ -746,182 +807,183 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                                                 FontWeight.w700,
                                                                             height:
                                                                                 1.22,
-                                                                          ).copyWith(
-                                                                            letterSpacing:
-                                                                                -.2,
-                                                                          ),
+                                                                          ).copyWith(letterSpacing: -.2),
+                                                                        ),
+                                                                        const SizedBox(
+                                                                          height:
+                                                                              3,
+                                                                        ),
+                                                                        ArtistByline(
+                                                                          track,
+                                                                          studio,
+                                                                          size:
+                                                                              15,
+                                                                        ),
+                                                                      ],
                                                                     ),
-                                                                    const SizedBox(
-                                                                      height: 3,
-                                                                    ),
-                                                                    ArtistByline(
-                                                                      track,
-                                                                      studio,
-                                                                      size: 15,
-                                                                    ),
-                                                                  ],
-                                                                ),
+                                                                  ),
+                                                                ],
                                                               ),
-                                                            ],
+                                                            ),
                                                           ),
-                                                        ),
-                                                      ),
-                                                      if (!colors.high)
-                                                        Padding(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal: 18,
-                                                              ),
-                                                          child: Container(
-                                                            height: 1,
-                                                            decoration: BoxDecoration(
-                                                              gradient: LinearGradient(
-                                                                colors: [
-                                                                  clear,
-                                                                  colors.ink
-                                                                      .withValues(
+                                                          if (!colors.high)
+                                                            Padding(
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        18,
+                                                                  ),
+                                                              child: Container(
+                                                                height: 1,
+                                                                decoration: BoxDecoration(
+                                                                  gradient: LinearGradient(
+                                                                    colors: [
+                                                                      clear,
+                                                                      colors.ink.withValues(
                                                                         alpha:
                                                                             colors.dark
                                                                             ? .12
                                                                             : .08,
                                                                       ),
-                                                                  clear,
-                                                                ],
+                                                                      clear,
+                                                                    ],
+                                                                  ),
+                                                                ),
                                                               ),
                                                             ),
+                                                          Expanded(
+                                                            child: lyrics,
                                                           ),
-                                                        ),
-                                                      Expanded(child: lyrics),
-                                                    ],
-                                                  ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    _fade(
-                                      context,
-                                      LayoutBuilder(
-                                        builder: (context, dockArea) {
-                                          final narrowDock =
-                                              dockArea.maxWidth < 655;
-                                          final compactDock =
-                                              screen.height < 460;
-                                          return Padding(
-                                            key: phoneLandscape
-                                                ? const ValueKey(
-                                                    'landscape-transport-rail',
-                                                  )
-                                                : null,
-                                            padding: EdgeInsets.fromLTRB(
-                                              narrowDock ? 12 : 84,
-                                              compactDock ? 4 : 8,
-                                              narrowDock
-                                                  ? (mobile ? 60 : 64)
-                                                  : 84,
-                                              compactDock
-                                                  ? 8
-                                                  : (mobile ? 14 : 24),
-                                            ),
-                                            child: _StageFloatingDock(
-                                              studio: studio,
-                                              track: track,
-                                              compact: compactDock,
-                                              narrow: narrowDock,
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                      ),
-                      Positioned(
-                        right: screen.width >= 655
-                            ? ((mobile || screen.height < 460) ? 16 : 28)
-                            : 12,
-                        bottom: screen.height < 460
-                            ? 10
-                            : (mobile ? 16 : 32),
-                        child: SafeArea(
-                          child: _fade(
-                            context,
-                            Builder(
-                              builder: (button) {
-                                final slimQueue =
-                                    mobile || screen.height < 460;
-                                final tool = RoundTool(
-                                  key: const ValueKey('full-queue'),
-                                  label: '播放队列',
-                                  size: slimQueue ? 38 : 44,
-                                  iconSize: slimQueue ? 17 : 20,
-                                  icon: CupertinoIcons.music_note_list,
-                                  fill: colors.high
-                                      ? colors.paper
-                                      : colors.surface.withValues(
-                                          alpha: colors.dark ? .24 : .38,
-                                        ),
-                                  onTap: () => _showQueue(button),
-                                );
-                                if (colors.high) return tool;
-                                return ClipOval(
-                                  child: BackdropFilter(
-                                    filter: ui.ImageFilter.blur(
-                                      sigmaX: 16,
-                                      sigmaY: 16,
-                                      tileMode: TileMode.clamp,
-                                    ),
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: white.withValues(
-                                            alpha: colors.dark ? .20 : .58,
+                                                        ],
+                                                      ),
+                                              );
+                                            },
                                           ),
-                                          width: .85,
                                         ),
-                                      ),
-                                      child: tool,
+                                        _fade(
+                                          context,
+                                          LayoutBuilder(
+                                            builder: (context, dockArea) {
+                                              final narrowDock =
+                                                  dockArea.maxWidth < 655;
+                                              final compactDock =
+                                                  screen.height < 460;
+                                              return Padding(
+                                                key: phoneLandscape
+                                                    ? const ValueKey(
+                                                        'landscape-transport-rail',
+                                                      )
+                                                    : null,
+                                                padding: EdgeInsets.fromLTRB(
+                                                  narrowDock ? 12 : 84,
+                                                  compactDock ? 4 : 8,
+                                                  narrowDock
+                                                      ? (mobile ? 60 : 64)
+                                                      : 84,
+                                                  compactDock
+                                                      ? 8
+                                                      : (mobile ? 14 : 24),
+                                                ),
+                                                child: _StageFloatingDock(
+                                                  studio: studio,
+                                                  track: track,
+                                                  compact: compactDock,
+                                                  narrow: narrowDock,
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                );
-                              },
                             ),
                           ),
-                        ),
+                          Positioned(
+                            right: screen.width >= 655
+                                ? ((mobile || screen.height < 460) ? 16 : 28)
+                                : 12,
+                            bottom: screen.height < 460
+                                ? 10
+                                : (mobile ? 16 : 32),
+                            child: SafeArea(
+                              child: _fade(
+                                context,
+                                Builder(
+                                  builder: (button) {
+                                    final slimQueue =
+                                        mobile || screen.height < 460;
+                                    final tool = RoundTool(
+                                      key: const ValueKey('full-queue'),
+                                      label: '播放队列',
+                                      size: slimQueue ? 38 : 44,
+                                      iconSize: slimQueue ? 17 : 20,
+                                      icon: CupertinoIcons.music_note_list,
+                                      fill: colors.high
+                                          ? colors.paper
+                                          : colors.surface.withValues(
+                                              alpha: colors.dark ? .24 : .38,
+                                            ),
+                                      onTap: () => _showQueue(button),
+                                    );
+                                    if (colors.high) return tool;
+                                    return ClipOval(
+                                      child: BackdropFilter(
+                                        filter: ui.ImageFilter.blur(
+                                          sigmaX: 16,
+                                          sigmaY: 16,
+                                          tileMode: TileMode.clamp,
+                                        ),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: white.withValues(
+                                                alpha: colors.dark ? .20 : .58,
+                                              ),
+                                              width: .85,
+                                            ),
+                                          ),
+                                          child: tool,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                          // The first touch after idle wakes controls. It must not
+                          // seek a chat lyric or activate the hidden transport.
+                          if (mobile && !chrome)
+                            const Positioned.fill(child: AbsorbPointer()),
+                          Positioned.fill(
+                            child: softSwap(
+                              context,
+                              expand: true,
+                              millis: 205,
+                              lift: true,
+                              child: panel
+                                  ? _ThemePanel(
+                                      key: const ValueKey('lyric-theme-panel'),
+                                      timing: timing,
+                                      onTiming: _toggleTiming,
+                                      onNudge: _nudge,
+                                      studio: studio,
+                                      track: track,
+                                      scene: scene,
+                                      tone: tone,
+                                      onScene: _changeScene,
+                                      onTone: _changeTone,
+                                      onClose: _panel,
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                        ],
                       ),
-                      // The first touch after idle wakes controls. It must not
-                      // seek a chat lyric or activate the hidden transport.
-                      if (mobile && !chrome)
-                        const Positioned.fill(child: AbsorbPointer()),
-                      Positioned.fill(
-                        child: softSwap(
-                          context,
-                          expand: true,
-                          millis: 205,
-                          lift: true,
-                          child: panel
-                              ? _ThemePanel(
-                                  key: const ValueKey('lyric-theme-panel'),
-                                  timing: timing,
-                                  onTiming: _toggleTiming,
-                                  onNudge: _nudge,
-                                  studio: studio,
-                                  track: track,
-                                  scene: scene,
-                                  tone: tone,
-                                  onScene: _changeScene,
-                                  onTone: _changeTone,
-                                  onClose: _panel,
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    );
+                  },
+                ),
               ),
             ),
           ),

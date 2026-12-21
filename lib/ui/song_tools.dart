@@ -29,6 +29,7 @@ Future<void> songTools(
   VoidCallback? fullscreen,
   bool playbackOptions = false,
   RowRemoval? removal,
+  Duration? transitionDuration,
 }) async {
   final action = await glassPopover<String>(
     context,
@@ -37,6 +38,7 @@ Future<void> songTools(
     width: 244,
     maxHeight: 468,
     compact: true,
+    transitionDuration: transitionDuration,
     builder: (context) => Column(
       children: [
         if (fullscreen != null)
@@ -174,7 +176,10 @@ Future<void> songTools(
       case 'mv':
         await openSongMv(context, studio, track);
       case 'comments':
-        await openSocial(context, SongCommentsPage(studio: studio, song: track));
+        await openSocial(
+          context,
+          SongCommentsPage(studio: studio, song: track),
+        );
       case 'enrich_local':
         studio.notifyUser('正在匹配封面与歌词…');
         final matched = await studio.enrichLocalTrack(track, force: true);

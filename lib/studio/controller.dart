@@ -157,6 +157,17 @@ class StudioController extends ChangeNotifier {
       backend.output.phase.listen(_onPhase, onError: _streamError),
       backend.output.position.listen((value) {
         if (!_closed && !_restored) {
+          // Network backed cloud-disk streams can report the decoder's old
+          // position for a few frames after seek() resolves. Keep that stale
+          // sample from pulling the lyric clock back to the pre-seek line.
+          final guard = _seekGuardPosition;
+          if (guard != null) {
+            if (DateTime.now().isBefore(_seekGuardUntil) &&
+                (value - guard).abs() > const Duration(milliseconds: 700)) {
+              return;
+            }
+            _seekGuardPosition = null;
+          }
           timeline.value = (position: value, total: timeline.value.total);
           _observeListening(value);
           final bucket = value.inSeconds ~/ 5;
@@ -809,6 +820,8 @@ class StudioController extends ChangeNotifier {
   String? _heardLevel;
   int _heardAccount = -1;
   bool _cacheSeeking = false;
+  Duration? _seekGuardPosition;
+  DateTime _seekGuardUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   void _resetListening({bool report = false, bool completed = false}) {
     if (report) _flushListeningReport(completed: completed);
@@ -1525,6 +1538,48 @@ class StudioController extends ChangeNotifier {
     });
   }
 
+  /// Removes [track] from the active playback queue. If it is the currently
+  /// playing song, advances cleanly to the next remaining item (or pauses and
+  /// clears the queue if it was the last item).
+  Future<void> removeFromQueue(StudioTrack track) {
+    if (together.room != null) {
+      _say('一起听房间内无法直接删除队列歌曲');
+      return Future.value();
+    }
+    return _command(() async {
+      final index = queue.indexWhere((item) => item.id == track.id);
+      if (index < 0) return;
+      final remaining = List<StudioTrack>.of(queue)..removeAt(index);
+      _bag.remove(track.id);
+      _upNext.remove(track.id);
+      _history.removeWhere((id) => id == track.id);
+      final removingCurrent = current?.id == track.id;
+      if (remaining.isEmpty) {
+        queue = const [];
+        current = null;
+        if (playing) await backend.output.pause();
+        phase = PlaybackPhase.stopped;
+        _changed();
+        unawaited(flush());
+        _say('已从队列删除《${track.title}》');
+        return;
+      }
+      if (!removingCurrent) {
+        queue = List.unmodifiable(remaining);
+        _changed();
+        unawaited(flush());
+        _say('已从队列删除《${track.title}》');
+        return;
+      }
+      final nextIndex = index >= remaining.length ? 0 : index;
+      final nextTrack = remaining[nextIndex];
+      queue = List.unmodifiable(remaining);
+      ++_source;
+      await _select(nextTrack, remaining, fm: privateFm);
+      _say('已从队列删除《${track.title}》');
+    });
+  }
+
   /// Inserts [track] right after the currently playing track and immediately
   /// switches playback to it, preserving the rest of the active queue.
   Future<void> playInsertedNext(StudioTrack track) {
@@ -1851,9 +1906,23 @@ class StudioController extends ChangeNotifier {
       milliseconds: target.inMilliseconds.clamp(0, total.inMilliseconds),
     );
     if (!_restored) {
+      final previous = timeline.value;
       _cacheSeeking = true;
+      _seekGuardPosition = value;
+      _seekGuardUntil = DateTime.now().add(const Duration(milliseconds: 900));
+      // Publish the requested time before the decoder round-trip. This keeps
+      // lyrics and the scrubber together while a cloud stream reopens its
+      // range request. The short guard below rejects the old decoder sample
+      // that can arrive immediately after the seek completes.
+      timeline.value = (position: value, total: total);
+      if (_lyricClock._attached) _lyricClock._reset();
       try {
         await backend.output.seek(value);
+      } catch (_) {
+        _seekGuardPosition = null;
+        timeline.value = previous;
+        if (_lyricClock._attached) _lyricClock._reset();
+        rethrow;
       } finally {
         _cachePosition = null;
         _cacheSeeking = false;

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.7.5+34
+version: 1.7.6+35
 
 environment:
   sdk: ^3.14.0
@@ -79,13 +79,13 @@ flutter:
   assets:
     - assets/brand/aonia.png
     - assets/recognition/
-    - assets/fonts/OFL-Sans.txt
+    - assets/fonts/OFL-Maiyuan.txt
     - assets/fonts/OFL-Serif.txt
 
   fonts:
-    - family: Aonia-SansSC
+    - family: Aonia-Maiyuan
       fonts:
-        - asset: assets/fonts/AoniaSansSC.ttf
+        - asset: assets/fonts/KNMaiyuan-Regular.ttf
     - family: Aonia-SerifSC
       fonts:
         - asset: assets/fonts/AoniaSerifSC.ttf

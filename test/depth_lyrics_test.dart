@@ -6,7 +6,6 @@ import 'package:aonia/studio/controller.dart';
 import 'package:aonia/studio/track.dart';
 import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/full_player.dart';
-import 'package:aonia/ui/record_widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -24,7 +23,8 @@ const _lrc = '''
 ''';
 
 const _longLine = '穿过寂静回廊听见你呼唤在三维夜色里向我走来';
-const _longLrc = '''
+const _longLrc =
+    '''
 [00:00]$_longLine
 [00:05]夜色中
 [00:08]我们穿过星河
@@ -38,17 +38,12 @@ const _wordTimedLrc =
     '[00:06]却也勇敢地走过来\n';
 
 const double _tilt = -.60;
-// 3D歌词·左倾/右倾 hinge each half of the stage on the centre line and turn
-// it _bookYaw about it, plunging _bookDepth into the fold
-// (persp · flankWidth · sin(yaw) = _bookDepth). Nothing is drawn as a book.
-const double _bookYaw = .62, _bookDepth = .26;
 
-Matrix4 poseMatrix(double yaw, double roll, double persp) =>
-    Matrix4.identity()
-      ..setEntry(3, 2, persp)
-      ..rotateZ(roll)
-      ..rotateY(yaw)
-      ..rotateX(_tilt);
+Matrix4 poseMatrix(double yaw, double roll, double persp) => Matrix4.identity()
+  ..setEntry(3, 2, persp)
+  ..rotateZ(roll)
+  ..rotateY(yaw)
+  ..rotateX(_tilt);
 
 void main() {
   test(
@@ -58,11 +53,7 @@ void main() {
       addTearDown(() => root.delete(recursive: true));
       final look = Appearance(directory: root);
       addTearDown(look.dispose);
-      for (final scene in [
-        LyricScene.paper,
-        LyricScene.depthLeft,
-        LyricScene.depthRight,
-      ]) {
+      for (final scene in [LyricScene.paper]) {
         look.setLyricScene(scene);
         await look.settled;
         final restored = Appearance(directory: root);
@@ -74,38 +65,46 @@ void main() {
         expect(scene.isDynamic, isFalse);
         expect(scene.background, isNull);
       }
+      expect(look.classicTilt, isFalse);
+      look.setClassicTilt(true);
+      await look.settled;
+      final restoredTilt = Appearance(directory: root);
+      addTearDown(restoredTilt.dispose);
+      await restoredTilt.restore();
+      expect(restoredTilt.classicTilt, isTrue);
+
       expect(LyricScene.paper.label, '纸面歌词');
-      expect(LyricScene.depthLeft.label, '3D歌词·左倾');
-      expect(LyricScene.depthRight.label, '3D歌词·右倾');
-      expect(
-        LyricScene.values.where((scene) => scene.immersive),
-        [
-          LyricScene.orbit,
-          LyricScene.chat,
-          LyricScene.paper,
-          LyricScene.depthLeft,
-          LyricScene.depthRight,
-        ],
-      );
-      // Appended after the original four so their persisted indices stay put.
+      expect(LyricScene.values.where((scene) => scene.immersive), [
+        LyricScene.orbit,
+        LyricScene.chat,
+        LyricScene.paper,
+        LyricScene.snow,
+      ]);
       expect(LyricScene.classic.index, 0);
       expect(LyricScene.focus.index, 1);
       expect(LyricScene.orbit.index, 2);
       expect(LyricScene.chat.index, 3);
       expect(LyricScene.paper.index, 4);
-      expect(LyricScene.depthLeft.index, 5);
-      expect(LyricScene.depthRight.index, 6);
 
-      // A saved appearance from the first 3D歌词 drop (`depth3d`) opens as 纸面歌词.
+      // Legacy `depth3d` opens as 纸面歌词; retired `depthLeft`/`depthRight` migrate to 逐行.
       final legacy = await Directory.systemTemp.createTemp('aonia-legacy-');
       addTearDown(() => legacy.delete(recursive: true));
-      await File.fromUri(
-        legacy.uri.resolve('appearance.json'),
-      ).writeAsString('{"lyricScene":"depth3d","focusLyrics":true}');
+      await File.fromUri(legacy.uri.resolve('appearance.json'))
+          .writeAsString('{"lyricScene":"depth3d","focusLyrics":true}');
       final migrated = Appearance(directory: legacy);
       addTearDown(migrated.dispose);
       await migrated.restore();
       expect(migrated.lyricScene, LyricScene.paper);
+
+      for (final retired in ['depthLeft', 'depthRight']) {
+        await File.fromUri(legacy.uri.resolve('appearance.json'))
+            .writeAsString('{"lyricScene":"$retired"}');
+        final migratedClassic = Appearance(directory: legacy);
+        addTearDown(migratedClassic.dispose);
+        await migratedClassic.restore();
+        expect(migratedClassic.lyricScene, LyricScene.classic);
+        expect(migratedClassic.classicTilt, isFalse);
+      }
     },
   );
 
@@ -172,7 +171,10 @@ void main() {
     final backend = TestStudio()..readLyrics = (_) async => lrc;
     final studio = StudioController(backend);
     final song = track ?? fixtureTracks.first;
-    await studio.play(song, track == null ? fixtureTracks : [song, ...fixtureTracks]);
+    await studio.play(
+      song,
+      track == null ? fixtureTracks : [song, ...fixtureTracks],
+    );
     late BuildContext host;
     await tester.pumpWidget(
       AppearanceScope(
@@ -198,7 +200,9 @@ void main() {
 
   bool blurred(WidgetTester tester, int i) => tester
       .widget<ImageFiltered>(
-        find.descendant(of: slot(i), matching: find.byType(ImageFiltered)).first,
+        find
+            .descendant(of: slot(i), matching: find.byType(ImageFiltered))
+            .first,
       )
       .enabled;
 
@@ -265,7 +269,8 @@ void main() {
       expect(find.text('风吹过耳边'), findsOneWidget);
 
       double y(String text) => tester.getCenter(find.text(text).first).dy;
-      double height(String text) => tester.getRect(find.text(text).first).height;
+      double height(String text) =>
+          tester.getRect(find.text(text).first).height;
       final middle = tester.getRect(stage).center.dy;
 
       // Earlier lines sit above the focus, later lines below it, and the sung
@@ -294,10 +299,7 @@ void main() {
       // The whole column lives on a tilted perspective plane.
       final matrix = planeMatrix(tester).storage;
       // The tilt folds the lens strength into the projected (3,2) entry.
-      expect(
-        matrix[11],
-        closeTo((1.32 / 720) * math.cos(.6), 5e-4),
-      );
+      expect(matrix[11], closeTo((1.32 / 720) * math.cos(.6), 5e-4));
       expect(matrix[5], closeTo(math.cos(.6), .03));
 
       // The next line change glides the column upward instead of cutting.
@@ -320,255 +322,98 @@ void main() {
     },
   );
 
+  testWidgets('纸面歌词 snap and drop the blur when animations are disabled', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final (studio, backend) = await launch(tester, scene: LyricScene.paper);
+    addTearDown(studio.dispose);
+    final stage = find.byKey(const ValueKey('depth-stage'));
+    final middle = tester.getRect(stage).center.dy;
+
+    for (final i in [0, 1, 2, 3]) {
+      expect(blurred(tester, i), isFalse);
+    }
+    expect(tester.getCenter(slot(1)).dy, closeTo(middle, .6));
+
+    // Reduced motion jumps straight to the next line on the first frame.
+    backend.output.positions.add(const Duration(milliseconds: 6300));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getCenter(slot(2)).dy, closeTo(middle, .6));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
-    '纸面歌词 snap and drop the blur when animations are disabled',
+    '逐行 exposes optional 3D倾斜 toggle (off by default) without replacing SyncedLyrics',
     (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      final (studio, backend) = await launch(tester, scene: LyricScene.paper);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1120, 720);
+      addTearDown(tester.view.reset);
+
+      final look = Appearance();
+      addTearDown(look.dispose);
+      expect(look.lyricScene, LyricScene.classic);
+      expect(look.classicTilt, isFalse);
+
+      final backend = TestStudio();
+      final studio = StudioController(backend);
       addTearDown(studio.dispose);
-      final stage = find.byKey(const ValueKey('depth-stage'));
-      final middle = tester.getRect(stage).center.dy;
+      await studio.play(fixtureTracks[1], fixtureTracks);
 
-      for (final i in [0, 1, 2, 3]) {
-        expect(blurred(tester, i), isFalse);
-      }
-      expect(tester.getCenter(slot(1)).dy, closeTo(middle, .6));
+      late BuildContext host;
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: look,
+          child: CupertinoApp(
+            home: Builder(
+              builder: (context) {
+                host = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      unawaited(openFullPlayer(host, studio));
+      await tester.pumpAndSettle();
 
-      // Reduced motion jumps straight to the next line on the first frame.
-      backend.output.positions.add(const Duration(milliseconds: 6300));
-      await tester.pump();
-      await tester.pump();
-      expect(tester.getCenter(slot(2)).dy, closeTo(middle, .6));
+      // Default off: classic lyrics render flat with no 3D tilt wrapper.
+      expect(find.byKey(const ValueKey('lyrics-lines')), findsOneWidget);
+      expect(find.byKey(const ValueKey('classic-tilt-3d')), findsNothing);
+
+      // Open theme panel and enable 3D倾斜 chip directly inside 逐行 options.
+      await tester.tap(
+        find.byKey(const ValueKey('theme-rail-button')).hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      final tiltChip = find.byKey(const ValueKey('classic-tilt'));
+      expect(tiltChip, findsOneWidget);
+      await tester.tap(tiltChip);
+      await tester.pumpAndSettle();
+
+      expect(look.classicTilt, isTrue);
+      expect(find.byKey(const ValueKey('classic-tilt-3d')), findsOneWidget);
+      expect(find.byKey(const ValueKey('classic-tilt-cover')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('classic-tilt-3d')),
+          matching: find.byType(ClipRect),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('lyrics-lines')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets(
-    'leaning 3D lyrics open like a book spread hinged on the centre spine',
-    (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      // Opened wide: the two flanks meet at this dihedral angle, squarely
-      // inside the 90°–120° spread (a book opened almost flat, not a narrow
-      // wedge).
-      final dihedral = math.pi - 2 * _bookYaw;
-      expect(dihedral, inInclusiveRange(math.pi / 2, 2 * math.pi / 3));
-
-      Future<
-        ({
-          Matrix4 matrix,
-          Rect stage,
-          Rect bounds,
-          Offset center,
-          double leftSpan,
-          double rightSpan,
-          BlendMode? veil,
-          Rect coverBounds,
-          Rect sleeveBounds,
-          Offset sleeveCenter,
-          Offset titleCenter,
-          Offset creditCenter,
-          double coverLeftSpan,
-          double coverRightSpan,
-        })
-      >
-      probe(LyricScene scene) async {
-        final studio = await openScene(tester, scene: scene);
-        addTearDown(studio.dispose);
-        final stage = tester.getRect(
-          find.byKey(const ValueKey('depth-stage')),
-        );
-        final line = find.text('我们穿过星河');
-        expect(line, findsOneWidget);
-        final box = tester.renderObject<RenderBox>(line);
-        double edgeSpan(RenderBox b, double x) {
-          final top = b.localToGlobal(Offset(x, 0));
-          final bottom = b.localToGlobal(Offset(x, b.size.height));
-          return (bottom.dy - top.dy).abs();
-        }
-
-        final veil = find.byKey(const ValueKey('depth-veil'));
-        final info = find.byKey(const ValueKey('depth-info'));
-        expect(info, findsOneWidget);
-        final cover = find.descendant(
-          of: info,
-          matching: find.byType(RecordArt),
-        );
-        expect(cover, findsOneWidget);
-        final sleeve = find.descendant(
-          of: info,
-          matching: find.byKey(const ValueKey('depth-info-sleeve')),
-        );
-        expect(sleeve, findsOneWidget);
-        final title = find.descendant(
-          of: info,
-          matching: find.byKey(const ValueKey('depth-info-title')),
-        );
-        final credit = find.descendant(
-          of: info,
-          matching: find.byKey(const ValueKey('depth-info-credit')),
-        );
-        expect(title, findsOneWidget);
-        expect(credit, findsOneWidget);
-        final coverBox = tester.renderObject<RenderBox>(cover);
-        final result = (
-          matrix: planeMatrix(tester).clone(),
-          stage: stage,
-          bounds: projectedBounds(tester, line),
-          center: tester.getCenter(slot(1)),
-          leftSpan: edgeSpan(box, 0),
-          rightSpan: edgeSpan(box, box.size.width),
-          veil: veil.evaluate().isEmpty
-              ? null
-              : tester.widget<ShaderMask>(veil).blendMode,
-          coverBounds: projectedBounds(tester, cover),
-          sleeveBounds: projectedBounds(tester, sleeve),
-          sleeveCenter: tester.getCenter(sleeve),
-          titleCenter: tester.getCenter(title),
-          creditCenter: tester.getCenter(credit),
-          coverLeftSpan: edgeSpan(coverBox, 0),
-          coverRightSpan: edgeSpan(coverBox, coverBox.size.width),
-        );
-        await tester.pumpWidget(const SizedBox());
-        return result;
-      }
-
-      final left = await probe(LyricScene.depthLeft);
-      final right = await probe(LyricScene.depthRight);
-      // Each page of the spread takes half of the stage.
-      final page = left.stage.width * .5;
-      final fold = left.stage.center.dx;
-
-      // Both scenes veil the spine flank of the lyric page.
-      expect(left.veil, BlendMode.dstIn);
-      expect(right.veil, BlendMode.dstIn);
-
-      // 左倾: lyric page on the LEFT half, sleeve page on the RIGHT half —
-      // neither page crosses the centre spine. 右倾 swaps and mirrors them.
-      expect(left.center.dx, lessThan(fold));
-      expect(right.center.dx, greaterThan(fold));
-      expect(left.bounds.right, lessThanOrEqualTo(fold + .5));
-      expect(right.bounds.left, greaterThanOrEqualTo(fold - .5));
-      expect(left.sleeveCenter.dx, greaterThan(fold));
-      expect(right.sleeveCenter.dx, lessThan(fold));
-      expect(left.sleeveBounds.left, greaterThanOrEqualTo(fold - .5));
-      expect(right.sleeveBounds.right, lessThanOrEqualTo(fold + .5));
-
-      // Each page hinges on the spine and is yawed about it: the slot centre
-      // lands at the perspective projection of its padded local centre —
-      // pulled toward the fold, with the outer flank nearer and larger.
-      // The padded slot centre sits (.13 fold pad + .87 outer edge) / 2 of
-      // the flank width away from the hinge — .515 of the flank width.
-      const uShare = .515;
-      final persp = _bookDepth / (page * math.sin(_bookYaw));
-      final centreOffset =
-          uShare * page * math.cos(_bookYaw) / (1 - _bookDepth * uShare);
-      expect(left.center.dx, closeTo(fold - centreOffset, 1.5));
-      expect(right.center.dx, closeTo(fold + centreOffset, 1.5));
-      expect(left.center.dy, closeTo(left.stage.center.dy, 1.5));
-      expect(right.center.dy, closeTo(right.stage.center.dy, 1.5));
-      // Mirror symmetry of the whole spread, point for point.
-      expect(
-        left.center.dx - left.stage.left,
-        closeTo(right.stage.right - right.center.dx, 1),
-      );
-      expect(
-        left.sleeveCenter.dx - left.stage.left,
-        closeTo(right.stage.right - right.sleeveCenter.dx, 1),
-      );
-      expect(
-        left.titleCenter.dx - left.stage.left,
-        closeTo(right.stage.right - right.titleCenter.dx, 1),
-      );
-      expect(
-        left.creditCenter.dx - left.stage.left,
-        closeTo(right.stage.right - right.creditCenter.dx, 1),
-      );
-
-      // Depth taper: on each flank the outer edge is taller (nearer) and the
-      // fold edge is shorter (deeper). Both the lyric lines and the sleeve
-      // show the same taper, mirrored between the two scenes.
-      expect(left.leftSpan, greaterThan(left.rightSpan * 1.08));
-      expect(right.rightSpan, greaterThan(right.leftSpan * 1.08));
-      expect(left.coverRightSpan, greaterThan(left.coverLeftSpan * 1.08));
-      expect(right.coverLeftSpan, greaterThan(right.coverRightSpan * 1.08));
-      // The focused line's projected box shifts toward its near/outer flank.
-      expect(left.bounds.center.dx, lessThan(left.center.dx - 3));
-      expect(right.bounds.center.dx, greaterThan(right.center.dx + 3));
-
-      // The sleeve stays square in flank space and foreshortens with the flank
-      // turn (narrower than tall on screen), same size in both scenes.
-      expect(left.coverBounds.width, lessThan(left.coverBounds.height * .95));
-      expect(left.coverBounds.width, greaterThan(140));
-      expect(
-        right.coverBounds.width,
-        closeTo(left.coverBounds.width, .5),
-      );
-      expect(
-        right.coverBounds.height,
-        closeTo(left.coverBounds.height, .5),
-      );
-
-      // Sleeve on top, then the title, then the artist credit — all centred on
-      // the sleeve axis.
-      expect(left.titleCenter.dy, greaterThan(left.sleeveCenter.dy));
-      expect(left.creditCenter.dy, greaterThan(left.titleCenter.dy));
-      expect(left.titleCenter.dx, closeTo(left.sleeveCenter.dx, 1.5));
-      expect(left.creditCenter.dx, closeTo(left.sleeveCenter.dx, 1.5));
-      expect(right.titleCenter.dx, closeTo(right.sleeveCenter.dx, 1.5));
-      expect(right.creditCenter.dx, closeTo(right.sleeveCenter.dx, 1.5));
-      expect(
-        right.titleCenter.dy,
-        closeTo(left.titleCenter.dy, .5),
-      );
-
-      // Reduced motion freezes the hover sway, so the plane matrix is the
-      // pure pose: lens entry + a single yaw about the spine.
-      final expectedLeft = Matrix4.identity()
-        ..setEntry(3, 2, persp)
-        ..rotateY(-_bookYaw);
-      final expectedRight = Matrix4.identity()
-        ..setEntry(3, 2, persp)
-        ..rotateY(_bookYaw);
-      for (var i = 0; i < 16; i++) {
-        expect(left.matrix.storage[i], closeTo(expectedLeft.storage[i], 1e-6));
-        expect(
-          right.matrix.storage[i],
-          closeTo(expectedRight.storage[i], 1e-6),
-        );
-      }
-      // Mirror symmetry across the vertical axis: entries touching exactly
-      // one horizontal (row/column 0) flip sign, every other entry matches.
-      for (var col = 0; col < 4; col++) {
-        for (var row = 0; row < 4; row++) {
-          final index = col * 4 + row;
-          final flip = (row == 0) != (col == 0);
-          expect(
-            right.matrix.storage[index],
-            closeTo(
-              flip ? -left.matrix.storage[index] : left.matrix.storage[index],
-              1e-6,
-            ),
-          );
-        }
-      }
-    },
-  );
-
-  for (final scene in [
-    LyricScene.paper,
-    LyricScene.depthLeft,
-    LyricScene.depthRight,
-  ]) {
+  for (final scene in [LyricScene.paper]) {
     testWidgets(
-      '${scene.name}: an over-long lyric stays on one row inside the stage',
+      '${scene.name}: an over-long lyric stays cleanly inside the stage',
       (tester) async {
         tester.platformDispatcher.accessibilityFeaturesTestValue =
             const FakeAccessibilityFeatures(disableAnimations: true);
@@ -582,9 +427,7 @@ void main() {
           position: const Duration(milliseconds: 1000),
         );
         addTearDown(studio.dispose);
-        final stage = tester.getRect(
-          find.byKey(const ValueKey('depth-stage')),
-        );
+        final stage = tester.getRect(find.byKey(const ValueKey('depth-stage')));
         final line = find.text(_longLine);
         expect(line, findsOneWidget);
         final bounds = projectedBounds(tester, line);
@@ -611,32 +454,19 @@ void main() {
         if (scene == LyricScene.paper) {
           expect(find.byKey(const ValueKey('depth-info')), findsNothing);
         } else {
-          // The book pages split the stage at the centre spine: the long line
-          // stays on the lyric page, the sleeve page stays on the other half.
           final fold = stage.center.dx;
           final infoBounds = projectedBounds(
             tester,
             find.byKey(const ValueKey('depth-info')),
           );
-          if (scene == LyricScene.depthLeft) {
-            expect(
-              bounds.right,
-              lessThanOrEqualTo(fold + .5),
-              reason: '左倾 long line runs across the spine onto the sleeve',
-            );
-            expect(infoBounds.left, greaterThanOrEqualTo(fold - .5));
-            expect(infoBounds.right, lessThanOrEqualTo(stage.right + .5));
-          } else {
-            expect(
-              bounds.left,
-              greaterThanOrEqualTo(fold - .5),
-              reason: '右倾 long line runs across the spine onto the sleeve',
-            );
-            expect(infoBounds.left, greaterThanOrEqualTo(stage.left - .5));
-            expect(infoBounds.right, lessThanOrEqualTo(fold + .5));
-          }
+          expect(
+            bounds.left,
+            greaterThanOrEqualTo(fold - .5),
+            reason: '右倾 long line runs across the spine onto the sleeve',
+          );
+          expect(infoBounds.left, greaterThanOrEqualTo(stage.left - .5));
+          expect(infoBounds.right, lessThanOrEqualTo(fold + .5));
         }
-        // Still a single row — never wrapped into a second visual line.
         expect(tester.getSize(line).height, lessThan(stage.height * .2));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
@@ -685,145 +515,26 @@ void main() {
     final bounds = tester.getRect(stage);
     final card = tester.getRect(find.byKey(const ValueKey('theme-paper')));
     expect(bounds.right, lessThan(card.left - 12));
-    // The panel lists the paper sheet and its two leaning siblings.
-    for (final id in ['theme-paper', 'theme-depthLeft', 'theme-depthRight']) {
+    // The panel shows the 5 active themes with equal card widths.
+    for (final id in [
+      'theme-classic',
+      'theme-focus',
+      'theme-orbit',
+      'theme-chat',
+      'theme-paper',
+    ]) {
       expect(find.byKey(ValueKey(id)), findsOneWidget);
     }
+    expect(find.byKey(const ValueKey('theme-depthLeft')), findsNothing);
+    expect(find.byKey(const ValueKey('theme-depthRight')), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('theme-paper'))).width,
+      closeTo(
+        tester.getSize(find.byKey(const ValueKey('theme-classic'))).width,
+        .5,
+      ),
+    );
     // The split-layout scene thumbnails paint without a hitch.
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets(
-    'leaning placard lists the album line under the artist when the track has one',
-    (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      const track = StudioTrack(
-        id: 'cloud:301',
-        title: '天下',
-        artist: '张杰',
-        album: '最接近天堂的地方',
-      );
-      final studio = await openScene(
-        tester,
-        scene: LyricScene.depthLeft,
-        track: track,
-      );
-      addTearDown(studio.dispose);
-      final info = find.byKey(const ValueKey('depth-info'));
-      expect(info, findsOneWidget);
-      Finder text(String key) =>
-          find.descendant(of: info, matching: find.byKey(ValueKey(key)));
-      expect(tester.widget<Text>(text('depth-info-title')).data, '天下');
-      expect(tester.widget<Text>(text('depth-info-credit')).data, '张杰');
-      expect(
-        tester.widget<Text>(text('depth-info-album')).data,
-        '最接近天堂的地方',
-      );
-      final sleeve = find.descendant(
-        of: info,
-        matching: find.byKey(const ValueKey('depth-info-sleeve')),
-      );
-      final cover = find.descendant(of: info, matching: find.byType(RecordArt));
-      expect(cover, findsOneWidget);
-      final sleeveCentre = tester.getCenter(sleeve);
-      final titleCentre = tester.getCenter(text('depth-info-title'));
-      final creditCentre = tester.getCenter(text('depth-info-credit'));
-      final albumCentre = tester.getCenter(text('depth-info-album'));
-      expect(titleCentre.dy, greaterThan(sleeveCentre.dy));
-      expect(creditCentre.dy, greaterThan(titleCentre.dy));
-      expect(albumCentre.dy, greaterThan(creditCentre.dy));
-      expect(titleCentre.dx, closeTo(sleeveCentre.dx, 1.5));
-      expect(creditCentre.dx, closeTo(sleeveCentre.dx, 1.5));
-      expect(albumCentre.dx, closeTo(sleeveCentre.dx, 1.5));
-      final stage = tester.getRect(find.byKey(const ValueKey('depth-stage')));
-      expect(
-        projectedBounds(tester, text('depth-info-album')).bottom,
-        lessThanOrEqualTo(stage.bottom),
-      );
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  testWidgets('book spread stays tidy on a phone portrait screen', (
-    tester,
-  ) async {
-    tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(disableAnimations: true);
-    addTearDown(
-      tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-    );
-    // 右倾 on a phone: sleeve page on the left half, lyric page on the right
-    // half; the long near line below the focus must still fit its page.
-    const phoneLrc = '''
-[00:00]夜色中
-[00:03]风吹过耳边把心事都吹散
-[00:06]月光落在肩上
-''';
-    final studio = await openScene(
-      tester,
-      scene: LyricScene.depthRight,
-      lrc: phoneLrc,
-      position: const Duration(milliseconds: 1500),
-      size: const Size(390, 844),
-      platform: TargetPlatform.android,
-    );
-    addTearDown(studio.dispose);
-    final stage = tester.getRect(find.byKey(const ValueKey('depth-stage')));
-    expect(stage.size, const Size(390, 844));
-    final info = find.byKey(const ValueKey('depth-info'));
-    expect(info, findsOneWidget);
-    final fold = stage.center.dx;
-    // 右倾: the sleeve page fills the left half, ending at the centre spine.
-    final infoBounds = projectedBounds(tester, info);
-    expect(infoBounds.left, greaterThanOrEqualTo(stage.left - 1));
-    expect(infoBounds.right, lessThanOrEqualTo(fold + 1));
-    final cover = find.descendant(of: info, matching: find.byType(RecordArt));
-    final coverBounds = projectedBounds(tester, cover);
-    expect(coverBounds.width, greaterThan(80));
-    expect(coverBounds.left, greaterThanOrEqualTo(stage.left - 1));
-    expect(coverBounds.right, lessThanOrEqualTo(fold + 1));
-    expect(coverBounds.width, lessThan(coverBounds.height));
-    final title = find.descendant(
-      of: info,
-      matching: find.byKey(const ValueKey('depth-info-title')),
-    );
-    final credit = find.descendant(
-      of: info,
-      matching: find.byKey(const ValueKey('depth-info-credit')),
-    );
-    expect(tester.getCenter(cover).dx, lessThan(fold));
-    expect(tester.getCenter(title).dx, lessThan(fold));
-    expect(tester.getCenter(credit).dx, lessThan(fold));
-    expect(
-      tester.getCenter(credit).dy,
-      greaterThan(tester.getCenter(title).dy),
-    );
-    // The focused line pivots about the right flank's centre edge: its padded
-    // slot centre lands at the perspective projection of that local point.
-    const uShare = .515;
-    final lw = stage.width * .5;
-    final centreOffset =
-        uShare * lw * math.cos(_bookYaw) / (1 - _bookDepth * uShare);
-    expect(tester.getCenter(slot(0)).dx, closeTo(fold + centreOffset, 1.5));
-    // The long near line below the focus (d = +1) stays inside the right
-    // page — never clipped at the spine nor spilling onto the sleeve page.
-    final nearLine = find.text('风吹过耳边把心事都吹散');
-    expect(nearLine, findsOneWidget);
-    final nearBounds = projectedBounds(tester, nearLine);
-    expect(
-      nearBounds.left,
-      greaterThanOrEqualTo(fold - 2),
-      reason: 'near line is clipped at the spine',
-    );
-    expect(nearBounds.right, lessThanOrEqualTo(stage.right + .5));
-    expect(nearBounds.top, greaterThanOrEqualTo(stage.top - .5));
-    expect(nearBounds.bottom, lessThanOrEqualTo(stage.bottom + .5));
-    expect(nearBounds.right - nearBounds.left, lessThan(lw));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

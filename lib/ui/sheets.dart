@@ -1527,6 +1527,7 @@ class VolumeButton extends StatelessWidget {
         anchorRect(button),
         title: '音量',
         showTitle: false,
+        transitionDuration: Duration.zero,
         width: 64,
         builder: (_) => PlayerProgress(
           studio: studio,
@@ -1979,6 +1980,8 @@ class TrackLyrics extends StatefulWidget {
     this.density = LyricDensity.standard,
     this.centered = false,
     this.chromeVisible = true,
+    this.classicTilt = false,
+    this.horizontalOffset = 0,
   });
   final StudioController studio;
   final StudioTrack track;
@@ -1986,6 +1989,8 @@ class TrackLyrics extends StatefulWidget {
   final LyricDensity density;
   final bool centered;
   final bool chromeVisible;
+  final bool classicTilt;
+  final double horizontalOffset;
   @override
   State<TrackLyrics> createState() => _LyricsState();
 }
@@ -2094,6 +2099,8 @@ class _LyricsState extends State<TrackLyrics> {
               density: widget.density,
               centered: widget.centered,
               chromeVisible: widget.chromeVisible,
+              classicTilt: widget.classicTilt,
+              horizontalOffset: widget.horizontalOffset,
             ),
           );
         },

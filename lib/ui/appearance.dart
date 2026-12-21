@@ -58,15 +58,16 @@ enum AppBackgroundMode {
 }
 
 enum BuiltInFont {
-  sans('SansSC', '清晰黑体'),
+  maiyuan('Maiyuan', '荆南麦圆体'),
   serif('SerifSC', '雅致宋体');
 
   const BuiltInFont(this.id, this.label);
   final String id, label;
   String get family => 'Aonia-$id';
 
-  static BuiltInFont? fromId(String? id) =>
-      values.where((font) => font.id == id).firstOrNull;
+  static BuiltInFont? fromId(String? id) => id == 'SansSC'
+      ? maiyuan
+      : values.where((font) => font.id == id).firstOrNull;
 }
 
 enum FullVinylStyle {
@@ -84,22 +85,19 @@ enum LyricScene {
   orbit('星轨'),
   chat('对话'),
   paper('纸面歌词'),
-  depthLeft('3D歌词·左倾'),
-  depthRight('3D歌词·右倾');
+  snow('雪幕');
 
   const LyricScene(this.label);
   final String label;
 
   bool get isDynamic => background != null;
 
-  /// Scenes that hang their lines on a tilted depth plane: the paper-like
-  /// column and its two sideways-leaning 3D variants.
-  bool get depth =>
-      this == paper || this == depthLeft || this == depthRight;
+  /// Scenes that hang their lines on a tilted depth plane.
+  bool get depth => this == paper;
 
   /// Full-bleed theatre scenes: lyrics may flow under the glass panel instead
   /// of being inset into a reading column.
-  bool get immersive => isDynamic || depth;
+  bool get immersive => isDynamic || depth || this == snow;
 
   LyricArt? get background => switch (this) {
     LyricScene.orbit => LyricArt.orbitBackground,
@@ -153,6 +151,8 @@ class Appearance extends ChangeNotifier {
   LyricScene lyricScene = LyricScene.classic;
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
+  bool classicTilt = false;
+  bool snowBlur = true, snowflakes = true;
   bool orbitSyncAppBackground = false;
   bool chatSyncAppBackground = false;
   AppBackgroundMode appBackgroundMode = AppBackgroundMode.none;
@@ -206,6 +206,18 @@ class Appearance extends ChangeNotifier {
     orbitBlur = blur ?? orbitBlur;
     orbitEcho = echo ?? orbitEcho;
     orbitSweep = sweep ?? orbitSweep;
+    save();
+  }
+
+  void setClassicTilt(bool value) {
+    if (classicTilt == value) return;
+    classicTilt = value;
+    save();
+  }
+
+  void setSnowEffects({bool? blur, bool? flakes}) {
+    snowBlur = blur ?? snowBlur;
+    snowflakes = flakes ?? snowflakes;
     save();
   }
 
@@ -382,7 +394,8 @@ class Appearance extends ChangeNotifier {
   }
 
   final spatialPlaylists = <String, String>{};
-  String? fontId, fontName;
+  String? fontId = BuiltInFont.maiyuan.id;
+  String? fontName = BuiltInFont.maiyuan.label;
   String? _importedId, _importedName;
   String? get importedFontName => _importedName;
   bool get usingImportedFont => fontId != null && fontId == _importedId;
@@ -562,9 +575,17 @@ class Appearance extends ChangeNotifier {
       lyricScene = LyricScene.values
               .where((scene) => scene.name == data['lyricScene'])
               .firstOrNull ??
+          // Retired standalone tilted 3D themes now live inside 逐行 (`classicTilt`).
+          (data['lyricScene'] == 'depthLeft' ||
+                  data['lyricScene'] == 'depthRight'
+              ? LyricScene.classic
+              : null) ??
           // The 3D scene shipped as `depth3d` before it was renamed to 纸面歌词.
           (data['lyricScene'] == 'depth3d' ? LyricScene.paper : null) ??
           (data['focusLyrics'] == true ? LyricScene.focus : LyricScene.classic);
+      classicTilt = data['classicTilt'] == true;
+      snowBlur = data['snowBlur'] != false;
+      snowflakes = data['snowflakes'] != false;
       orbitGlow = data['orbitGlow'] != false;
       orbitBlur = data['orbitBlur'] != false;
       orbitEcho = data['orbitEcho'] != false;
@@ -600,6 +621,10 @@ class Appearance extends ChangeNotifier {
       // Older installations only stored the active import. Keep the last
       // import available when switching away, loading its bytes only on use.
       final id = data['fontId'];
+      // A saved null is the explicit system typeface option.
+      if (id == null && data.containsKey('fontId')) {
+        fontId = fontName = null;
+      }
       final imported = data['importedFontId'] ?? id;
       final name = data['importedFontName'] ?? data['fontName'];
       if (imported is String &&
@@ -658,6 +683,9 @@ class Appearance extends ChangeNotifier {
     'focusLyrics': focusLyrics,
     'lyricScene': lyricScene.name,
     'lyricTone': lyricTone?.name,
+    'classicTilt': classicTilt,
+    'snowBlur': snowBlur,
+    'snowflakes': snowflakes,
     'orbitGlow': orbitGlow,
     'orbitBlur': orbitBlur,
     'orbitEcho': orbitEcho,

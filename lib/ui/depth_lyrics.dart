@@ -1,21 +1,17 @@
 part of 'lyric_view.dart';
 
-/// Orientation of the depth lyric plane shared by the three depth scenes.
+/// Orientation of the depth lyric plane shared by the depth scenes.
 ///
 /// 「纸面歌词」 is the plain front-facing sheet whose top folds away from the
-/// lens. The leaning variants borrow only the **angle** of a book opened to
-/// a wide V: the stage is split down the middle, and each half hinges on
-/// that centre line, swinging its outer flank far toward the viewer while
-/// its inner flank folds away. Nothing is drawn as a book — no page sheets,
-/// no crease, no outline — only the tilted geometry, so the lyric flank
-/// (left for 「3D歌词·左倾」, right for 「3D歌词·右倾」) and the opposite
-/// song-info flank lean into the middle like the two sides of an open book.
+/// lens. 「3D歌词·右倾」 borrows only the **angle** of a book opened to a wide
+/// V: the stage is split down the middle, and each half hinges on that centre
+/// line, swinging its outer flank far toward the viewer while its inner flank
+/// folds away. Nothing is drawn as a book — no page sheets, no crease, no
+/// outline — only the tilted geometry, with the song-info flank on the left
+/// and the lyric flank on the right.
 enum _DepthPose {
   /// 「纸面歌词」— the plain, front-facing depth plane.
   paper(yaw: 0, tilt: -.60),
-
-  /// 「3D歌词·左倾」— lyrics on the left flank, sleeve on the right flank.
-  left(yaw: -.62, tilt: 0),
 
   /// 「3D歌词·右倾」— lyrics on the right flank, sleeve on the left flank.
   right(yaw: .62, tilt: 0);
@@ -26,7 +22,7 @@ enum _DepthPose {
   bool get tilted => yaw != 0;
 }
 
-/// 「纸面歌词 / 3D歌词·左倾 / 3D歌词·右倾」——沿纵深轴排布的多行歌词。
+/// 「纸面歌词 / 3D歌词·右倾」——沿纵深轴排布的多行歌词。
 ///
 /// The column of lyric lines lies on a perspective-tilted plane: upcoming
 /// lines sit near the lens (large, soft, dim), glide upward into focus while
@@ -193,40 +189,34 @@ class _DepthLyricsState extends State<_DepthLyrics>
         final step = tilted
             ? (rowSize * rowLead + 2 * rowPad) / _centreMag
             : base * 1.62;
-        final cy = h * .5;
-        // Paper keeps its fixed lens; the leaning flanks derive the lens from
+        // Balanced top and bottom vertical stage margins so the top lyric rows
+        // never hug the upper screen edge while the lower rows clear the dock.
+        final topMargin = tilted ? (tiny ? 58.0 : 88.0) : 0.0;
+        final bottomMargin = tilted ? (tiny ? 64.0 : 96.0) : 0.0;
+        final usableH = math.max(120.0, h - topMargin - bottomMargin);
+        final cy = tilted ? topMargin + usableH * .5 : h * .5;
+        // Paper keeps its fixed lens; the leaning flank derives the lens from
         // the fold depth so the near/far spread is identical at any resolution.
         final persp = tilted
             ? _bookDepth / (lw * math.sin(pose.yaw.abs()))
             : 1.32 / h.clamp(420.0, 1000.0);
-        // How many lines fit above/below the focus inside the stage at the
-        // slot-centre optical scale, with a little air before the rim. The
-        // leaning flanks reach one line further upward whenever the stage is
-        // tall enough to hold it (the lower flank shares space with the
-        // translation subtitle), so the column fills the screen evenly.
+        // How many lines fit symmetrically above/below the focus inside the
+        // padded stage window so top and bottom breathing room stay balanced.
         final window = tilted
-            ? ((h / 2) / (step * _centreMag) - .55).clamp(2.5, 4.9)
+            ? ((usableH / 2) / (step * _centreMag) - .15).clamp(2.4, 4.4)
             : _window;
-        final nearMag = 1 / (1 - _bookDepth);
-        final highest = tilted
-            ? math.min(
-                window + 1,
-                ((h / 2 - base * lead * .5 * nearMag) / (step * _centreMag))
-                    .clamp(2.5, 6.0),
-              )
-            : window;
+        final highest = window;
         final lowest = window;
         final poolShift = tilted
             ? (pose.yaw > 0 ? lw * .06 : -lw * .06)
             : 0.0;
         final captionSize = (lw * (tilted ? .032 : .018)).clamp(14.0, 23.0);
-        final lyricsOnLeft = pose == _DepthPose.left;
         // Book pages keep a wider margin on the fold flank so the type never
         // runs into the centre where the flank turns away and fades.
-        final outerPad = lw * (tilted ? .10 : .07);
-        final spinePad = lw * (tilted ? .13 : .07);
-        final leftPad = tilted && !lyricsOnLeft ? spinePad : outerPad;
-        final rightPad = tilted && lyricsOnLeft ? spinePad : outerPad;
+        final outerPad = lw * (tilted ? .08 : .07);
+        final spinePad = lw * (tilted ? .10 : .07);
+        final leftPad = tilted ? spinePad : outerPad;
+        final rightPad = outerPad;
         final slotW = lw - leftPad - rightPad;
 
         Widget slot(int i, double scroll) {
@@ -329,10 +319,16 @@ class _DepthLyricsState extends State<_DepthLyrics>
               color: colors.ink,
               height: lead,
             ).copyWith(letterSpacing: base * .014);
-            text = Text(row.text, maxLines: 1, softWrap: false);
+            text = Text(
+              row.text,
+              maxLines: tilted ? 2 : 1,
+              softWrap: tilted,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            );
           }
 
-          final boxHeight = step;
+          final boxHeight = tilted ? step * 1.15 : step;
           return Positioned(
             key: ValueKey(('depth-slot', i)),
             left: leftPad,
@@ -350,20 +346,30 @@ class _DepthLyricsState extends State<_DepthLyrics>
                     sigmaY: sigma,
                     tileMode: TileMode.decal,
                   ),
-                  // The emphasis swell scales the glyphs about the slot
-                  // centre; carve the matching inset out of the fit area so
-                  // the enlarged focus line never grows past its padding.
+                  // In tilted 3D mode, keep a uniform font size across short
+                  // and long lines by allowing up to 2 wrapped lines instead of
+                  // shrinking long lyrics way down with FittedBox.
                   child: Center(
                     child: Transform.scale(
                       scale: emphasis,
                       child: SizedBox(
                         width: slotW / emphasis,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: RepaintBoundary(
-                            child: DefaultTextStyle(style: style, child: text),
-                          ),
-                        ),
+                        child: tilted
+                            ? RepaintBoundary(
+                                child: DefaultTextStyle(
+                                  style: style,
+                                  child: text,
+                                ),
+                              )
+                            : FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: RepaintBoundary(
+                                  child: DefaultTextStyle(
+                                    style: style,
+                                    child: text,
+                                  ),
+                                ),
+                              ),
                       ),
                     ),
                   ),
@@ -534,7 +540,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
             studio: widget.studio,
             track: track,
             calm: calm,
-            pageOnLeft: !lyricsOnLeft,
+            pageOnLeft: true,
           );
         }
 
@@ -589,8 +595,8 @@ class _DepthLyricsState extends State<_DepthLyrics>
               height: h,
               child: flank(
                 leftSide: true,
-                veiled: lyricsOnLeft,
-                child: lyricsOnLeft ? lyricSurface() : infoSurface(),
+                veiled: false,
+                child: infoSurface(),
               ),
             ),
             Positioned(
@@ -600,15 +606,20 @@ class _DepthLyricsState extends State<_DepthLyrics>
               height: h,
               child: flank(
                 leftSide: false,
-                veiled: !lyricsOnLeft,
-                child: lyricsOnLeft ? infoSurface() : lyricSurface(),
+                veiled: true,
+                child: lyricSurface(),
               ),
             ),
             if (hasTranslation)
-              Positioned(
+              AnimatedPositioned(
                 key: const ValueKey('depth-translation'),
-                left: w * .12,
-                right: w * .12,
+                duration: motionTime(
+                  context,
+                  widget.chromeVisible ? 260 : 480,
+                ),
+                curve: Curves.easeInOutCubic,
+                left: lw + leftPad,
+                right: rightPad,
                 bottom: subtitleBottom,
                 child: translationLine(),
               ),

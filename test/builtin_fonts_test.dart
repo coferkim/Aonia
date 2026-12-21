@@ -31,7 +31,7 @@ void main() {
         final bytes = await rootBundle.load(asset);
         expect(bytes.getUint32(0), 0x00010000);
         final license = await rootBundle.loadString(
-          'assets/fonts/OFL-${font == BuiltInFont.sans ? 'Sans' : 'Serif'}.txt',
+          'assets/fonts/OFL-${font == BuiltInFont.maiyuan ? 'Maiyuan' : 'Serif'}.txt',
         );
         expect(license, contains('SIL OPEN FONT LICENSE'));
         final before = Appearance(directory: folder)..selectFont(font);
@@ -114,7 +114,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final fonts = find.byKey(const ValueKey('font-sans'));
+      final fonts = find.byKey(const ValueKey('font-maiyuan'));
       await tester.scrollUntilVisible(
         fonts,
         300,

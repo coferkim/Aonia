@@ -48,7 +48,16 @@ void main() {
       ..maximumSizeBytes = 40 * 1024 * 1024
       ..maximumSize = 160;
     androidPlayback().ignore();
+  } else {
+    PaintingBinding.instance.imageCache
+      ..maximumSizeBytes = 80 * 1024 * 1024
+      ..maximumSize = 240;
   }
+  // Cap Skia/Ganesh GPU resource cache so long overnight Orbit sessions cannot
+  // accumulate unbounded blurred shadow/offscreen textures in RAM/VRAM.
+  SystemChannels.skia
+      .invokeMethod<void>('Skia.setResourceCacheMaxBytes', 96 * 1024 * 1024)
+      .ignore();
   runApp(const AoniaApp());
 }
 

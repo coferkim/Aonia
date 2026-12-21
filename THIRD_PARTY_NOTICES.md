@@ -42,14 +42,13 @@ The photographs are fixtures for the documentation previews, not fallback images
 
 ## Chinese interface fonts
 
-Aonia Sans SC and Aonia Serif SC are static subsets of the Noto CJK fonts.
-Both are distributed under the SIL Open Font License, version 1.1. The original
+Both fonts are distributed under the SIL Open Font License, version 1.1. The
 license files are bundled in the app with the font files.
 
-- Aonia Sans SC derives from [Noto Sans SC 2.004](https://github.com/google/fonts/tree/main/ofl/notosanssc), weight 450. Copyright 2014–2021 Adobe, with Reserved Font Name “Source”. [License](assets/fonts/OFL-Sans.txt).
+- [KN Maiyuan Regular 1.20](https://github.com/NightFurySL2001/KNMaiyuan) (荆南麦圆体) is bundled unmodified. Copyright 2020–2022 The Maiyuan Project Authors. [License](assets/fonts/OFL-Maiyuan.txt).
 - Aonia Serif SC derives from [Noto Serif SC 2.003](https://github.com/google/fonts/tree/main/ofl/notoserifsc), weight 500. Copyright 2017–2024 Adobe. [License](assets/fonts/OFL-Serif.txt).
 
-The subsets include common simplified Chinese characters from GB 2312, application
+The Aonia Serif SC subset includes common simplified Chinese characters from GB 2312, application
 text, punctuation and selected Latin, Cyrillic, Greek, kana and traditional Chinese
-characters. They use local family names and omit vertical layout tables. The
+characters. It uses a local family name and omits vertical layout tables. The
 system supplies missing glyphs.

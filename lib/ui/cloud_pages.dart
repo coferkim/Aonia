@@ -97,9 +97,28 @@ class _RecommendationPageState extends State<RecommendationPage> {
 
   void request() {
     account = api.me().then((value) => value != null, onError: (_) => false);
-    playlists = shelf(
-      (daily) async => (await api.recommendations(daily: daily)).items,
-    );
+    // Start with the full personalized shelf used by the former "更多歌单"
+    // page, then append any daily resources that are not already present. The
+    // personalized response stays first, so the home ordering remains stable.
+    playlists = () async {
+      Future<SocialPage<SocialPlaylist>?> read(bool daily) async {
+        try {
+          return await api.recommendations(daily: daily);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final pages = await Future.wait([read(false), read(true)]);
+      final items = <SocialPlaylist>[];
+      final seen = <String>{};
+      for (final page in pages) {
+        for (final list in page?.items ?? const <SocialPlaylist>[]) {
+          if (seen.add(list.id)) items.add(list);
+        }
+      }
+      return (items: items, daily: false);
+    }();
     songs = shelf((daily) => api.recommendedSongs(daily: daily));
   }
 
@@ -278,21 +297,7 @@ class _RecommendationPageState extends State<RecommendationPage> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(top: 20, bottom: 10),
-              child: _RecommendationHeading(
-                '推荐歌单',
-                trailing: _ShelfAction(
-                  '更多歌单',
-                  key: const ValueKey('open-discovery'),
-                  onTap: () => openSocial(
-                    context,
-                    FeatureFrame(
-                      name: '推荐歌单',
-                      player: studio,
-                      child: CloudDiscoveryPage(studio: studio),
-                    ),
-                  ),
-                ),
-              ),
+              child: _RecommendationHeading('推荐歌单'),
             ),
           ),
         ),
@@ -495,11 +500,8 @@ class _PlaylistShelf extends StatelessWidget {
             image: list.cover,
             trackCount: list.count,
             wrapArtwork: onOpen != null
-                ? (_, art) => PlaylistAnchor(
-                    id: list.id,
-                    radius: 18,
-                    child: art,
-                  )
+                ? (_, art) =>
+                      PlaylistAnchor(id: list.id, radius: 18, child: art)
                 : (_, art) => PlaylistRouteArt(
                     tag: ('shelf', index, list.id),
                     child: art,

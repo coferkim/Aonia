@@ -423,7 +423,13 @@ class _TrackCover extends StatelessWidget {
     final still = quiet(context);
     final corners = BorderRadius.circular(radius);
     return TweenAnimationBuilder<double>(
-      tween: Tween(end: hot ? 1 : active ? .38 : 0),
+      tween: Tween(
+        end: hot
+            ? 1
+            : active
+            ? .38
+            : 0,
+      ),
       duration: motionTime(context, hot ? 155 : 205),
       curve: cleanEase,
       child: child,
@@ -446,7 +452,8 @@ class _TrackCover extends StatelessWidget {
                       BoxShadow(
                         blurRadius: 9 * value,
                         offset: Offset(0, 4 * value),
-                        color: const Color(0xff000000).withValues(alpha: .23 * value),
+                        color: const Color(0xff000000)
+                            .withValues(alpha: .23 * value),
                       ),
                     ],
             ),
@@ -460,7 +467,8 @@ class _TrackCover extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: corners,
-                          color: const Color(0xff000000).withValues(alpha: .28 * value),
+                          color: const Color(0xff000000)
+                              .withValues(alpha: .28 * value),
                         ),
                         child: Transform.translate(
                           offset: opticalIconOffset(

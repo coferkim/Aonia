@@ -333,6 +333,20 @@ class _FocusStage extends StatelessWidget {
             defaultTargetPlatform == TargetPlatform.iOS;
         final inset = narrow ? 14.0 : 28.0;
         final immersive = scene.immersive;
+        final score = TrackLyrics(
+          key: ValueKey((track.id, scene)),
+          studio: studio,
+          track: track,
+          density: switch (scene) {
+            LyricScene.orbit => LyricDensity.orbit,
+            LyricScene.chat => LyricDensity.chat,
+            LyricScene.paper => LyricDensity.paper,
+            LyricScene.snow => LyricDensity.snow,
+            _ => LyricDensity.focus,
+          },
+          centered: true,
+          chromeVisible: visible,
+        );
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -362,21 +376,14 @@ class _FocusStage extends StatelessWidget {
                   expand: true,
                   millis: 265,
                   lift: true,
-                  child: TrackLyrics(
-                    key: ValueKey((track.id, scene)),
-                    studio: studio,
-                    track: track,
-                    density: switch (scene) {
-                      LyricScene.orbit => LyricDensity.orbit,
-                      LyricScene.chat => LyricDensity.chat,
-                      LyricScene.paper => LyricDensity.paper,
-                      LyricScene.depthLeft => LyricDensity.depthLeft,
-                      LyricScene.depthRight => LyricDensity.depthRight,
-                      _ => LyricDensity.focus,
-                    },
-                    centered: true,
-                    chromeVisible: visible,
-                  ),
+                  child: scene == LyricScene.snow
+                      ? SnowStage(
+                          key: ValueKey(track.id),
+                          track: track,
+                          playing: studio.playing,
+                          child: score,
+                        )
+                      : score,
                 ),
               ),
             ),

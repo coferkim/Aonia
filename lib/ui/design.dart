@@ -103,6 +103,7 @@ class StudioPalette {
         ? const Color(0xff242834)
         : const Color(0xff151821);
   }
+
   Color get muted => high
       ? ink
       : dark
@@ -176,8 +177,8 @@ class StudioScrollBehavior extends CupertinoScrollBehavior {
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) =>
       getPlatform(context) == TargetPlatform.android
-          ? const ClampingScrollPhysics()
-          : super.getScrollPhysics(context);
+      ? const ClampingScrollPhysics()
+      : super.getScrollPhysics(context);
   @override
   Widget buildScrollbar(
     BuildContext context,
@@ -356,6 +357,7 @@ Duration motionTime(BuildContext context, [int millis = 200]) {
   }
   return Duration(milliseconds: millis);
 }
+
 double pageInset(double width) => width < 600 ? 16 : 32;
 // The toolbar and content have 32 logical pixels of padding on either side.
 // Retain the original reading width on laptops. Above that, leave 12% of
@@ -546,6 +548,7 @@ class SpringTap extends StatefulWidget {
     this.selected,
     this.hint = true,
     this.hoverTint = true,
+    this.showFocusRing = true,
     this.pressedScale = .97,
     this.focusNode,
   });
@@ -557,6 +560,7 @@ class SpringTap extends StatefulWidget {
   final bool hint;
   final FocusNode? focusNode;
   final bool hoverTint;
+  final bool showFocusRing;
   final double pressedScale;
   @override
   State<SpringTap> createState() => _SpringTapState();
@@ -656,7 +660,7 @@ class _SpringTapState extends State<SpringTap>
               borderRadius: BorderRadius.circular(widget.radius),
               border: Border.all(
                 color: colors.accent.withValues(
-                  alpha: _focus && enabled ? 1 : 0,
+                  alpha: widget.showFocusRing && _focus && enabled ? 1 : 0,
                 ),
                 width: 2,
               ),
