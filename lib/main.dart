@@ -53,12 +53,16 @@ void main() {
       ..maximumSizeBytes = 80 * 1024 * 1024
       ..maximumSize = 240;
   }
-  // Cap Skia/Ganesh GPU resource cache so long overnight Orbit sessions cannot
-  // accumulate unbounded blurred shadow/offscreen textures in RAM/VRAM.
-  SystemChannels.skia
-      .invokeMethod<void>('Skia.setResourceCacheMaxBytes', 96 * 1024 * 1024)
-      .ignore();
   runApp(const AoniaApp());
+  // The Android engine's JNI bridge is not ready for a platform channel from
+  // main() on cached-engine startup. Defer the Skia resource-cache cap until
+  // after the first frame so the overnight Orbit memory guard cannot crash a
+  // release build during cold start.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    SystemChannels.skia
+        .invokeMethod<void>('Skia.setResourceCacheMaxBytes', 96 * 1024 * 1024)
+        .ignore();
+  });
 }
 
 @pragma('vm:entry-point')
