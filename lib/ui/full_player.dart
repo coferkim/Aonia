@@ -69,7 +69,15 @@ Future<void> openFullPlayer(
                 : Curves.easeInOutCubic,
           ),
         ),
-        child: child,
+        child: ScaleTransition(
+          key: const ValueKey('fullscreen-entrance'),
+          alignment: const Alignment(0, .75),
+          scale: Tween(
+            begin: .965,
+            end: 1.0,
+          ).animate(animation.drive(CurveTween(curve: cleanEase))),
+          child: child,
+        ),
       );
     },
     pageBuilder: (_, animation, secondary) {
@@ -305,7 +313,8 @@ class _FullPlayerState extends State<_FullPlayer> {
           },
           child: CupertinoTheme(
             data: CupertinoTheme.of(context).copyWith(
-              brightness: tone ??
+              brightness:
+                  tone ??
                   (scene == LyricScene.snow
                       ? Brightness.dark
                       : CupertinoTheme.brightnessOf(context)),
@@ -408,7 +417,9 @@ class _FullPlayerState extends State<_FullPlayer> {
                           if (scene == LyricScene.snow)
                             ColoredBox(
                               color: colors.dark
-                                  ? (colors.antiGhosting ? colors.paper : const Color(0xff000000))
+                                  ? (colors.antiGhosting
+                                        ? colors.paper
+                                        : const Color(0xff000000))
                                   : const Color(0xfffaf8fc),
                             )
                           else
@@ -574,69 +585,34 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                   );
                                                 },
                                               );
-                                              final classicTilt =
-                                                  !focusMode &&
-                                                  !colors.high &&
-                                                  !quiet(context) &&
-                                                  (AppearanceScope.of(context)
-                                                          ?.classicTilt ??
-                                                      false);
-                                              final rawLyrics = TrackLyrics(
-                                                key: ValueKey(track.id),
-                                                density: low
-                                                    ? LyricDensity.landscape
-                                                    : wide
-                                                    ? LyricDensity.spacious
-                                                    : LyricDensity.standard,
-                                                centered: low && !vinylActive,
-                                                studio: studio,
-                                                track: track,
-                                                classicTilt: classicTilt,
-                                                horizontalOffset:
-                                                    wide && !vinylActive
-                                                    ? 40
-                                                    : 0,
+                                              final look = AppearanceScope.of(
+                                                context,
                                               );
-                                              final lyrics = rawLyrics;
-                                              final coverStage =
-                                                  classicTilt && !low
-                                                  ? TweenAnimationBuilder<
-                                                      double
-                                                    >(
-                                                      key: const ValueKey(
-                                                        'classic-tilt-cover',
-                                                      ),
-                                                      duration: motionTime(
-                                                        context,
-                                                        360,
-                                                      ),
-                                                      curve: cleanEase,
-                                                      tween: Tween(end: 1.0),
-                                                      child: cover,
-                                                      builder: (_, t, child) =>
-                                                          Transform(
-                                                            alignment: Alignment
-                                                                .center,
-                                                            transform:
-                                                                Matrix4.identity()
-                                                                  ..setEntry(
-                                                                    3,
-                                                                    2,
-                                                                    .00082 * t,
-                                                                  )
-                                                                  ..rotateY(
-                                                                    -.34 * t,
-                                                                  )
-                                                                  ..scaleByDouble(
-                                                                    .955,
-                                                                    1,
-                                                                    1,
-                                                                    1,
-                                                                  ),
-                                                            child: child,
-                                                          ),
-                                                    )
-                                                  : cover;
+                                              final classicTilt =
+                                                  _useClassicTilt(context);
+                                              final lyrics = _ClassicLyricLane(
+                                                margin:
+                                                    look?.classicMargin ?? 0,
+                                                wide:
+                                                    wide &&
+                                                    !low &&
+                                                    !vinylActive,
+                                                child: TrackLyrics(
+                                                  key: ValueKey(track.id),
+                                                  density: low
+                                                      ? LyricDensity.landscape
+                                                      : wide
+                                                      ? LyricDensity.spacious
+                                                      : LyricDensity.standard,
+                                                  centered: low && !vinylActive,
+                                                  studio: studio,
+                                                  track: track,
+                                                  classicTilt: classicTilt,
+                                                  classicMirror: vinylActive,
+                                                  classicGlow:
+                                                      look?.classicGlow ?? true,
+                                                ),
+                                              );
                                               if (vinylActive) {
                                                 return _VinylStage(
                                                   studio: studio,
@@ -689,7 +665,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                                     showChrome:
                                                                         chrome,
                                                                   )
-                                                                : coverStage,
+                                                                : cover,
                                                           ),
                                                           SizedBox(
                                                             width: low
@@ -748,38 +724,46 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                                   ),
                                                               child: Row(
                                                                 children: [
-                                                                  CoverSwipe.forStudio(
-                                                                    studio,
-                                                                    child: DecoratedBox(
-                                                                      decoration: BoxDecoration(
-                                                                        borderRadius:
-                                                                            BorderRadius.circular(
-                                                                              18,
-                                                                            ),
-                                                                        boxShadow:
-                                                                            colors.high
-                                                                            ? null
-                                                                            : [
-                                                                                BoxShadow(
-                                                                                  color: const Color(0xff0b0f18).withValues(alpha: colors.dark ? .34 : .16),
-                                                                                  blurRadius: 16,
-                                                                                  offset: const Offset(0, 6),
-                                                                                ),
-                                                                              ],
-                                                                      ),
-                                                                      child: RecordArt(
-                                                                        track,
-                                                                        backend:
-                                                                            studio.backend,
-                                                                        online:
-                                                                            true,
-                                                                        size:
-                                                                            box.maxHeight >=
-                                                                                560
-                                                                            ? 78
-                                                                            : 62,
-                                                                        radius:
+                                                                  ClassicTiltPlane(
+                                                                    enabled:
+                                                                        classicTilt,
+                                                                    width:
+                                                                        box.maxHeight >=
+                                                                            560
+                                                                        ? 78
+                                                                        : 62,
+                                                                    cover: true,
+                                                                    child: CoverSwipe.forStudio(
+                                                                      studio,
+                                                                      child: DecoratedBox(
+                                                                        decoration: BoxDecoration(
+                                                                          borderRadius: BorderRadius.circular(
                                                                             18,
+                                                                          ),
+                                                                          boxShadow:
+                                                                              colors.high
+                                                                              ? null
+                                                                              : [
+                                                                                  BoxShadow(
+                                                                                    color: const Color(0xff0b0f18).withValues(alpha: colors.dark ? .34 : .16),
+                                                                                    blurRadius: 16,
+                                                                                    offset: const Offset(0, 6),
+                                                                                  ),
+                                                                                ],
+                                                                        ),
+                                                                        child: RecordArt(
+                                                                          track,
+                                                                          backend:
+                                                                              studio.backend,
+                                                                          online:
+                                                                              true,
+                                                                          size:
+                                                                              box.maxHeight >= 560
+                                                                              ? 78
+                                                                              : 62,
+                                                                          radius:
+                                                                              18,
+                                                                        ),
                                                                       ),
                                                                     ),
                                                                   ),
@@ -993,6 +977,41 @@ class _FullPlayerState extends State<_FullPlayer> {
   }
 }
 
+bool _useClassicTilt(BuildContext context) =>
+    (AppearanceScope.of(context)?.classicTilt ?? false) &&
+    !palette(context).high &&
+    !quiet(context);
+
+/// Reserve the inset during layout so line wrapping, hit testing and the
+/// perspective transform share the same bounds. Never translate a full-width
+/// score beyond its viewport on short landscape displays.
+class _ClassicLyricLane extends StatelessWidget {
+  const _ClassicLyricLane({
+    required this.margin,
+    required this.wide,
+    required this.child,
+  });
+
+  final double margin;
+  final bool wide;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final right = math.min(margin, math.max(0.0, box.maxWidth - 160));
+      final left = wide
+          ? math.max(0.0, math.min(40.0, box.maxWidth * .08) - right)
+          : 0.0;
+      return Padding(
+        key: const ValueKey('classic-lyric-lane'),
+        padding: EdgeInsets.only(left: left, right: right),
+        child: child,
+      );
+    },
+  );
+}
+
 class _LandscapeDeck extends StatelessWidget {
   const _LandscapeDeck(
     this.studio,
@@ -1117,20 +1136,26 @@ class _VinylLayer extends StatelessWidget {
       key: const ValueKey('full-vinyl-disc'),
       right: geometry.right,
       top: geometry.top,
-      child: CoverSwipe.forStudio(
-        studio,
-        child: VinylDisc(
-          key: ValueKey(track.id),
-          size: geometry.size,
-          playing: studio.playing,
-          timeline: studio.timeline,
-          label: label,
-          cover: RecordArt(
-            track,
-            backend: studio.backend,
-            online: true,
-            size: geometry.size * label,
-            radius: 0,
+      child: ClassicTiltPlane(
+        enabled: _useClassicTilt(context),
+        width: geometry.size,
+        cover: true,
+        mirror: true,
+        child: CoverSwipe.forStudio(
+          studio,
+          child: VinylDisc(
+            key: ValueKey(track.id),
+            size: geometry.size,
+            playing: studio.playing,
+            timeline: studio.timeline,
+            label: label,
+            cover: RecordArt(
+              track,
+              backend: studio.backend,
+              online: true,
+              size: geometry.size * label,
+              radius: 0,
+            ),
           ),
         ),
       ),
@@ -1250,23 +1275,28 @@ class TiltCover extends StatelessWidget {
   final double size;
   final bool vinyl;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(right: vinyl ? size * .20 : 0),
-    child: SizedBox.square(
-      dimension: size,
-      child: CoverSwipe.forStudio(
-        studio,
-        child: RecordSleeve(
-          key: ValueKey(track.id),
-          vinyl: vinyl,
-          playing: studio.playing && studio.current?.id == track.id,
-          timeline: studio.timeline,
-          cover: RecordArt(
-            track,
-            backend: studio.backend,
-            online: true,
-            size: size,
-            radius: 0,
+  Widget build(BuildContext context) => ClassicTiltPlane(
+    enabled: vinyl && _useClassicTilt(context),
+    width: size * (vinyl ? 1.2 : 1),
+    cover: true,
+    child: Padding(
+      padding: EdgeInsets.only(right: vinyl ? size * .20 : 0),
+      child: SizedBox.square(
+        dimension: size,
+        child: CoverSwipe.forStudio(
+          studio,
+          child: RecordSleeve(
+            key: ValueKey(track.id),
+            vinyl: vinyl,
+            playing: studio.playing && studio.current?.id == track.id,
+            timeline: studio.timeline,
+            cover: RecordArt(
+              track,
+              backend: studio.backend,
+              online: true,
+              size: size,
+              radius: 0,
+            ),
           ),
         ),
       ),

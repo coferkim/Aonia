@@ -158,9 +158,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('杜比全景音风格'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('标准'));
-      await tester.pumpAndSettle();
-      expect(fxOutput.fxCalls.last, (1, 0.7));
+      expect(find.text('音效强度'), findsNothing);
+      expect(find.text('标准'), findsNothing);
+      expect(fxOutput.fxCalls.last, (1, 1.0));
 
       // 2. PlayerSheet keeps the top-right header uncluttered without sheet-audio-fx.
       await tapKey(tester, 'open-player');

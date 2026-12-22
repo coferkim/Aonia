@@ -438,9 +438,10 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
 
-      final pane = tester.getRect(keyed('lyrics-pane'));
+      final lane = tester.getRect(keyed('classic-lyric-lane'));
       final lines = tester.getRect(keyed('lyrics-lines'));
-      expect(lines.left - pane.left, closeTo(40, 2));
+      expect(lines.left - lane.left, closeTo(40, 2));
+      expect(lines.right, lessThanOrEqualTo(lane.right + 1));
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -777,7 +778,7 @@ void main() {
         (ModalRoute.of(tester.element(keyed('glass-popover-card')))!
                 as TransitionRoute<dynamic>)
             .transitionDuration,
-        Duration.zero,
+        const Duration(milliseconds: 185),
       );
 
       final firstEntry = keyed('queue-entry-cloud:101');

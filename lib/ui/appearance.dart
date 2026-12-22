@@ -152,6 +152,9 @@ class Appearance extends ChangeNotifier {
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
   bool classicTilt = false;
+  bool classicGlow = true;
+  static const double maxLyricMargin = 120;
+  double classicMargin = 0;
   bool snowBlur = true, snowflakes = true;
   bool orbitSyncAppBackground = false;
   bool chatSyncAppBackground = false;
@@ -213,6 +216,23 @@ class Appearance extends ChangeNotifier {
     if (classicTilt == value) return;
     classicTilt = value;
     save();
+  }
+
+  void setClassicGlow(bool value) {
+    if (classicGlow == value) return;
+    classicGlow = value;
+    save();
+  }
+
+  void setClassicMargin(double value, {bool persist = true}) {
+    final next = value.clamp(0.0, maxLyricMargin);
+    if (!persist && next == classicMargin) return;
+    classicMargin = next;
+    if (persist) {
+      save();
+    } else {
+      notifyListeners();
+    }
   }
 
   void setSnowEffects({bool? blur, bool? flakes}) {
@@ -394,8 +414,7 @@ class Appearance extends ChangeNotifier {
   }
 
   final spatialPlaylists = <String, String>{};
-  String? fontId = BuiltInFont.maiyuan.id;
-  String? fontName = BuiltInFont.maiyuan.label;
+  String? fontId, fontName;
   String? _importedId, _importedName;
   String? get importedFontName => _importedName;
   bool get usingImportedFont => fontId != null && fontId == _importedId;
@@ -572,7 +591,8 @@ class Appearance extends ChangeNotifier {
       spatial = data['spatial'] == true;
       reduceMotion = data['reduceMotion'] == true;
       antiGhosting = data['antiGhosting'] == true;
-      lyricScene = LyricScene.values
+      lyricScene =
+          LyricScene.values
               .where((scene) => scene.name == data['lyricScene'])
               .firstOrNull ??
           // Retired standalone tilted 3D themes now live inside 逐行 (`classicTilt`).
@@ -584,6 +604,10 @@ class Appearance extends ChangeNotifier {
           (data['lyricScene'] == 'depth3d' ? LyricScene.paper : null) ??
           (data['focusLyrics'] == true ? LyricScene.focus : LyricScene.classic);
       classicTilt = data['classicTilt'] == true;
+      classicGlow = data['classicGlow'] != false;
+      classicMargin = data['classicMargin'] is num
+          ? (data['classicMargin'] as num).toDouble().clamp(0.0, maxLyricMargin)
+          : 0;
       snowBlur = data['snowBlur'] != false;
       snowflakes = data['snowflakes'] != false;
       orbitGlow = data['orbitGlow'] != false;
@@ -620,11 +644,15 @@ class Appearance extends ChangeNotifier {
       }
       // Older installations only stored the active import. Keep the last
       // import available when switching away, loading its bytes only on use.
-      final id = data['fontId'];
-      // A saved null is the explicit system typeface option.
-      if (id == null && data.containsKey('fontId')) {
-        fontId = fontName = null;
-      }
+      // 1.7.6 wrote the default Maiyuan id on every settings save, even
+      // when the font picker had never been used. New selections round-trip
+      // explicitly, including a deliberate choice of Maiyuan.
+      final saved = data['fontId'];
+      final id =
+          saved == BuiltInFont.maiyuan.id && data['systemFontDefault'] != true
+          ? null
+          : saved;
+      if (id == null) fontId = fontName = null;
       final imported = data['importedFontId'] ?? id;
       final name = data['importedFontName'] ?? data['fontName'];
       if (imported is String &&
@@ -684,6 +712,8 @@ class Appearance extends ChangeNotifier {
     'lyricScene': lyricScene.name,
     'lyricTone': lyricTone?.name,
     'classicTilt': classicTilt,
+    'classicGlow': classicGlow,
+    'classicMargin': classicMargin,
     'snowBlur': snowBlur,
     'snowflakes': snowflakes,
     'orbitGlow': orbitGlow,
@@ -695,6 +725,7 @@ class Appearance extends ChangeNotifier {
     'appBackgroundMode': appBackgroundMode.name,
     'appBackgroundBlur': appBackgroundBlur,
     'spatialPlaylists': spatialPlaylists,
+    'systemFontDefault': true,
     'fontId': fontId,
     'fontName': fontName,
     'importedFontId': _importedId,

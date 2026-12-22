@@ -8,7 +8,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, ValueListenable, defaultTargetPlatform;
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, listEquals;
 import 'package:flutter/rendering.dart'
     show
         PaintingContext,
@@ -180,14 +180,15 @@ class LyricView extends StatefulWidget {
     this.centered = false,
     this.chromeVisible = true,
     this.classicTilt = false,
-    this.horizontalOffset = 0,
+    this.classicGlow = true,
+    this.classicMirror = false,
   });
   final List<LyricLine> lines;
   final StudioController studio;
   final LyricDensity density;
   final bool textHitOnly, centered, chromeVisible;
   final bool classicTilt;
-  final double horizontalOffset;
+  final bool classicGlow, classicMirror;
   @override
   State<LyricView> createState() => _LyricViewState();
 }
@@ -352,7 +353,56 @@ class _LyricViewState extends State<LyricView> {
       showTranslation: showTranslation,
       onSeek: (index) => widget.studio.seekLyric(widget.lines[index].time!),
       classicTilt: widget.classicTilt,
-      horizontalOffset: widget.horizontalOffset,
+      classicGlow: widget.classicGlow,
+      classicMirror: widget.classicMirror,
+    );
+  }
+}
+
+/// Perspective is normalized to the actual lane, including after rotation
+/// or a margin change. The nearer edge stays inside the measured width.
+class ClassicTiltPlane extends StatelessWidget {
+  const ClassicTiltPlane({
+    super.key,
+    required this.enabled,
+    required this.width,
+    required this.child,
+    this.cover = false,
+    this.mirror = false,
+  });
+
+  final bool enabled, cover, mirror;
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled || width <= 0 || !width.isFinite) return child;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(cover ? 'classic-tilt-cover' : 'classic-tilt-3d'),
+      duration: motionTime(context, 360),
+      curve: cleanEase,
+      tween: Tween(begin: 0, end: 1),
+      child: child,
+      builder: (context, t, child) {
+        final sign = cover != mirror ? -1.0 : 1.0;
+        final angle = (cover ? .36 : .32) * t;
+        final depth = (cover ? .085 : (width * .00017).clamp(.058, .125)) * t;
+        // At x = width / 2 the homogeneous divisor is (1 - depth).
+        // Compensate horizontal magnification before laying out the text.
+        final scale = (1 - depth) / math.cos(angle);
+        final perspective = t == 0
+            ? 0.0
+            : 2 * depth / (width * math.sin(angle) * scale);
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, perspective)
+            ..rotateY(sign * angle)
+            ..scaleByDouble(scale, cover ? 1 - depth * .6 : 1, 1, 1),
+          child: child,
+        );
+      },
     );
   }
 }
@@ -370,7 +420,8 @@ class SyncedLyrics extends StatefulWidget {
     this.playing = false,
     this.showTranslation = true,
     this.classicTilt = false,
-    this.horizontalOffset = 0,
+    this.classicGlow = true,
+    this.classicMirror = false,
   });
   final List<LyricLine> lines;
   final int active;
@@ -379,7 +430,7 @@ class SyncedLyrics extends StatefulWidget {
   final LyricDensity density;
   final bool textHitOnly, centered, playing, showTranslation;
   final bool classicTilt;
-  final double horizontalOffset;
+  final bool classicGlow, classicMirror;
   @override
   State<SyncedLyrics> createState() => _SyncedLyricsState();
 }
@@ -495,10 +546,19 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
     final inactiveTranslationInk = colors.high
         ? colors.muted
         : colors.muted.withValues(alpha: colors.dark ? .72 : .76);
-    final activeHalo = lyricHalo(colors, density.fontSize, active: true);
-    final inactiveHalo = lyricHalo(colors, density.fontSize, active: false);
-    final activeTransHalo = lyricTranslationHalo(colors, active: true);
-    final inactiveTransHalo = lyricTranslationHalo(colors, active: false);
+    final glow = widget.classicGlow;
+    final activeHalo = glow
+        ? lyricHalo(colors, density.fontSize)
+        : const <Shadow>[];
+    final inactiveHalo = glow
+        ? lyricHalo(colors, density.fontSize, active: false)
+        : const <Shadow>[];
+    final activeTransHalo = glow
+        ? lyricTranslationHalo(colors)
+        : const <Shadow>[];
+    final inactiveTransHalo = glow
+        ? lyricTranslationHalo(colors, active: false)
+        : const <Shadow>[];
     final inset = compact ? 2.0 : 10.0, textInset = compact ? 7.0 : 5.0;
     final showCueBar =
         !widget.centered && !compact && !colors.high && !widget.textHitOnly;
@@ -708,32 +768,16 @@ class _SyncedLyricsState extends State<SyncedLyrics> {
             ),
           ),
         );
-        final tiltedScore = widget.classicTilt && !colors.high && !reduced
-            ? TweenAnimationBuilder<double>(
-                key: const ValueKey('classic-tilt-3d'),
-                duration: motionTime(context, 360),
-                curve: cleanEase,
-                tween: Tween(end: 1.0),
-                child: scoreLayer,
-                builder: (_, t, child) => Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, .00082 * t)
-                    ..rotateY(.34 * t)
-                    ..scaleByDouble(.955, 1, 1, 1),
-                  child: child,
-                ),
-              )
-            : scoreLayer;
         final content = Stack(
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: [
             Positioned.fill(
-              child: Transform.translate(
-                key: const ValueKey('lyric-content-offset'),
-                offset: Offset(widget.horizontalOffset, 0),
-                child: tiltedScore,
+              child: ClassicTiltPlane(
+                enabled: widget.classicTilt && !colors.high && !reduced,
+                width: box.maxWidth,
+                mirror: widget.classicMirror,
+                child: scoreLayer,
               ),
             ),
             Positioned(
@@ -900,6 +944,7 @@ class _SyncedLyricRowState extends State<_SyncedLyricRow>
             line: widget.line,
             studio: widget.studio!,
             align: widget.align,
+            glowEnabled: widget.activeHalo.isNotEmpty,
           )
         : Text(
             widget.line.text,
@@ -1015,12 +1060,16 @@ class _SyncedLyricRowState extends State<_SyncedLyricRow>
             colors.accent.withValues(alpha: .42),
           ],
         ),
-        boxShadow: [
-          BoxShadow(
-            color: colors.accent.withValues(alpha: colors.dark ? .55 : .32),
-            blurRadius: 10,
-          ),
-        ],
+        boxShadow: widget.activeHalo.isEmpty
+            ? null
+            : [
+                BoxShadow(
+                  color: colors.accent.withValues(
+                    alpha: colors.dark ? .55 : .32,
+                  ),
+                  blurRadius: 10,
+                ),
+              ],
       ),
     );
 

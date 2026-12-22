@@ -20,7 +20,6 @@ Future<void> openQueuePopover(
   title: '播放队列',
   showTitle: false,
   scrollContent: false,
-  transitionDuration: Duration.zero,
   width: 372,
   maxHeight: 492,
   builder: (context) => _QueuePanel(studio),

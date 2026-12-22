@@ -86,7 +86,7 @@ void main() {
       final stored = File.fromUri(dir.uri.resolve('appearance.json'));
       final original = Appearance(directory: dir);
       addTearDown(original.dispose);
-      expect(original.fontId, BuiltInFont.maiyuan.id);
+      expect(original.fontId, isNull);
       await stored.writeAsString(
         '{"fontId":"SansSC","lyricScene":"classic","classicTilt":true}',
       );

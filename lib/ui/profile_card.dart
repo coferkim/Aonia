@@ -40,15 +40,17 @@ class ProfileCard extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         ground,
-        if (account?.avatar case final String avatar)
-          ColorFiltered(
+        if (account?.avatar case final String avatar) ...[
+          CloudArt(
+            avatar,
             key: const ValueKey('profile-avatar-cover'),
-            colorFilter: ColorFilter.mode(
-              undercoat.withValues(alpha: .64),
-              BlendMode.srcOver,
-            ),
-            child: CloudArt(avatar, pixels: 320, placeholder: ground),
+            pixels: 320,
+            placeholder: ground,
           ),
+          // Paint a stable overlay in banner coordinates. A color-filtered
+          // layer would be re-composited as the viewport clips the image.
+          ColoredBox(color: undercoat.withValues(alpha: .64)),
+        ],
       ],
     );
     return LayoutBuilder(
@@ -101,213 +103,232 @@ class ProfileCard extends StatelessWidget {
                 ),
               );
         final radius = BorderRadius.circular(28);
-        return ClipRRect(
-          borderRadius: radius,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: radius,
-              border: Border.all(
-                color: colors.high ? colors.line : colors.rule,
+        return RepaintBoundary(
+          key: const ValueKey('profile-card-surface'),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: colors.high ? colors.line : colors.rule,
+                ),
               ),
-            ),
-            child: Stack(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: ColoredBox(
+                color: colors.surface,
+                child: Stack(
                   children: [
-                    SizedBox(
-                      key: const ValueKey('profile-banner'),
-                      height: coverHeight,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          FutureBuilder<Uint8List?>(
-                            key: ValueKey(account?.id),
-                            future: deviceCover,
-                            builder: (context, local) {
-                              final bytes = deviceCover == null
-                                  ? null
-                                  : local.data;
-                              final cloud = FutureBuilder<String?>(
-                                future: background,
-                                builder: (context, result) {
-                                  final url = preferredCover([
-                                    result.data,
-                                    account?.cover,
-                                  ]);
-                                  return url == null
-                                      ? fallback
-                                      : CloudArt(
-                                          url,
-                                          key: ValueKey('profile-cover-$url'),
-                                          placeholder: fallback,
-                                          alternatives: [
-                                            preferredCover([account?.cover]),
-                                          ],
-                                          pixels:
-                                              (width *
-                                                      MediaQuery.devicePixelRatioOf(
-                                                        context,
-                                                      ))
-                                                  .ceil()
-                                                  .clamp(420, 2000),
-                                        );
-                                },
-                              );
-                              return softSwap(
-                                context,
-                                expand: true,
-                                child: bytes == null
-                                    ? cloud
-                                    : Image.memory(
-                                        bytes,
-                                        key: ObjectKey(bytes),
-                                        fit: BoxFit.cover,
-                                        excludeFromSemantics: true,
-                                        errorBuilder: (_, _, _) => cloud,
-                                      ),
-                              );
-                            },
-                          ),
-                          if (onEditCover != null)
-                            Positioned(
-                              top: 12,
-                              right: 12,
-                              child: Builder(
-                                builder: (button) => RoundTool(
-                                  key: const ValueKey('edit-profile-cover'),
-                                  label: '本机主页背景',
-                                  icon: CupertinoIcons.photo,
-                                  iconSize: 18,
-                                  color: white,
-                                  fill: const Color(0xe0212226),
-                                  onTap: () => onEditCover!(button),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 12, inset, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              left: avatarSize + 12,
-                            ),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minHeight: avatarSize - overlap - 12,
-                              ),
-                              child: Wrap(
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  Semantics(
-                                    header: true,
-                                    child: Text(
-                                      account?.name ?? '我的音乐主页',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: type(
-                                        24,
-                                        weight: FontWeight.w700,
-                                        color: colors.ink,
-                                      ),
-                                    ),
-                                  ),
-                                  FutureBuilder<Membership?>(
-                                    future: membership,
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          key: const ValueKey('profile-banner'),
+                          height: coverHeight,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              FutureBuilder<Uint8List?>(
+                                key: ValueKey(account?.id),
+                                future: deviceCover,
+                                builder: (context, local) {
+                                  final bytes = deviceCover == null
+                                      ? null
+                                      : local.data;
+                                  final cloud = FutureBuilder<String?>(
+                                    future: background,
                                     builder: (context, result) {
-                                      final member =
-                                          result.data ?? account?.membership;
-                                      return member == null
-                                          ? const SizedBox.shrink()
-                                          : _ProfileBadge(
-                                              label: [
-                                                member.label,
-                                                if (member.tier !=
-                                                        MemberTier.standard &&
-                                                    (member.level ?? 0) > 0)
-                                                  '${member.level}',
-                                              ].join(' '),
-                                              premium:
-                                                  member.tier !=
-                                                  MemberTier.standard,
+                                      final url = preferredCover([
+                                        result.data,
+                                        account?.cover,
+                                      ]);
+                                      return url == null
+                                          ? fallback
+                                          : CloudArt(
+                                              url,
+                                              key: ValueKey(
+                                                'profile-cover-$url',
+                                              ),
+                                              placeholder: fallback,
+                                              alternatives: [
+                                                preferredCover([
+                                                  account?.cover,
+                                                ]),
+                                              ],
+                                              pixels:
+                                                  (width *
+                                                          MediaQuery.devicePixelRatioOf(
+                                                            context,
+                                                          ))
+                                                      .ceil()
+                                                      .clamp(420, 2000),
                                             );
                                     },
-                                  ),
-                                  if (account?.level case final int level)
-                                    _ProfileBadge(label: 'Lv.$level'),
-                                  if (onArtist != null)
-                                    _ArtistEntryPill(onTap: onArtist!),
-                                ],
+                                  );
+                                  return softSwap(
+                                    context,
+                                    expand: true,
+                                    child: bytes == null
+                                        ? cloud
+                                        : Image.memory(
+                                            bytes,
+                                            key: ObjectKey(bytes),
+                                            fit: BoxFit.cover,
+                                            excludeFromSemantics: true,
+                                            errorBuilder: (_, _, _) => cloud,
+                                          ),
+                                  );
+                                },
                               ),
-                            ),
-                          ),
-                          if (account != null && account.signature.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Text(
-                                account.signature,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: type(14, color: colors.muted),
-                              ),
-                            ),
-                          if (stats != null) ...[
-                            const SizedBox(height: 12),
-                            SizedBox(
-                              height: 1,
-                              width: double.infinity,
-                              child: ColoredBox(color: colors.rule),
-                            ),
-                            const SizedBox(height: 6),
-                            if (archive == null)
-                              stats
-                            else if (stackFooter) ...[
-                              stats,
-                              const SizedBox(height: 4),
-                              archive,
-                            ] else
-                              Row(
-                                children: [
-                                  stats,
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Align(
-                                      alignment: Alignment.centerRight,
-                                      child: archive,
+                              if (onEditCover != null)
+                                Positioned(
+                                  top: 12,
+                                  right: 12,
+                                  child: Builder(
+                                    builder: (button) => RoundTool(
+                                      key: const ValueKey('edit-profile-cover'),
+                                      label: '本机主页背景',
+                                      icon: CupertinoIcons.photo,
+                                      iconSize: 18,
+                                      color: white,
+                                      fill: const Color(0xe0212226),
+                                      onTap: () => onEditCover!(button),
                                     ),
                                   ),
-                                ],
+                                ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 12, inset, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  left: avatarSize + 12,
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: avatarSize - overlap - 12,
+                                  ),
+                                  child: Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      Semantics(
+                                        header: true,
+                                        child: Text(
+                                          account?.name ?? '我的音乐主页',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type(
+                                            24,
+                                            weight: FontWeight.w700,
+                                            color: colors.ink,
+                                          ),
+                                        ),
+                                      ),
+                                      FutureBuilder<Membership?>(
+                                        future: membership,
+                                        builder: (context, result) {
+                                          final member =
+                                              result.data ??
+                                              account?.membership;
+                                          return member == null
+                                              ? const SizedBox.shrink()
+                                              : _ProfileBadge(
+                                                  label: [
+                                                    member.label,
+                                                    if (member.tier !=
+                                                            MemberTier
+                                                                .standard &&
+                                                        (member.level ?? 0) > 0)
+                                                      '${member.level}',
+                                                  ].join(' '),
+                                                  premium:
+                                                      member.tier !=
+                                                      MemberTier.standard,
+                                                );
+                                        },
+                                      ),
+                                      if (account?.level case final int level)
+                                        _ProfileBadge(label: 'Lv.$level'),
+                                      if (onArtist != null)
+                                        _ArtistEntryPill(onTap: onArtist!),
+                                    ],
+                                  ),
+                                ),
                               ),
-                          ] else if (onLogin != null || onArchive != null) ...[
-                            const SizedBox(height: 12),
-                            ActionPill(
-                              '扫码登录',
-                              primary: true,
-                              onTap: onLogin ?? onArchive,
-                              icon: CupertinoIcons.qrcode_viewfinder,
-                            ),
-                          ],
-                        ],
+                              if (account != null &&
+                                  account.signature.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Text(
+                                    account.signature,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type(14, color: colors.muted),
+                                  ),
+                                ),
+                              if (stats != null) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  height: 1,
+                                  width: double.infinity,
+                                  child: ColoredBox(color: colors.rule),
+                                ),
+                                const SizedBox(height: 6),
+                                if (archive == null)
+                                  stats
+                                else if (stackFooter) ...[
+                                  stats,
+                                  const SizedBox(height: 4),
+                                  archive,
+                                ] else
+                                  Row(
+                                    children: [
+                                      stats,
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Align(
+                                          alignment: Alignment.centerRight,
+                                          child: archive,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                              ] else if (onLogin != null ||
+                                  onArchive != null) ...[
+                                const SizedBox(height: 12),
+                                ActionPill(
+                                  '扫码登录',
+                                  primary: true,
+                                  onTap: onLogin ?? onArchive,
+                                  icon: CupertinoIcons.qrcode_viewfinder,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    Positioned(
+                      top: coverHeight - overlap,
+                      left: inset,
+                      child: RepaintBoundary(
+                        child: _ProfileAvatar(
+                          account,
+                          pendant,
+                          size: avatarSize,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                Positioned(
-                  top: coverHeight - overlap,
-                  left: inset,
-                  child: RepaintBoundary(
-                    child: _ProfileAvatar(account, pendant, size: avatarSize),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         );

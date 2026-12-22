@@ -17,6 +17,43 @@ import 'widget_test.dart' show launch, keyed, tapKey;
 
 void main() {
   testWidgets(
+    'queue, volume and more open and close progressively from the player',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await launch(tester, TestStudio(), size: const Size(1180, 780));
+      await tapKey(tester, 'track-cloud:101');
+      final panel = keyed('glass-popover-card');
+      for (final id in ['mini-queue', 'mini-volume', 'mini-more']) {
+        await tester.tap(keyed(id));
+        await tester.pump();
+        final initial = tester.getRect(panel).width;
+        await tester.pump(const Duration(milliseconds: 45));
+        final during = tester.getRect(panel).width;
+        expect(during, greaterThan(initial), reason: id);
+        await tester.pumpAndSettle();
+        final settled = tester.getRect(panel).width;
+        expect(settled, greaterThan(during), reason: id);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 45));
+        expect(tester.getRect(panel).width, lessThan(settled), reason: id);
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+      }
+      await tester.tap(keyed('mini-fullscreen'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      final entrance = keyed('fullscreen-entrance');
+      double scale() => tester.widget<ScaleTransition>(entrance).scale.value;
+      expect(scale(), inExclusiveRange(.965, 1));
+      await tester.pumpAndSettle();
+      expect(scale(), 1);
+      await tapKey(tester, 'exit-fullscreen');
+    },
+  );
+
+  testWidgets(
     'Windows card stays inside canvas, resizes from its fixed right edge and idles only after exit',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;

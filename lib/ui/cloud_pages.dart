@@ -1,11 +1,12 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, PointerDeviceKind, TileMode, lerpDouble;
+import 'dart:ui' show PointerDeviceKind, lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../features/social.dart';
 import '../studio/controller.dart';
 import '../studio/track.dart';
+import 'album_backdrop.dart';
 import 'design.dart';
 import 'cover_shelf.dart';
 import 'playlist_flight.dart';

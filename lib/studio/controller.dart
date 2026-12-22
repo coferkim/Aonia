@@ -699,13 +699,13 @@ class StudioController extends ChangeNotifier {
   bool get supportsPlaybackRate => backend.output is PlaybackRateOutput;
 
   int fxPreset = 0;
-  double fxIntensity = 1;
+  // Older sessions may contain a lower intensity. Always apply the strong preset.
+  double get fxIntensity => 1.0;
   bool get supportsAudioFx => backend.output is AudioFxOutput;
-  void setAudioFx(int preset, double intensity) {
+  void setAudioFx(int preset) {
     if (!supportsAudioFx) return;
     fxPreset = preset;
-    fxIntensity = intensity;
-    (backend.output as AudioFxOutput).setAudioFx(preset, intensity);
+    (backend.output as AudioFxOutput).setAudioFx(preset, fxIntensity);
     _changed();
     unawaited(flush());
   }
@@ -1180,7 +1180,6 @@ class StudioController extends ChangeNotifier {
       mode = state.mode;
       privateFm = state.fm;
       fxPreset = state.fx;
-      fxIntensity = state.fxIntensity;
       lyricTranslation = state.lyricTranslation;
       _lyricOffsets.addAll(state.lyricOffsets);
       _downloadDirectory = state.downloadDirectory;

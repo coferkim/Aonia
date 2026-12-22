@@ -17,38 +17,55 @@ void main() {
     return directory;
   }
 
+  test('packaged families are present, licensed and restored without importing', () async {
+    final folder = await scratch();
+    final manifest =
+        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+    for (final font in BuiltInFont.values) {
+      final entry = manifest.singleWhere(
+        (entry) => entry['family'] == font.family,
+      );
+      final asset = entry['fonts'].single['asset'] as String;
+      final bytes = await rootBundle.load(asset);
+      expect(bytes.getUint32(0), 0x00010000);
+      final license = await rootBundle.loadString(
+        'assets/fonts/OFL-${font == BuiltInFont.maiyuan ? 'Maiyuan' : 'Serif'}.txt',
+      );
+      expect(license, contains('SIL OPEN FONT LICENSE'));
+      final before = Appearance(directory: folder)..selectFont(font);
+      await before.settled;
+      before.dispose();
+      final after = Appearance(directory: folder);
+      await after.restore();
+      expect(after.fontId, font.id);
+      expect(after.fontName, font.label);
+      expect(after.fontFamily, font.family);
+      expect(await Appearance.loadFont(font.id), font.family);
+      expect(
+        await Directory.fromUri(folder.uri.resolve('fonts/')).exists(),
+        isFalse,
+      );
+      after.dispose();
+    }
+  });
+
   test(
-    'packaged families are present, licensed and restored without importing',
+    'system default replaces auto-saved Maiyuan once and honors later choices',
     () async {
       final folder = await scratch();
-      final manifest =
-          jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-      for (final font in BuiltInFont.values) {
-        final entry = manifest.singleWhere(
-          (entry) => entry['family'] == font.family,
-        );
-        final asset = entry['fonts'].single['asset'] as String;
-        final bytes = await rootBundle.load(asset);
-        expect(bytes.getUint32(0), 0x00010000);
-        final license = await rootBundle.loadString(
-          'assets/fonts/OFL-${font == BuiltInFont.maiyuan ? 'Maiyuan' : 'Serif'}.txt',
-        );
-        expect(license, contains('SIL OPEN FONT LICENSE'));
-        final before = Appearance(directory: folder)..selectFont(font);
-        await before.settled;
-        before.dispose();
-        final after = Appearance(directory: folder);
-        await after.restore();
-        expect(after.fontId, font.id);
-        expect(after.fontName, font.label);
-        expect(after.fontFamily, font.family);
-        expect(await Appearance.loadFont(font.id), font.family);
-        expect(
-          await Directory.fromUri(folder.uri.resolve('fonts/')).exists(),
-          isFalse,
-        );
-        after.dispose();
-      }
+      final store = File.fromUri(folder.uri.resolve('appearance.json'));
+      final look = Appearance(directory: folder);
+      addTearDown(look.dispose);
+      expect(look.fontFamily, isNull);
+      await store.writeAsString(jsonEncode({'fontId': 'Maiyuan'}));
+      await look.restore();
+      expect(look.fontFamily, isNull);
+      look.selectFont(BuiltInFont.maiyuan);
+      await look.settled;
+      final restored = Appearance(directory: folder);
+      addTearDown(restored.dispose);
+      await restored.restore();
+      expect(restored.fontFamily, BuiltInFont.maiyuan.family);
     },
   );
 

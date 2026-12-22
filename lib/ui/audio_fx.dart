@@ -4,7 +4,7 @@ import '../studio/audio_fx.dart';
 import '../studio/controller.dart';
 import 'glass_popover.dart';
 
-/// 两步选择：先选音效预设，再选强度（原声无需强度）。
+/// 选中后立即应用，所有音效统一使用强档。
 Future<void> pickAudioFx(
   BuildContext context,
   StudioController studio,
@@ -28,26 +28,5 @@ Future<void> pickAudioFx(
     ),
   );
   if (preset == null || !context.mounted) return;
-  if (preset == 0) {
-    studio.setAudioFx(0, studio.fxIntensity);
-    return;
-  }
-  final intensity = await glassPopover<double>(
-    context,
-    anchor,
-    title: '音效强度',
-    width: 200,
-    builder: (context) => Column(
-      children: [
-        for (final level in audioFxIntensities)
-          MenuLine(
-            level.label,
-            CupertinoIcons.slider_horizontal_3,
-            () => Navigator.pop(context, level.value),
-            selected: studio.fxIntensity == level.value,
-          ),
-      ],
-    ),
-  );
-  studio.setAudioFx(preset, intensity ?? studio.fxIntensity);
+  studio.setAudioFx(preset);
 }

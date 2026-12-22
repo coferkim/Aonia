@@ -160,13 +160,14 @@ void main() {
     Size size = const Size(1120, 720),
     StudioTrack? track,
     TargetPlatform platform = TargetPlatform.windows,
+    Appearance? appearance,
   }) async {
     debugDefaultTargetPlatformOverride = platform;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
-    final look = Appearance()..lyricScene = scene;
+    final look = (appearance ?? Appearance())..lyricScene = scene;
     addTearDown(look.dispose);
     final backend = TestStudio()..readLyrics = (_) async => lrc;
     final studio = StudioController(backend);
@@ -298,6 +299,10 @@ void main() {
 
       // The whole column lives on a tilted perspective plane.
       final matrix = planeMatrix(tester).storage;
+      final frozen = matrix.toList();
+      backend.output.positions.add(const Duration(milliseconds: 5390));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(planeMatrix(tester).storage, orderedEquals(frozen));
       // The tilt folds the lens strength into the projected (3,2) entry.
       expect(matrix[11], closeTo((1.32 / 720) * math.cos(.6), 5e-4));
       expect(matrix[5], closeTo(math.cos(.6), .03));
@@ -345,6 +350,116 @@ void main() {
     expect(tester.getCenter(slot(2)).dy, closeTo(middle, .6));
     await tester.pumpWidget(const SizedBox());
   });
+
+  test(
+    'classic glow and margin survive restart independently of orbit',
+    () async {
+      final root = await Directory.systemTemp.createTemp('aonia-insets-');
+      addTearDown(() => root.delete(recursive: true));
+      final look = Appearance(directory: root);
+      addTearDown(look.dispose);
+      expect(look.classicGlow, isTrue);
+      expect(look.classicMargin, 0);
+      look.setClassicMargin(64, persist: false);
+      look.setClassicMargin(64);
+      look.setClassicGlow(false);
+      look.setClassicTilt(true);
+      await look.settled;
+      final next = Appearance(directory: root);
+      addTearDown(next.dispose);
+      await next.restore();
+      expect(next.classicMargin, 64);
+      expect(next.classicGlow, isFalse);
+      expect(next.orbitGlow, isTrue);
+      expect(next.classicTilt, isTrue);
+    },
+  );
+
+  for (final size in const [
+    Size(320, 650),
+    Size(568, 320),
+    Size(844, 390),
+    Size(1280, 800),
+  ]) {
+    testWidgets(
+      'classic 3D keeps the whole line inside the right margin at $size',
+      (tester) async {
+        final look = Appearance()
+          ..classicTilt = true
+          ..classicMargin = 38
+          ..classicGlow = false;
+        final studio = await openScene(
+          tester,
+          scene: LyricScene.classic,
+          size: size,
+          appearance: look,
+          platform: TargetPlatform.android,
+          lrc: _longLrc,
+          position: const Duration(milliseconds: 500),
+        );
+        addTearDown(studio.dispose);
+        final lane = tester.getRect(
+          find.byKey(const ValueKey('classic-lyric-lane')),
+        );
+        final title = find.text(_longLine);
+        expect(title, findsOneWidget);
+        final actual = projectedBounds(tester, title);
+        expect(actual.right, lessThanOrEqualTo(lane.right - 38 + .5));
+        expect(actual.left, greaterThanOrEqualTo(lane.left - .5));
+        final style = DefaultTextStyle.of(tester.element(title)).style;
+        expect(style.shadows, isEmpty);
+        final sleeve = find.byKey(const ValueKey('classic-tilt-cover'));
+        expect(sleeve, findsOneWidget);
+        final cover = tester.widget<Transform>(
+          find.descendant(of: sleeve, matching: find.byType(Transform)).first,
+        );
+        final lyrics = tester.widget<Transform>(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('classic-tilt-3d')),
+                matching: find.byType(Transform),
+              )
+              .first,
+        );
+        // Left cover recedes towards the right. Lyrics recede towards the left.
+        expect(cover.transform.entry(3, 0), greaterThan(0));
+        expect(lyrics.transform.entry(3, 0), lessThan(0));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets(
+    'the glow toggle invalidates a paused word sweep without changing its color',
+    (tester) async {
+      final look = Appearance();
+      final studio = await openScene(
+        tester,
+        scene: LyricScene.classic,
+        appearance: look,
+        lrc: _wordTimedLrc,
+        position: const Duration(milliseconds: 1000),
+      );
+      addTearDown(studio.dispose);
+      dynamic sweep() => tester
+          .widget<CustomPaint>(
+            find.byKey(const ValueKey('karaoke-sweep-paint')),
+          )
+          .painter;
+      await studio.backend.output.pause();
+      await tester.pumpAndSettle();
+      final dynamic old = sweep();
+      expect(old.litShadows, isNotEmpty);
+      look.setClassicGlow(false);
+      await tester.pumpAndSettle();
+      final dynamic current = sweep();
+      expect(current.litShadows, isEmpty);
+      expect(current.litColor, old.litColor);
+      expect(current.shouldRepaint(old), isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets(
     '逐行 exposes optional 3D倾斜 toggle (off by default) without replacing SyncedLyrics',
@@ -397,6 +512,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(look.classicTilt, isTrue);
+      await tester.tap(find.byKey(const ValueKey('classic-glow')));
+      await tester.pumpAndSettle();
+      expect(look.classicGlow, isFalse);
+      await tester.tap(find.byKey(const ValueKey('classic-margin')));
+      await tester.pumpAndSettle();
+      final slider = find.byKey(const ValueKey('classic-margin-slider'));
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      expect(look.classicMargin, 60);
+      await tester.drag(slider, const Offset(45, 0));
+      await tester.pumpAndSettle();
+      expect(look.classicMargin, greaterThan(60));
+      await tester.tap(find.byKey(const ValueKey('classic-margin-reset')));
+      await tester.pumpAndSettle();
+      expect(look.classicMargin, 0);
       expect(find.byKey(const ValueKey('classic-tilt-3d')), findsOneWidget);
       expect(find.byKey(const ValueKey('classic-tilt-cover')), findsOneWidget);
       expect(

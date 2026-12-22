@@ -27,8 +27,7 @@ enum _DepthPose {
 /// The column of lyric lines lies on a perspective-tilted plane: upcoming
 /// lines sit near the lens (large, soft, dim), glide upward into focus while
 /// they are sung, then recede toward the far edge while shrinking, blurring
-/// and fading away. A very slow sway of the plane and a soft accent pool
-/// beneath the focused line keep the type feeling suspended in space. The
+/// and fading away. The paper plane stays still between line changes. The
 /// leaning scenes split the stage into two flanks that meet at the centre
 /// fold and each turn a wide angle about it (outer edge close and large,
 /// centre edge deep and soft), with the lyrics on one flank and the sleeve /
@@ -138,17 +137,6 @@ class _DepthLyricsState extends State<_DepthLyrics>
     super.dispose();
   }
 
-  /// Slow, playback-timed hover of the lyric plane. Derived from the lyric
-  /// clock so it freezes with the song instead of running its own loop.
-  (double, double) _sway(bool calm) {
-    if (calm) return (0, 0);
-    final t = widget.studio.lyricTimeline.value.position.inMilliseconds / 1000;
-    return (
-      math.sin(t * .62) * .034,
-      math.sin(t * .43 + 1.15) * .011,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
@@ -159,8 +147,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
     final translation = widget.showTranslation && !widget.intro
         ? line.translation
         : null;
-    final hasTranslation =
-        translation != null && translation.trim().isNotEmpty;
+    final hasTranslation = translation != null && translation.trim().isNotEmpty;
     final mobile =
         defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS;
@@ -207,9 +194,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
             : _window;
         final highest = window;
         final lowest = window;
-        final poolShift = tilted
-            ? (pose.yaw > 0 ? lw * .06 : -lw * .06)
-            : 0.0;
+        final poolShift = tilted ? (pose.yaw > 0 ? lw * .06 : -lw * .06) : 0.0;
         final captionSize = (lw * (tilted ? .032 : .018)).clamp(14.0, 23.0);
         // Book pages keep a wider margin on the fold flank so the type never
         // runs into the centre where the flank turns away and fades.
@@ -237,8 +222,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
           final reach = d < 0 ? highest : lowest;
           final falloff = ((ad - .38) / (reach - .38)).clamp(0.0, 1.0);
           final rim = ((reach - ad) / .85).clamp(0.0, 1.0);
-          final alpha =
-              (1 - .87 * math.pow(falloff, 1.3).toDouble()) * rim;
+          final alpha = (1 - .87 * math.pow(falloff, 1.3).toDouble()) * rim;
 
           TextStyle style;
           Widget text;
@@ -256,12 +240,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
                       blurRadius: 34,
                     ),
                   ]
-                : [
-                    Shadow(
-                      color: white.withValues(alpha: .72),
-                      blurRadius: 12,
-                    ),
-                  ];
+                : [Shadow(color: white.withValues(alpha: .72), blurRadius: 12)];
             style = type(
               base,
               weight: FontWeight.w700,
@@ -388,9 +367,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
           );
           return Stack(
             clipBehavior: Clip.none,
-            children: [
-              for (var i = first; i <= last; i++) slot(i, scroll),
-            ],
+            children: [for (var i = first; i <= last; i++) slot(i, scroll)],
           );
         }
 
@@ -415,20 +392,12 @@ class _DepthLyricsState extends State<_DepthLyrics>
 
         // ── 纸面歌词: one full-stage tilted sheet ─────────────────────────
         if (!tilted) {
-          Widget plane = AnimatedBuilder(
-            animation: widget.studio.lyricTimeline,
-            builder: (context, child) {
-              final (yaw, roll) = _sway(calm);
-              return Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..setEntry(3, 2, persp)
-                  ..rotateZ(roll)
-                  ..rotateY(pose.yaw + yaw)
-                  ..rotateX(pose.tilt),
-                child: child,
-              );
-            },
+          final plane = Transform(
+            key: const ValueKey('paper-plane'),
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, persp)
+              ..rotateX(pose.tilt),
             child: AnimatedBuilder(
               animation: _glide,
               builder: (context, _) => slots(),
@@ -557,11 +526,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
             final veil = LinearGradient(
               begin: farLeft ? Alignment.centerLeft : Alignment.centerRight,
               end: farLeft ? Alignment.centerRight : Alignment.centerLeft,
-              colors: [
-                white.withValues(alpha: .42),
-                white,
-                white,
-              ],
+              colors: [white.withValues(alpha: .42), white, white],
               stops: const [0, .24, 1],
             );
             surface = ShaderMask(
@@ -593,11 +558,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
               top: 0,
               width: lw,
               height: h,
-              child: flank(
-                leftSide: true,
-                veiled: false,
-                child: infoSurface(),
-              ),
+              child: flank(leftSide: true, veiled: false, child: infoSurface()),
             ),
             Positioned(
               left: lw,
@@ -613,10 +574,7 @@ class _DepthLyricsState extends State<_DepthLyrics>
             if (hasTranslation)
               AnimatedPositioned(
                 key: const ValueKey('depth-translation'),
-                duration: motionTime(
-                  context,
-                  widget.chromeVisible ? 260 : 480,
-                ),
+                duration: motionTime(context, widget.chromeVisible ? 260 : 480),
                 curve: Curves.easeInOutCubic,
                 left: lw + leftPad,
                 right: rightPad,
@@ -741,22 +699,23 @@ class _DepthNowPlaying extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: type(
-                      titleSize,
-                      weight: FontWeight.w700,
-                      color: ink,
-                      height: 1.18,
-                    ).copyWith(
-                      letterSpacing: titleSize * .01,
-                      shadows: colors.high || !dark
-                          ? null
-                          : [
-                              Shadow(
-                                color: shade.withValues(alpha: .55),
-                                blurRadius: 18,
-                              ),
-                            ],
-                    ),
+                    style:
+                        type(
+                          titleSize,
+                          weight: FontWeight.w700,
+                          color: ink,
+                          height: 1.18,
+                        ).copyWith(
+                          letterSpacing: titleSize * .01,
+                          shadows: colors.high || !dark
+                              ? null
+                              : [
+                                  Shadow(
+                                    color: shade.withValues(alpha: .55),
+                                    blurRadius: 18,
+                                  ),
+                                ],
+                        ),
                   ),
                   SizedBox(height: (titleSize * .34).clamp(4.0, 10.0)),
                   Text(

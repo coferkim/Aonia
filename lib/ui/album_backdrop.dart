@@ -10,7 +10,7 @@ import '../studio/track.dart';
 import 'design.dart';
 import 'player_ambience.dart';
 
-class AlbumBackdrop extends StatefulWidget {
+class AlbumBackdrop extends StatelessWidget {
   const AlbumBackdrop({
     super.key,
     required this.art,
@@ -27,10 +27,183 @@ class AlbumBackdrop extends StatefulWidget {
   final Widget? artwork;
 
   @override
-  State<AlbumBackdrop> createState() => _AlbumBackdropState();
+  Widget build(BuildContext context) =>
+      AlbumPalette(art: art, path: path, builder: _paintBackdrop);
+
+  Widget _paintBackdrop(BuildContext context, (Color, Color)? light) {
+    final colors = palette(context);
+    if (colors.high) {
+      return ColoredBox(color: panel ? clear : colors.paper);
+    }
+    final first = light?.$1 ?? colors.accent;
+    final second = light?.$2 ?? const Color(0xff8c9ca2);
+    final dark = colors.dark;
+    final base = focus && dark
+        ? (colors.antiGhosting
+              ? const Color(0xff1c202c)
+              : defaultTargetPlatform == TargetPlatform.android
+              ? const Color(0xff151926)
+              : const Color(0xff0c1022))
+        : colors.paper;
+    final primary = focus ? Color.lerp(first, colors.accent, .52)! : first;
+    final secondary = focus ? Color.lerp(second, colors.accent, .31)! : second;
+    final strength = focus ? (dark ? .53 : .26) : (dark ? .33 : .24);
+    final motion = motionTime(context, 490);
+    final hasArtwork = illustrated && artwork != null;
+    final stack = Stack(
+      fit: StackFit.expand,
+      children: [
+        if (hasArtwork)
+          ColoredBox(color: base)
+        else ...[
+          AnimatedContainer(
+            duration: motion,
+            curve: stateEase,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(
+                    base,
+                    primary,
+                    strength * .58,
+                  )!.withValues(alpha: panel ? .72 : 1),
+                  Color.lerp(
+                    base,
+                    secondary,
+                    strength * .13,
+                  )!.withValues(alpha: panel ? .22 : 1),
+                  Color.lerp(
+                    base,
+                    primary,
+                    strength * .32,
+                  )!.withValues(alpha: panel ? .55 : 1),
+                ],
+                stops: const [0, .56, 1],
+              ),
+            ),
+          ),
+          for (final (shade, origin) in [
+            (primary, const Alignment(-.85, -.75)),
+            (secondary, const Alignment(.76, .80)),
+          ])
+            AnimatedContainer(
+              duration: motion,
+              curve: stateEase,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: origin,
+                  radius: focus ? .93 : .75,
+                  colors: [
+                    shade.withValues(alpha: strength * (panel ? .48 : .72)),
+                    shade.withValues(alpha: 0),
+                  ],
+                ),
+              ),
+            ),
+        ],
+        if (hasArtwork) ...[
+          AmbientMotion(
+            enabled: true,
+            period: const Duration(seconds: 24),
+            builder: (context, phase) => ClipRect(
+              child: AnimatedBuilder(
+                animation: phase,
+                child: RepaintBoundary(child: artwork!),
+                builder: (context, child) {
+                  if (quiet(context) || colors.antiGhosting) return child!;
+                  final t = phase.value * 2 * math.pi;
+                  return FractionalTranslation(
+                    key: const ValueKey('dynamic-backdrop-motion'),
+                    translation: Offset(
+                      .012 * math.sin(t) + .004 * math.sin(3 * t),
+                      .011 * math.cos(2 * t + .8) + .005 * math.sin(t),
+                    ),
+                    child: Transform.scale(
+                      scale: 1.046 + .006 * math.sin(2 * t),
+                      child: child,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.lerp(
+                    colors.paper,
+                    colors.accent,
+                    dark ? .06 : .04,
+                  )!.withValues(alpha: dark ? .51 : .60),
+                  colors.paper.withValues(alpha: dark ? .72 : .78),
+                  Color.lerp(
+                    colors.paper,
+                    colors.accent,
+                    .10,
+                  )!.withValues(alpha: dark ? .80 : .65),
+                ],
+              ),
+            ),
+          ),
+        ] else if (focus) ...[
+          if (dark)
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0, -.08),
+                  radius: .77,
+                  colors: [Color(0x800a1022), Color(0x000a1022)],
+                ),
+              ),
+            ),
+          AmbientMotion(
+            enabled: playing,
+            period: const Duration(seconds: 29),
+            builder: (context, phase) => ClipRect(
+              child: AnimatedBuilder(
+                animation: phase,
+                child: const RepaintBoundary(
+                  child: CustomPaint(painter: _Harmonics()),
+                ),
+                builder: (context, child) {
+                  final t = phase.value * math.pi * 2;
+                  return FractionalTranslation(
+                    translation: Offset(.027 * math.sin(t), .032 * math.cos(t)),
+                    child: Transform.scale(scale: 1.10, child: child),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+    // Avoid wrapping animating AmbientMotion layers in an outer RepaintBoundary,
+    // which would force Skia to flatten the entire 1080p backdrop into an
+    // offscreen FBO on every vsync tick.
+    return IgnorePointer(
+      child: hasArtwork || focus ? stack : RepaintBoundary(child: stack),
+    );
+  }
 }
 
-class _AlbumBackdropState extends State<AlbumBackdrop> {
+/// Resolve both sides of the cover once per artwork change, independently
+/// of hover, scrolling, or any movement of the resulting gradient.
+class AlbumPalette extends StatefulWidget {
+  const AlbumPalette({super.key, this.art, this.path, required this.builder});
+  final String? art, path;
+  final Widget Function(BuildContext, (Color, Color)?) builder;
+
+  @override
+  State<AlbumPalette> createState() => _AlbumPaletteState();
+}
+
+class _AlbumPaletteState extends State<AlbumPalette> {
   ImageStream? stream;
   ImageStreamListener? listener;
   (Color, Color)? light;
@@ -125,7 +298,7 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
   }
 
   @override
-  void didUpdateWidget(AlbumBackdrop oldWidget) {
+  void didUpdateWidget(AlbumPalette oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.art != widget.art || oldWidget.path != widget.path) resolve();
   }
@@ -137,171 +310,7 @@ class _AlbumBackdropState extends State<AlbumBackdrop> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = palette(context);
-    if (colors.high) {
-      return ColoredBox(color: widget.panel ? clear : colors.paper);
-    }
-    final first = light?.$1 ?? colors.accent;
-    final second = light?.$2 ?? const Color(0xff8c9ca2);
-    final dark = colors.dark;
-    final focus = widget.focus;
-    final panel = widget.panel;
-    final base = focus && dark
-        ? (colors.antiGhosting
-              ? const Color(0xff1c202c)
-              : defaultTargetPlatform == TargetPlatform.android
-              ? const Color(0xff151926)
-              : const Color(0xff0c1022))
-        : colors.paper;
-    final primary = focus ? Color.lerp(first, colors.accent, .52)! : first;
-    final secondary = focus ? Color.lerp(second, colors.accent, .31)! : second;
-    final strength = focus ? (dark ? .53 : .26) : (dark ? .33 : .24);
-    final motion = motionTime(context, 490);
-    final hasArtwork = widget.illustrated && widget.artwork != null;
-    final stack = Stack(
-      fit: StackFit.expand,
-      children: [
-        if (hasArtwork)
-          ColoredBox(color: base)
-        else ...[
-          AnimatedContainer(
-            duration: motion,
-            curve: stateEase,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.lerp(
-                    base,
-                    primary,
-                    strength * .58,
-                  )!.withValues(alpha: panel ? .72 : 1),
-                  Color.lerp(
-                    base,
-                    secondary,
-                    strength * .13,
-                  )!.withValues(alpha: panel ? .22 : 1),
-                  Color.lerp(
-                    base,
-                    primary,
-                    strength * .32,
-                  )!.withValues(alpha: panel ? .55 : 1),
-                ],
-                stops: const [0, .56, 1],
-              ),
-            ),
-          ),
-          for (final (shade, origin) in [
-            (primary, const Alignment(-.85, -.75)),
-            (secondary, const Alignment(.76, .80)),
-          ])
-            AnimatedContainer(
-              duration: motion,
-              curve: stateEase,
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: origin,
-                  radius: focus ? .93 : .75,
-                  colors: [
-                    shade.withValues(alpha: strength * (panel ? .48 : .72)),
-                    shade.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-        ],
-        if (hasArtwork) ...[
-          AmbientMotion(
-            enabled: true,
-            period: const Duration(seconds: 24),
-            builder: (context, phase) => ClipRect(
-              child: AnimatedBuilder(
-                animation: phase,
-                child: RepaintBoundary(child: widget.artwork!),
-                builder: (context, child) {
-                  if (quiet(context) || colors.antiGhosting) return child!;
-                  final t = phase.value * 2 * math.pi;
-                  return FractionalTranslation(
-                    key: const ValueKey('dynamic-backdrop-motion'),
-                    translation: Offset(
-                      .012 * math.sin(t) + .004 * math.sin(3 * t),
-                      .011 * math.cos(2 * t + .8) + .005 * math.sin(t),
-                    ),
-                    child: Transform.scale(
-                      scale: 1.046 + .006 * math.sin(2 * t),
-                      child: child,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.lerp(
-                    colors.paper,
-                    colors.accent,
-                    dark ? .06 : .04,
-                  )!.withValues(alpha: dark ? .51 : .60),
-                  colors.paper.withValues(alpha: dark ? .72 : .78),
-                  Color.lerp(
-                    colors.paper,
-                    colors.accent,
-                    .10,
-                  )!.withValues(alpha: dark ? .80 : .65),
-                ],
-              ),
-            ),
-          ),
-        ] else if (focus) ...[
-          if (dark)
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(0, -.08),
-                  radius: .77,
-                  colors: [Color(0x800a1022), Color(0x000a1022)],
-                ),
-              ),
-            ),
-          AmbientMotion(
-            enabled: widget.playing,
-            period: const Duration(seconds: 29),
-            builder: (context, phase) => ClipRect(
-              child: AnimatedBuilder(
-                animation: phase,
-                child: const RepaintBoundary(
-                  child: CustomPaint(painter: _Harmonics()),
-                ),
-                builder: (context, child) {
-                  final t = phase.value * math.pi * 2;
-                  return FractionalTranslation(
-                    translation: Offset(
-                      .027 * math.sin(t),
-                      .032 * math.cos(t),
-                    ),
-                    child: Transform.scale(scale: 1.10, child: child),
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-    // Avoid wrapping animating AmbientMotion layers in an outer RepaintBoundary,
-    // which would force Skia to flatten the entire 1080p backdrop into an
-    // offscreen FBO on every vsync tick.
-    return IgnorePointer(
-      child: hasArtwork || focus ? stack : RepaintBoundary(child: stack),
-    );
-  }
+  Widget build(BuildContext context) => widget.builder(context, light);
 }
 
 /// The linework is rasterized once. Only its compositor transform changes.

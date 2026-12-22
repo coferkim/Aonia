@@ -198,7 +198,7 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
             child: ValueListenableBuilder<Matrix4>(
               valueListenable: _pose,
               // Project a single composited layer, including the shadow and
-              // clipping mask. The backdrop blur runs in its local coordinates.
+              // clipping mask. The gradient stays in local card coordinates.
               builder: (_, matrix, child) => Transform(
                 alignment: Alignment.center,
                 transformHitTests: false,
@@ -240,7 +240,7 @@ class _PersonalMixCardState extends State<_PersonalMixCard>
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  _MixBackdrop(track: lead, studio: studio),
+                                  _MixBackdrop(track: lead),
                                   _MixSleeves(
                                     entries,
                                     studio: studio,
@@ -439,74 +439,43 @@ class _MixPlayButton extends StatelessWidget {
 }
 
 class _MixBackdrop extends StatelessWidget {
-  const _MixBackdrop({required this.track, required this.studio});
+  const _MixBackdrop({required this.track});
+
   final StudioTrack? track;
-  final StudioController studio;
 
   @override
   Widget build(BuildContext context) {
     final colors = palette(context);
-    final first = track;
     if (colors.high) return const ColoredBox(color: Color(0xff111217));
+    // An opaque, single-pass gradient keeps the two ends the same colour
+    // throughout the transform. No blurred image layer or translucent mask
+    // is sampled outside the rounded card as it moves.
     return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          DecoratedBox(
+      child: AlbumPalette(
+        art: track?.art,
+        builder: (context, light) {
+          final left = light?.$1 ?? colors.accent;
+          final right = light?.$2 ?? const Color(0xff91aabe);
+          const ink = Color(0xff0b1020);
+          return AnimatedContainer(
+            key: const ValueKey('mix-gradient'),
+            duration: motionTime(context, 270),
+            curve: cleanEase,
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.bottomLeft,
-                end: Alignment.topRight,
+                begin: const Alignment(-1, .6),
+                end: const Alignment(1, -.6),
                 colors: [
-                  const Color(0xff202439),
-                  Color.lerp(const Color(0xff5a6e89), colors.accent, .32)!,
-                  const Color(0xff91aabe),
+                  Color.lerp(ink, left, .32)!,
+                  Color.lerp(ink, left, .46)!,
+                  Color.lerp(left, right, .76)!,
+                  Color.lerp(right, white, .19)!,
                 ],
+                stops: const [0, .42, .77, 1],
               ),
             ),
-          ),
-          // Filter the small cached cover before scaling it to the card.
-          if (first != null && (first.art != null || first.hasLocalCover))
-            softSwap(
-              context,
-              expand: true,
-              millis: 270,
-              child: FittedBox(
-                key: ValueKey((first.id, first.art)),
-                fit: BoxFit.cover,
-                clipBehavior: Clip.hardEdge,
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(
-                    sigmaX: 7,
-                    sigmaY: 7,
-                    tileMode: TileMode.clamp,
-                  ),
-                  child: RecordArt(
-                    first,
-                    backend: studio.backend,
-                    online: true,
-                    size: 128,
-                    radius: 0,
-                  ),
-                ),
-              ),
-            ),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color(0xc10b1020),
-                  Color(0xab0b1020),
-                  Color(0x220b1020),
-                  Color(0x420b1020),
-                ],
-                stops: [0, .49, .76, 1],
-              ),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }

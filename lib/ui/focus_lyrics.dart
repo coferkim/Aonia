@@ -8,11 +8,12 @@ class _TimedWords extends StatelessWidget {
     required this.align,
     this.spotlight = false,
     this.orbit = false,
+    this.glowEnabled = true,
   });
   final LyricLine line;
   final StudioController studio;
   final TextAlign align;
-  final bool spotlight, orbit;
+  final bool spotlight, orbit, glowEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +29,7 @@ class _TimedWords extends StatelessWidget {
         align: align,
         spotlight: spotlight,
         orbit: orbit,
+        glowEnabled: glowEnabled,
       ),
     );
   }
@@ -41,11 +43,12 @@ class _WordLight extends StatefulWidget {
     required this.align,
     required this.spotlight,
     required this.orbit,
+    required this.glowEnabled,
   });
   final LyricLine line;
   final StudioController studio;
   final TextAlign align;
-  final bool spotlight, orbit;
+  final bool spotlight, orbit, glowEnabled;
 
   @override
   State<_WordLight> createState() => _WordLightState();
@@ -381,6 +384,7 @@ class _WordLightState extends State<_WordLight>
     final upcoming = sung.withValues(alpha: widget.spotlight ? .62 : .72);
     final highlight = colors.lyricInk;
     final glow =
+        widget.glowEnabled &&
         !colors.high &&
         (!widget.orbit || (AppearanceScope.of(context)?.orbitGlow ?? true));
     final parts = widget.line.words;
@@ -1252,6 +1256,8 @@ class _KaraokeSweepPainter extends CustomPainter {
       old.pixelRatio != pixelRatio ||
       old.unsungColor != unsungColor ||
       old.litColor != litColor ||
+      !listEquals(old.litShadows, litShadows) ||
+      old.direction != direction ||
       old.scaler != scaler;
 }
 

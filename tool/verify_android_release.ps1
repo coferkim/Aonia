@@ -16,20 +16,61 @@ $version = [regex]::Match($pubspec, '(?m)^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$'
 $badging = & (Join-Path $tools.FullName 'aapt.exe') dump badging $package
 $identity = $badging | Select-String '^package:'
 if ($LASTEXITCODE -or !$version.Success -or !$identity -or !$identity.Line.Contains("name='$expectedApplicationId'") -or !$identity.Line.Contains("versionName='$($version.Groups[1].Value)'") -or !$identity.Line.Contains("versionCode='$($version.Groups[2].Value)'")) { throw 'Incorrect Android package or version.' }
-if ($Abi) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($package)
-    try {
-        foreach ($library in @('libapp.so', 'libflutter.so')) {
-            $actual = @($zip.Entries | Where-Object Name -eq $library | ForEach-Object {
-                if ($_.FullName -notmatch '^lib/([^/]+)/[^/]+$') { throw "Unexpected APK library path: $($_.FullName)" }
-                $Matches[1]
-            })
-            if ((($actual | Sort-Object) -join ',') -ne (($Abi | Sort-Object) -join ',')) {
-                throw "Unexpected APK ABIs for ${library}: $($actual -join ', ')"
+# Check class definitions in the final DEX. A name in the string table can
+# survive even when the generated registrant was omitted during packaging.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($package)
+$work = Join-Path ([IO.Path]::GetTempPath()) ('aonia-dex-' + [guid]::NewGuid().ToString('N'))
+try {
+    $engineAbis = @($zip.Entries | Where-Object Name -eq 'libflutter.so' | ForEach-Object {
+        if ($_.FullName -notmatch '^lib/([^/]+)/libflutter\.so$') { throw 'Invalid Flutter library path.' }
+        $Matches[1]
+    })
+    if (!$engineAbis) { throw 'APK contains no Flutter engine.' }
+    if ($Abi -and (($engineAbis | Sort-Object) -join ',') -ne (($Abi | Sort-Object) -join ',')) {
+        throw "Unexpected Flutter ABIs: $($engineAbis -join ', ')"
+    }
+    foreach ($arch in $engineAbis) {
+        foreach ($library in 'libapp.so', 'libflutter.so', 'libdartjni.so', 'libaonia_fx.so') {
+            $entry = $zip.GetEntry("lib/$arch/$library")
+            if (!$entry -or !$entry.Length) { throw "Missing $arch/$library" }
+        }
+    }
+
+    [IO.Directory]::CreateDirectory($work) | Out-Null
+    $registrant = 'Lio/flutter/plugins/GeneratedPluginRegistrant;'
+    $plugins = @('Lcom/github/dart_lang/jni/JniPlugin;', 'Lcom/github/dart_lang/jni_flutter/JniFlutterPlugin;')
+    $defined = @{}
+    $registered = @{}
+    foreach ($dex in $zip.Entries | Where-Object FullName -match '^classes\d*\.dex$') {
+        $inputDex = Join-Path $work $dex.Name
+        $dump = Join-Path $work 'classes.txt'
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($dex, $inputDex)
+        & (Join-Path $tools.FullName 'dexdump.exe') -d $inputDex > $dump
+        if ($LASTEXITCODE) { throw "Cannot inspect $($dex.Name)" }
+        $inRegistrant = $false
+        foreach ($line in [IO.File]::ReadLines($dump)) {
+            if ($line.StartsWith('  Class descriptor')) {
+                $class = $line.Split("'")[1]
+                $defined[$class] = $true
+                $inRegistrant = $class -eq $registrant
+            } elseif ($inRegistrant -and $line.Contains('new-instance ')) {
+                foreach ($plugin in $plugins) {
+                    if ($line.Contains($plugin)) { $registered[$plugin] = $true }
+                }
             }
         }
-    } finally { $zip.Dispose() }
+    }
+    if (!$defined[$registrant]) { throw 'Missing Flutter GeneratedPluginRegistrant in APK.' }
+    foreach ($plugin in $plugins) {
+        if (!$defined[$plugin] -or !$registered[$plugin]) { throw "Missing Android plugin registration: $plugin" }
+    }
+} finally {
+    $zip.Dispose()
+    if (Test-Path -LiteralPath $work) {
+        Get-ChildItem -LiteralPath $work -File | Remove-Item
+        Remove-Item -LiteralPath $work
+    }
 }
 $report = & (Join-Path $tools.FullName 'apksigner.bat') verify --verbose --print-certs $package
 if ($LASTEXITCODE) { throw 'APK signature verification failed.' }

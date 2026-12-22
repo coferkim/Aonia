@@ -10,12 +10,6 @@ const audioFxPresets = <({int id, String label})>[
   (id: 7, label: '乐器突出'),
 ];
 
-const audioFxIntensities = <({String label, double value})>[
-  (label: '弱', value: 0.35),
-  (label: '标准', value: 0.7),
-  (label: '强', value: 1.0),
-];
-
 String audioFxLabel(int preset) => audioFxPresets
     .firstWhere(
       (entry) => entry.id == preset,

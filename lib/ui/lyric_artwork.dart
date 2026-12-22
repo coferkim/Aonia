@@ -42,10 +42,9 @@ class _LyricArtworkState extends State<LyricArtwork> {
         look.canSyncLyricWithAppBackground &&
         look.isLyricSyncingAppBackground(slot);
     syncingAppBackground = syncing;
-    syncBlur =
-        syncing && look.appBackgroundMode == AppBackgroundMode.custom
-            ? (look.appBackgroundBlur * widget.blurScale).clamp(0.0, 36.0)
-            : 0.0;
+    syncBlur = syncing && look.appBackgroundMode == AppBackgroundMode.custom
+        ? (look.appBackgroundBlur * widget.blurScale).clamp(0.0, 36.0)
+        : 0.0;
     final source = slot == null
         ? null
         : syncing
@@ -212,18 +211,22 @@ class StageOptions extends StatelessWidget {
               key: const ValueKey('theme-vinyl'),
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                toggle(
-                  'tilt',
-                  '3D倾斜',
-                  model.classicTilt,
-                  () => model.setClassicTilt(!model.classicTilt),
-                  prefix: 'classic',
-                ),
-                const SizedBox(width: 6),
-                const Spacer(flex: 2),
-              ],
+            _ClassicControls(
+              model: model,
+              tilt: toggle(
+                'tilt',
+                '3D倾斜',
+                model.classicTilt,
+                () => model.setClassicTilt(!model.classicTilt),
+                prefix: 'classic',
+              ),
+              glow: toggle(
+                'glow',
+                '发光',
+                model.classicGlow,
+                () => model.setClassicGlow(!model.classicGlow),
+                prefix: 'classic',
+              ),
             ),
           ],
         ),
@@ -293,6 +296,172 @@ class StageOptions extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ClassicControls extends StatefulWidget {
+  const _ClassicControls({
+    required this.model,
+    required this.tilt,
+    required this.glow,
+  });
+
+  final Appearance model;
+  final Widget tilt, glow;
+
+  @override
+  State<_ClassicControls> createState() => _ClassicControlsState();
+}
+
+class _ClassicControlsState extends State<_ClassicControls> {
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = palette(context);
+    final model = widget.model;
+    final margin = model.classicMargin;
+    return Column(
+      children: [
+        Row(
+          children: [
+            widget.tilt,
+            const SizedBox(width: 6),
+            widget.glow,
+            const SizedBox(width: 6),
+            Expanded(
+              child: SpringTap(
+                key: const ValueKey('classic-margin'),
+                label: '歌词边距，右侧增加 ${margin.round()}',
+                selected: expanded,
+                onTap: () => setState(() => expanded = !expanded),
+                hint: false,
+                radius: 12,
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: expanded
+                        ? c.accentWash
+                        : c.ink.withValues(alpha: .055),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.slider_horizontal_3,
+                          size: 14,
+                          color: c.lyricInk,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '歌词边距',
+                          style: type(
+                            13,
+                            color: c.lyricInk,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        AnimatedSize(
+          duration: motionTime(context, 185),
+          alignment: Alignment.topCenter,
+          curve: cleanEase,
+          onEnd: () {
+            if (!expanded) return;
+            Scrollable.ensureVisible(
+              context,
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+              duration: motionTime(context, 150),
+              curve: cleanEase,
+            );
+          },
+          child: !expanded
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 68,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '右侧 +${margin.round()}',
+                            style: mono(12, color: c.muted),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            // CupertinoSlider only hit-tests its thumb. Let a
+                            // click anywhere on the rail set the value too.
+                            void setAt(double dx, {bool persist = true}) {
+                              if (box.maxWidth <= 0) return;
+                              final t = (dx / box.maxWidth).clamp(0.0, 1.0);
+                              final value =
+                                  Directionality.of(context) ==
+                                      TextDirection.rtl
+                                  ? 1 - t
+                                  : t;
+                              model.setClassicMargin(
+                                (value * Appearance.maxLyricMargin)
+                                    .roundToDouble(),
+                                persist: persist,
+                              );
+                            }
+
+                            return GestureDetector(
+                              key: const ValueKey('classic-margin-slider'),
+                              behavior: HitTestBehavior.opaque,
+                              onTapUp: (e) => setAt(e.localPosition.dx),
+                              onHorizontalDragUpdate: (e) =>
+                                  setAt(e.localPosition.dx, persist: false),
+                              onHorizontalDragEnd: (_) =>
+                                  model.setClassicMargin(model.classicMargin),
+                              child: CupertinoSlider(
+                                value: margin,
+                                max: Appearance.maxLyricMargin,
+                                activeColor: c.lyricInk,
+                                onChanged: (v) => model.setClassicMargin(
+                                  v.roundToDouble(),
+                                  persist: false,
+                                ),
+                                onChangeEnd: (v) =>
+                                    model.setClassicMargin(v.roundToDouble()),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      SpringTap(
+                        key: const ValueKey('classic-margin-reset'),
+                        label: '重置歌词边距',
+                        onTap: () => model.setClassicMargin(0),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Text('重置', style: type(12, color: c.lyricInk)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ],
     );
   }
 }
@@ -478,9 +647,9 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
     final enabled = look.isLyricSyncingAppBackground(slot);
     final sourceNote =
         look.appBackgroundMode == AppBackgroundMode.custom &&
-                look.appBackground != null
-            ? '跟随自定义背景'
-            : '跟随默认主题渐变';
+            look.appBackground != null
+        ? '跟随自定义背景'
+        : '跟随默认主题渐变';
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: SpringTap(
