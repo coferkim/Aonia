@@ -35,7 +35,7 @@ jobs:
             runner: ubuntu-22.04-arm
             arch: arm64
           - target: macos-universal
-            runner: macos-15
+            runner: macos-14
             arch: arm64
 
     steps:
