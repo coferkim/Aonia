@@ -68,6 +68,18 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.7': [
+    (
+      CupertinoIcons.arrowtriangle_down_fill,
+      '桌面灵动岛轮廓与展开动画修正',
+      '重新对齐屏幕边缘的收起轮廓和展开卡片的裁剪边角，修复折返尖角与底部被削掉的问题；悬停展开、离开收起和按钮控制保持连贯。',
+    ),
+    (
+      CupertinoIcons.music_note_list,
+      '悬浮歌词与播放控件布局优化',
+      '调整悬浮歌词与播放控件的位置和窄窗口排版，保留原有液态玻璃背景与过渡效果。',
+    ),
+  ],
   '1.7.6': [
     (
       CupertinoIcons.snow,

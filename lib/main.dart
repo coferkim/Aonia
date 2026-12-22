@@ -31,6 +31,7 @@ import 'ui/sidebar_chrome.dart';
 import 'ui/listening_shelves_page.dart';
 import 'ui/local_music_page.dart';
 import 'ui/window_chrome.dart';
+import 'ui/dynamic_island.dart';
 import 'ui/floating_player.dart';
 import 'ui/playback_shortcuts.dart';
 import 'ui/record_widgets.dart';
@@ -40,7 +41,11 @@ import 'ui/social_profile.dart';
 import 'ui/social_widgets.dart' show socialError;
 import 'ui/water_scene.dart';
 
-void main() {
+void main([List<String> arguments = const []]) {
+  if (Platform.isLinux && arguments.firstOrNull == '--aonia-dynamic-island') {
+    dynamicIslandMain();
+    return;
+  }
   AoniaWidgetsBinding.ensureInitialized();
   if (Platform.isAndroid) {
     // Leave room for the decoder even after browsing cover-heavy pages.
@@ -67,6 +72,12 @@ void main() {
 void floatingMain() {
   AoniaWidgetsBinding.ensureInitialized();
   runApp(const FloatingPlayerApp());
+}
+
+@pragma('vm:entry-point')
+void dynamicIslandMain() {
+  AoniaWidgetsBinding.ensureInitialized();
+  runApp(const DynamicIslandApp());
 }
 
 class AoniaApp extends StatefulWidget {
@@ -270,6 +281,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
     if (identical(next, _look)) return;
     _look?.removeListener(_syncSpatial);
     _look = next;
+    DynamicIslandBridge.instance.appearance = next;
     _look?.addListener(_syncSpatial);
     _syncSpatial();
     _syncTrackCover();
@@ -365,6 +377,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
         return;
       }
       final studio = _studio = StudioController(backend);
+      DynamicIslandBridge.instance.studio = studio;
       if (widget.connect == openStudio && Platform.isWindows) {
         _system = SystemPlayback(studio, _windows = WindowsTransport(studio));
       }
@@ -494,6 +507,10 @@ class _ListeningRoomState extends State<_ListeningRoom>
     if (_studio case final StudioController studio) {
       FloatingBridge.release(studio);
     }
+    DynamicIslandBridge.instance
+      ..close()
+      ..studio = null
+      ..appearance = null;
     _timer?.cancel();
     _look?.removeListener(_syncSpatial);
     _studio?.together.removeListener(_onTogetherChanged);
@@ -1084,6 +1101,10 @@ class _WorkspaceToolbar extends StatelessWidget {
                     ),
             ),
           ),
+          if (Platform.isMacOS || Platform.isLinux) ...[
+            const IslandButton(),
+            const SizedBox(width: 8),
+          ],
           if (desktop) ...[
             RoundTool(
               key: const ValueKey('desktop-inbox'),

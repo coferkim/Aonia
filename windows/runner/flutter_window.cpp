@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 #include <commctrl.h>
@@ -73,6 +74,92 @@ void PositionPlayer(HWND window, DWORD parent_pid) {
   const LONG left = std::clamp((frame.left + frame.right - width) / 2, area.left, area.right - width);
   const LONG top = std::clamp((frame.top + frame.bottom - height) / 2, area.top, area.bottom - height);
   SetWindowPos(window, HWND_TOPMOST, left, top, width, height, SWP_NOACTIVATE);
+}
+
+void PositionDynamicIsland(HWND window, DWORD parent_pid) {
+  ParentWindow parent{parent_pid, nullptr};
+  EnumWindows(FindParentWindow, reinterpret_cast<LPARAM>(&parent));
+  const HMONITOR monitor = MonitorFromWindow(
+      parent.window ? parent.window : window, MONITOR_DEFAULTTOPRIMARY);
+  MONITORINFO info{sizeof(MONITORINFO)};
+  GetMonitorInfo(monitor, &info);
+  const RECT area = info.rcMonitor;
+  const UINT dpi = GetDpiForWindow(parent.window ? parent.window : window);
+  const LONG width = std::min<LONG>(area.right - area.left, MulDiv(aonia::kIslandWidth, dpi, 96));
+  const LONG height = std::min<LONG>(area.bottom - area.top, MulDiv(aonia::kIslandHeight, dpi, 96));
+  const LONG left = area.left + ((area.right - area.left) - width) / 2;
+  SetWindowPos(window, HWND_TOPMOST, left, area.top, width, height,
+               SWP_NOACTIVATE);
+}
+
+// Restrict only the stationary island, never resize Flutter's swapchain
+// during the morph. HTTRANSPARENT alone cannot pass clicks across processes.
+void SetIslandRegion(HWND window, aonia::IslandRegion state) {
+  if (state == aonia::IslandRegion::moving) {
+    SetWindowRgn(window, nullptr, TRUE);
+    return;
+  }
+  RECT frame{};
+  GetClientRect(window, &frame);
+  const LONG cx = frame.right / 2;
+  const auto dip = [frame](int value) {
+    return std::min(MulDiv(value, frame.right, aonia::kIslandWidth),
+                    MulDiv(value, frame.bottom, aonia::kIslandHeight));
+  };
+  // Match the compact Flutter silhouette. The top edge is cut by the screen
+  // border, the sides taper inward, and the lower corners stay rounded.
+  HRGN region;
+  if (state == aonia::IslandRegion::compact) {
+    // Sample the same Bezier edges as _IslandShape(0) in Flutter. A few
+    // manually chosen polygon corners made the tiny, 15-DIP trigger visibly
+    // angular at some display scales.
+    const double scale = static_cast<double>(frame.right) / aonia::kIslandWidth;
+    const auto point = [cx, scale](double x, double y) {
+      return POINT{cx + static_cast<LONG>(
+                           std::lround((x - aonia::kIslandWidth / 2.0) * scale)),
+                   static_cast<LONG>(std::lround(y * scale))};
+    };
+    std::vector<POINT> points;
+    points.reserve(54);
+    points.push_back(point(139, 0));
+    points.push_back(point(261, 0));
+    const auto cubic = [&points, &point](double x0, double y0, double x1,
+                                         double y1, double x2, double y2,
+                                         double x3, double y3) {
+      constexpr int samples = 12;
+      for (int i = 1; i <= samples; ++i) {
+        const double t = static_cast<double>(i) / samples;
+        const double u = 1 - t;
+        const double x = u * u * u * x0 + 3 * u * u * t * x1 +
+                         3 * u * t * t * x2 + t * t * t * x3;
+        const double y = u * u * u * y0 + 3 * u * u * t * y1 +
+                         3 * u * t * t * y2 + t * t * t * y3;
+        points.push_back(point(x, y));
+      }
+    };
+    cubic(261, 0, 263.75, 0, 266, 3.3, 266, 6);
+    points.push_back(point(266, 10));
+    cubic(266, 10, 266, 10, 262.6, 15, 261, 15);
+    points.push_back(point(139, 15));
+    cubic(139, 15, 137.4, 15, 134, 10, 134, 10);
+    points.push_back(point(134, 6));
+    cubic(134, 6, 134, 3.3, 136.7, 0, 140, 0);
+    region = CreatePolygonRgn(points.data(), static_cast<int>(points.size()), WINDING);
+  } else {
+    // During the morph keep the small trigger connected to the expanded card.
+    region = CreateRoundRectRgn(cx - dip(66) - 1, 0, cx + dip(66) + 2,
+                                dip(15) + 2, dip(15), dip(15));
+  }
+  if (state == aonia::IslandRegion::expanded) {
+    HRGN panel = CreateRoundRectRgn(cx - dip(200) - 1, dip(aonia::kIslandGap),
+                                    cx + dip(200) + 2, dip(aonia::kIslandHeight) + 2,
+                                    dip(40), dip(40));
+    if (panel) {
+      if (region) CombineRgn(region, region, panel, RGN_OR);
+      DeleteObject(panel);
+    }
+  }
+  if (region && !SetWindowRgn(window, region, TRUE)) DeleteObject(region);
 }
 
 bool IsPlayerResizeHit(LRESULT edge) {
@@ -216,13 +303,17 @@ bool EnableTransparentGlassWindow(HWND window, bool dark) {
 }
 }
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project, DWORD player_parent)
-    : project_(project), player_parent_(player_parent) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             DWORD player_parent,
+                             bool dynamic_island)
+    : project_(project),
+      player_parent_(player_parent),
+      dynamic_island_(dynamic_island) {}
 
 FlutterWindow::~FlutterWindow() {}
 
 void FlutterWindow::ApplyPlayerBackdrop(HWND window) {
-  if (!player_parent_) return;
+  if (!player_parent_ && !dynamic_island_) return;
   player_native_backdrop_ = EnableTransparentGlassWindow(window, player_dark_);
   player_native_corner_dip_ = 44;
 }
@@ -327,15 +418,25 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
-  if (player_parent_) {
+  if (player_parent_ || dynamic_island_) {
     // Pure WS_POPUP without WS_THICKFRAME avoids Win11 rectangular outer DWM
     // drop shadows and frame-cache trails while keeping native HTCAPTION drags
     // and custom edge/grip resizing.
-    SetWindowLongPtr(GetHandle(), GWL_STYLE, WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN);
+    SetWindowLongPtr(GetHandle(), GWL_STYLE,
+                     WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN);
+    if (dynamic_island_) {
+      const LONG_PTR ex = GetWindowLongPtr(GetHandle(), GWL_EXSTYLE);
+      SetWindowLongPtr(GetHandle(), GWL_EXSTYLE,
+                       ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
+    }
     SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE |
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ApplyPlayerBackdrop(GetHandle());
-    PositionPlayer(GetHandle(), player_parent_);
+    if (dynamic_island_) {
+      PositionDynamicIsland(GetHandle(), player_parent_);
+    } else {
+      PositionPlayer(GetHandle(), player_parent_);
+    }
   } else {
     // Extend 1px of DWM frame into the top edge so WS_CAPTION keeps native
     // drop shadow, rounded corners, and open/close/minimize/restore zoom
@@ -358,7 +459,7 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
-  if (!player_parent_) {
+  if (!player_parent_ && !dynamic_island_) {
     RegisterPlugins(flutter_controller_->engine());
     tray_ = std::make_unique<TrayIcon>(GetHandle());
     taskbar_player_ = std::make_unique<TaskbarPlayer>(GetHandle(), flutter_controller_->engine()->messenger());
@@ -403,7 +504,7 @@ bool FlutterWindow::OnCreate() {
   }
   const HWND view = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(view);
-  SetWindowSubclass(view, PlayerViewProc, 1, player_parent_ != 0);
+  if (!dynamic_island_) SetWindowSubclass(view, PlayerViewProc, 1, player_parent_ != 0);
   display_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "aonia/display",
       &flutter::StandardMethodCodec::GetInstance());
@@ -432,6 +533,20 @@ bool FlutterWindow::OnCreate() {
       ShowWindow(window, SW_MINIMIZE);
     } else if (name == "maximize" && !fullscreen_) {
       ShowWindow(window, IsZoomed(window) ? SW_RESTORE : SW_MAXIMIZE);
+    } else if (name == "showIsland" && dynamic_island_) {
+      ApplyPlayerBackdrop(window);
+      PositionDynamicIsland(window, player_parent_);
+      SetIslandRegion(window, island_region_);
+      ShowWindow(window, SW_SHOWNOACTIVATE);
+      SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else if (name == "islandRegion" && dynamic_island_ && call.arguments()) {
+      if (const auto state = std::get_if<std::string>(call.arguments())) {
+        island_region_ = *state == "compact" ? aonia::IslandRegion::compact
+                       : *state == "expanded" ? aonia::IslandRegion::expanded
+                                              : aonia::IslandRegion::moving;
+        SetIslandRegion(window, island_region_);
+      }
     } else if (name == "showPlayer" && player_parent_ && call.arguments()) {
       const auto corner = std::get_if<int32_t>(call.arguments());
       if (!corner) {
@@ -464,7 +579,8 @@ bool FlutterWindow::OnCreate() {
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         SetForegroundWindow(window);
       }
-    } else if ((name == "drag" || (name == "resize" && player_parent_)) && !fullscreen_) {
+    } else if ((name == "drag" || (name == "resize" && player_parent_)) &&
+               !fullscreen_ && !dynamic_island_) {
       ReleaseCapture();
       POINT cursor;
       GetCursorPos(&cursor);
@@ -529,7 +645,9 @@ bool FlutterWindow::OnCreate() {
     result->Success();
   });
 
-  if (!player_parent_) flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
+  if (!player_parent_ && !dynamic_island_) {
+    flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -540,7 +658,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  if (!player_parent_) {
+  if (!player_parent_ && !dynamic_island_) {
     aefx_stop();
   }
   if (player_resizing_) {
@@ -589,8 +707,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (taskbar_player_ && taskbar_player_->Handle(message, wparam, lparam)) {
     return message == WM_APPCOMMAND ? TRUE : 0;
   }
-  if (!player_parent_ && message == WM_ERASEBKGND) return 1;
-  if (player_parent_) {
+  if (!player_parent_ && !dynamic_island_ && message == WM_ERASEBKGND) return 1;
+  if (player_parent_ || dynamic_island_) {
+    if (dynamic_island_ && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED)) {
+      PositionDynamicIsland(hwnd, player_parent_);
+      SetIslandRegion(hwnd, island_region_);
+      NotifyDisplayRefresh(hwnd);
+      return 0;
+    }
     if (message == WM_ERASEBKGND) {
       RECT rc{};
       GetClientRect(hwnd, &rc);
@@ -602,14 +726,20 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return 1;
     }
     if (message == WM_NCCALCSIZE) return 0;
-    if (message == WM_NCHITTEST) {
-      return PlayerResizeEdge(hwnd, lparam, true, player_native_corner_dip_);
+    if (message == WM_MOUSEACTIVATE && dynamic_island_) {
+      return MA_NOACTIVATE;
     }
-    if (message == WM_NCLBUTTONDOWN && IsPlayerResizeHit(static_cast<LRESULT>(wparam))) {
+    if (message == WM_NCHITTEST) {
+      return dynamic_island_
+          ? HTCLIENT
+          : PlayerResizeEdge(hwnd, lparam, true, player_native_corner_dip_);
+    }
+    if (player_parent_ && message == WM_NCLBUTTONDOWN &&
+        IsPlayerResizeHit(static_cast<LRESULT>(wparam))) {
       StartPlayerResize(hwnd, static_cast<LRESULT>(wparam));
       return 0;
     }
-    if (player_resizing_) {
+    if (player_parent_ && player_resizing_) {
       if (message == WM_MOUSEMOVE) {
         UpdatePlayerResize(hwnd);
         return 0;
@@ -623,7 +753,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         return 0;
       }
     }
-    if (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE) {
+    if (player_parent_ &&
+        (message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE)) {
       player_moving_ = (message == WM_ENTERSIZEMOVE);
       if (window_channel_) {
         window_channel_->InvokeMethod("playerMoving", std::make_unique<flutter::EncodableValue>(player_moving_));
@@ -635,13 +766,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return res;
     }
   }
-  if (player_parent_ && message == WM_GETMINMAXINFO) {
+  if (player_parent_ && !dynamic_island_ && message == WM_GETMINMAXINFO) {
     const auto dpi = GetDpiForWindow(hwnd);
     auto limits = reinterpret_cast<MINMAXINFO*>(lparam);
     limits->ptMinTrackSize = {MulDiv(236, dpi, 96), MulDiv(88, dpi, 96)};
     return 0;
   }
-  if (!player_parent_ && !fullscreen_ && message == WM_GETMINMAXINFO) {
+  if (!player_parent_ && !dynamic_island_ && !fullscreen_ &&
+      message == WM_GETMINMAXINFO) {
     DefWindowProc(hwnd, message, wparam, lparam);
     auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
     const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -652,12 +784,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
     return 0;
   }
-  if (!player_parent_ && !fullscreen_ && message == WM_NCACTIVATE && !IsIconic(hwnd)) {
+  if (!player_parent_ && !dynamic_island_ && !fullscreen_ &&
+      message == WM_NCACTIVATE && !IsIconic(hwnd)) {
     // Prevent GDI from painting the legacy Win32 caption bar on activation
     // changes while still updating the window's active state cleanly.
     return DefWindowProc(hwnd, message, wparam, static_cast<LPARAM>(-1));
   }
-  if (message == WM_NCCALCSIZE && wparam) {
+  if (!dynamic_island_ && message == WM_NCCALCSIZE && wparam) {
     if (fullscreen_) return 0;
     auto params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
     if (IsZoomed(hwnd)) {
@@ -669,7 +802,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     params->rgrc[0].top = top;
     return 0;
   }
-  if (message == WM_NCHITTEST && !fullscreen_ && !IsZoomed(hwnd)) {
+  if (!player_parent_ && !dynamic_island_ && message == WM_NCHITTEST &&
+      !fullscreen_ && !IsZoomed(hwnd)) {
     RECT bounds;
     GetWindowRect(hwnd, &bounds);
     const int edge = MulDiv(8, GetDpiForWindow(hwnd), 96);
@@ -691,7 +825,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_SIZE:
-      if (!player_parent_ && !fullscreen_ &&
+      if (!player_parent_ && !dynamic_island_ && !fullscreen_ &&
           (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) {
         constexpr DWORD corner_preference_attribute = 33;
         const DWORD preference = (wparam == SIZE_MAXIMIZED) ? 1 : 0;

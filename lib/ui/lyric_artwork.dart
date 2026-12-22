@@ -333,7 +333,7 @@ class _ClassicControlsState extends State<_ClassicControls> {
             Expanded(
               child: SpringTap(
                 key: const ValueKey('classic-margin'),
-                label: '歌词边距，右侧增加 ${margin.round()}',
+                label: '歌词边距，向右移动 ${margin.round()}',
                 selected: expanded,
                 onTap: () => setState(() => expanded = !expanded),
                 hint: false,
@@ -400,7 +400,7 @@ class _ClassicControlsState extends State<_ClassicControls> {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            '右侧 +${margin.round()}',
+                            '向右 +${margin.round()}',
                             style: mono(12, color: c.muted),
                           ),
                         ),

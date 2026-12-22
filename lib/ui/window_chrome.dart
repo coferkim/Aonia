@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'appearance.dart';
 import 'design.dart';
 import 'design_mode.dart';
+import 'dynamic_island.dart';
 
 export 'design.dart' show BrandInCaption;
 
@@ -307,7 +308,10 @@ class _WindowChromeState extends State<WindowChrome>
                   child: Opacity(
                     key: const ValueKey('window-caption-reveal'),
                     opacity: fraction,
-                    child: SizedBox(height: windowCaptionHeight, child: caption),
+                    child: SizedBox(
+                      height: windowCaptionHeight,
+                      child: caption,
+                    ),
                   ),
                 ),
               ),
@@ -322,17 +326,22 @@ class _WindowChromeState extends State<WindowChrome>
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onPanStart: (_) => windowChannel.invokeMethod('drag'),
-                      onDoubleTap: () =>
-                          windowChannel.invokeMethod('maximize'),
+                      onDoubleTap: () => windowChannel.invokeMethod('maximize'),
                       child: const Align(
                         alignment: Alignment.centerLeft,
                         child: Padding(
                           padding: EdgeInsets.only(left: 17),
-                          child: WindowBrand(compact: true),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: WindowBrand(compact: true),
+                          ),
                         ),
                       ),
                     ),
                   ),
+                  const IslandButton(),
+                  const SizedBox(width: 8),
                   for (final tool in [
                     ('最小化', CupertinoIcons.minus, 'minimize'),
                     (
@@ -345,7 +354,7 @@ class _WindowChromeState extends State<WindowChrome>
                     ('关闭到托盘', CupertinoIcons.xmark, 'close'),
                   ])
                     Padding(
-                      padding: const EdgeInsets.only(left: 6),
+                      padding: const EdgeInsets.only(left: 12),
                       child: RoundTool(
                         hint: false,
                         label: tool.$1,
@@ -374,27 +383,27 @@ class _WindowChromeState extends State<WindowChrome>
         ),
       ],
     );
-    if (wallpaper != null && !colors.high) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: AppWallpaperBackdrop(
-                image: wallpaper,
-                blur: blur,
-                colors: colors,
+    final shell = wallpaper != null && !colors.high
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: RepaintBoundary(
+                  child: AppWallpaperBackdrop(
+                    image: wallpaper,
+                    blur: blur,
+                    colors: colors,
+                  ),
+                ),
               ),
-            ),
-          ),
-          column,
-        ],
-      );
-    }
-    return AnimatedContainer(
-      duration: motionTime(context, 260),
-      decoration: BoxDecoration(gradient: colors.background),
-      child: column,
-    );
+              column,
+            ],
+          )
+        : AnimatedContainer(
+            duration: motionTime(context, 260),
+            decoration: BoxDecoration(gradient: colors.background),
+            child: column,
+          );
+    return shell;
   }
 }

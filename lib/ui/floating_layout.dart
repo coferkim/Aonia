@@ -124,10 +124,10 @@ class _FloatingFrame {
             : ribbon
             ? width * .64
             : width / 2,
-        height - 32,
+        height - 28,
       ),
-      width: 162,
-      height: 46,
+      width: 170,
+      height: 44,
     );
 
     if (ribbon) {
@@ -150,6 +150,14 @@ class _FloatingFrame {
         metaBox.bottom + songGap,
         right,
         start + copyHeight,
+      );
+      // Keep the transport centered under the lyric column instead of using
+      // a fixed window fraction. This stays balanced when the cover or window
+      // width changes.
+      transport = Rect.fromCenter(
+        center: Offset(lyrics.center.dx, height - 28),
+        width: 170,
+        height: 44,
       );
       return;
     }
@@ -226,7 +234,8 @@ class _FloatingFrame {
         : Rect.fromLTWH(margin, metaBox.bottom + gapMetaLyric, left, lyricH);
   }
   late final _Composition mode;
-  late final Rect cover, metaBox, lyrics, transport;
+  late final Rect cover, metaBox, lyrics;
+  late Rect transport;
 }
 
 class FloatingLayout extends StatelessWidget {
@@ -289,6 +298,7 @@ class FloatingLayout extends StatelessWidget {
             floatingContentSwitch,
           ).transform(amount.clamp(0.0, 1.0));
       final twoLines =
+          !micro &&
           lines.length > 1 &&
           ((strip && frame.lyrics.height >= scale.scale(55)) ||
               (sleeve && frame.lyrics.height >= scale.scale(56)) ||
@@ -487,30 +497,46 @@ class FloatingLayout extends StatelessWidget {
                             children: [
                               Flexible(
                                 flex: twoLines ? 5 : 1,
-                                child: Text(
-                                  current,
-                                  textAlign: leftAlignedLyric
-                                      ? TextAlign.start
-                                      : TextAlign.center,
-                                  maxLines: micro || twoLines ? 1 : 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style:
-                                      type(
-                                        lyricSize,
-                                        color: Color.lerp(
-                                          colors.lyricInk,
-                                          colors.ink,
-                                          .28,
-                                        ),
-                                        height: 1.32,
-                                        weight: FontWeight.w700,
-                                      ).copyWith(
-                                        shadows: lyricHalo(
-                                          colors,
+                                child: RepaintBoundary(
+                                  child: Text(
+                                    current,
+                                    textAlign: leftAlignedLyric
+                                        ? TextAlign.start
+                                        : TextAlign.center,
+                                    maxLines: short || twoLines ? 1 : 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style:
+                                        type(
                                           lyricSize,
-                                          compact: true,
+                                          color: Color.lerp(
+                                            colors.lyricInk,
+                                            colors.ink,
+                                            .28,
+                                          ),
+                                          height: 1.32,
+                                          weight: FontWeight.w700,
+                                        ).copyWith(
+                                          backgroundColor: clear,
+                                          // Keep the floating caption glow on
+                                          // the glyphs. A large blurred layer
+                                          // makes a rectangular patch behind
+                                          // the lyric on transparent windows.
+                                          shadows: colors.high
+                                              ? const []
+                                              : [
+                                                  Shadow(
+                                                    color: colors.accent
+                                                        .withValues(alpha: .22),
+                                                    blurRadius: 4,
+                                                  ),
+                                                  Shadow(
+                                                    color: colors.accent
+                                                        .withValues(alpha: .12),
+                                                    blurRadius: 10,
+                                                  ),
+                                                ],
                                         ),
-                                      ),
+                                  ),
                                 ),
                               ),
                               if (twoLines) ...[

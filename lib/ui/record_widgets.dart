@@ -826,12 +826,15 @@ class MiniPlayer extends StatelessWidget {
             hint: false,
             child: recordContent,
           );
-          final progress = PlayerProgress(
-            key: ValueKey(current.id),
-            studio: studio,
-            compact: true,
-            slim: !wide,
-            controlKey: 'mini-progress',
+          final progress = RepaintBoundary(
+            child: PlayerProgress(
+              key: ValueKey(current.id),
+              studio: studio,
+              compact: true,
+              slim: !wide,
+              controlKey: 'mini-progress',
+              followSamples: Platform.isWindows,
+            ),
           );
           final queue = tool(
             'queue',
@@ -1132,6 +1135,7 @@ class _SpinningDisc extends StatelessWidget {
           playing: studio.playing,
           timeline: studio.timeline,
           periodMs: 18000,
+          followSamples: Platform.isWindows,
           rotationKey: const ValueKey('disc-angle'),
           child: RecordArt(
             track,

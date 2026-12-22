@@ -999,10 +999,19 @@ class _ClassicLyricLane extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final right = math.min(margin, math.max(0.0, box.maxWidth - 160));
-      final left = wide
-          ? math.max(0.0, math.min(40.0, box.maxWidth * .08) - right)
-          : 0.0;
+      // The control is intentionally a rightward nudge. Older builds used
+      // right padding here, which made a larger value push the lyric column
+      // left and made the setting feel backwards.
+      final baseLeft = wide ? math.min(40.0, box.maxWidth * .08) : 0.0;
+      final offset = math.min(
+        margin,
+        math.max(0.0, (box.maxWidth - baseLeft - 160) / 2),
+      );
+      final left = baseLeft + offset;
+      final right = math.min(
+        offset * 2 + 24,
+        math.max(0.0, box.maxWidth - left - 1),
+      );
       return Padding(
         key: const ValueKey('classic-lyric-lane'),
         padding: EdgeInsets.only(left: left, right: right),

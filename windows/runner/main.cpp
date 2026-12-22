@@ -70,7 +70,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   auto arguments = GetCommandLineArguments();
   DWORD player_parent = 0;
-  if (!arguments.empty() && arguments.front() == "--aonia-floating-player") {
+  bool dynamic_island = false;
+  if (!arguments.empty() &&
+      (arguments.front() == "--aonia-floating-player" ||
+       arguments.front() == "--aonia-dynamic-island")) {
+    dynamic_island = arguments.front() == "--aonia-dynamic-island";
     if (arguments.size() != 2) return EXIT_FAILURE;
     const auto& parent = arguments.back();
     const auto end = parent.data() + parent.size();
@@ -78,7 +82,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     if (parsed.ec != std::errc{} || parsed.ptr != end || !player_parent) return EXIT_FAILURE;
   }
   MainInstance main_instance;
-  if (!player_parent) {
+  if (!player_parent && !dynamic_island) {
     const auto launch = main_instance.Start();
     if (launch != Launch::primary) {
       return launch == Launch::forwarded ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -86,7 +90,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
-  if (!player_parent && !::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
+  if (!player_parent && !dynamic_island &&
+      !::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
   }
 
@@ -97,8 +102,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  if (player_parent) {
-    project.set_dart_entrypoint("floatingMain");
+  if (player_parent || dynamic_island) {
+    project.set_dart_entrypoint(dynamic_island ? "dynamicIslandMain" : "floatingMain");
     // Skia's ANGLE swapchain preserves per-pixel DWM transparency on Windows;
     // Impeller's OpenGLESSDF backend blanks transparent windows.
     project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
@@ -106,10 +111,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     project.set_dart_entrypoint_arguments(std::move(arguments));
   }
 
-  FlutterWindow window(project, player_parent);
+  FlutterWindow window(project, player_parent, dynamic_island);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(player_parent ? 560 : 1140, player_parent ? 212 : 720);
-  if (!window.Create(player_parent ? L"Aonia Player" : kAppTitle, origin, size)) {
+  Win32Window::Size size(
+      dynamic_island ? aonia::kIslandWidth : player_parent ? 560 : 1140,
+      dynamic_island ? aonia::kIslandHeight : player_parent ? 212 : 720);
+  if (!window.Create(dynamic_island ? L"Aonia Dynamic Island"
+                                    : player_parent ? L"Aonia Player" : kAppTitle,
+                    origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

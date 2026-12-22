@@ -748,7 +748,11 @@ class _KaraokeLayoutCache {
     final base = TextPainter(
       text: TextSpan(
         text: line.text,
-        style: style.copyWith(color: unsungColor, shadows: const []),
+        style: style.copyWith(
+          color: unsungColor,
+          backgroundColor: null,
+          shadows: const [],
+        ),
       ),
       textAlign: align,
       textDirection: direction,
@@ -758,7 +762,11 @@ class _KaraokeLayoutCache {
     final lit = TextPainter(
       text: TextSpan(
         text: line.text,
-        style: style.copyWith(color: litColor, shadows: litShadows),
+        style: style.copyWith(
+          color: litColor,
+          backgroundColor: null,
+          shadows: litShadows,
+        ),
       ),
       textAlign: align,
       textDirection: direction,

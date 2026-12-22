@@ -13,11 +13,21 @@
 #include "taskbar_player.h"
 #include "tray_icon.h"
 
+// Match DynamicIslandSurface's fixed layout and transparent top gutter.
+namespace aonia {
+inline constexpr int kIslandWidth = 400;
+inline constexpr int kIslandGap = 12;
+inline constexpr int kIslandHeight = 194 + kIslandGap;
+enum class IslandRegion { compact, moving, expanded };
+}  // namespace aonia
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project, DWORD player_parent = 0);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         DWORD player_parent = 0,
+                         bool dynamic_island = false);
   virtual ~FlutterWindow();
   bool HandleWorkspaceShortcut(const MSG& message);
 
@@ -38,6 +48,8 @@ class FlutterWindow : public Win32Window {
   // The project to run.
   flutter::DartProject project_;
   const DWORD player_parent_;
+  const bool dynamic_island_;
+  aonia::IslandRegion island_region_ = aonia::IslandRegion::moving;
   bool player_dark_ = false;
   bool player_moving_ = false;
   bool player_resizing_ = false;

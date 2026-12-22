@@ -1546,10 +1546,12 @@ class PlayerProgress extends StatefulWidget {
     this.compact = false,
     this.slim = false,
     this.transfer = false,
+    this.followSamples = false,
     this.controlKey,
   });
   final StudioController studio;
   final bool volume, compact, slim, transfer;
+  final bool followSamples;
   final String? controlKey;
   @override
   State<PlayerProgress> createState() => _ProgressState();
@@ -1768,7 +1770,7 @@ class _ProgressState extends State<PlayerProgress>
                         value: label(position),
                         child: TweenAnimationBuilder<double>(
                           tween: Tween(end: position),
-                          duration: _drag != null || scrubbing
+                          duration: _drag != null || scrubbing || widget.followSamples
                               ? Duration.zero
                               : motionTime(context, 115),
                           curve: cleanEase,

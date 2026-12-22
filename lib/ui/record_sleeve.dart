@@ -196,6 +196,7 @@ class RecordRotation extends StatefulWidget {
     this.timeline,
     required this.child,
     this.periodMs = 12500,
+    this.followSamples = false,
     this.rotationKey = const ValueKey('vinyl-rotation'),
   });
   final bool playing;
@@ -203,6 +204,7 @@ class RecordRotation extends StatefulWidget {
   final ValueListenable<Timeline>? timeline;
   final Widget child;
   final int periodMs;
+  final bool followSamples;
   final Key rotationKey;
 
   @override
@@ -296,6 +298,13 @@ class _RecordRotationState extends State<RecordRotation>
       reset();
       return;
     }
+    // The 44 px dock disc moves less than one logical pixel per 120 ms
+    // sample. Share the progress frame instead of requesting a whole
+    // desktop frame at display refresh rate between samples.
+    if (widget.followSamples) {
+      _turns.value = (_turns.value + ms / widget.periodMs) % 1;
+      return;
+    }
     // Extend the rolling coast window smoothly through delivery jitter without
     // restarting the active Ticker.
     final budgetUs = (ms + 320).clamp(360, 680) * 1000;
@@ -313,7 +322,8 @@ class _RecordRotationState extends State<RecordRotation>
       oldWidget.timeline?.removeListener(update);
       widget.timeline?.addListener(update);
       reset();
-    } else if (oldWidget.playing != widget.playing) {
+    } else if (oldWidget.playing != widget.playing ||
+        oldWidget.followSamples != widget.followSamples) {
       reset();
     } else if (oldWidget.position != widget.position) {
       update();
