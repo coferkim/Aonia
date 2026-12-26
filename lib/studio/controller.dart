@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 
 import '../library/fx_audio.dart';
 import '../library/local_music_library.dart';
@@ -38,6 +40,8 @@ class _LyricClock extends ValueNotifier<Timeline> {
   Duration? _lastSample;
   int _cadence = 0;
   bool _attached = false;
+  bool _foreground = true;
+  AppLifecycleListener? _lifecycle;
   late bool _playing;
   late double _speed;
   Duration _offset = Duration.zero;
@@ -47,11 +51,28 @@ class _LyricClock extends ValueNotifier<Timeline> {
   void addListener(VoidCallback listener) {
     if (!_attached) {
       _attached = true;
+      final state = WidgetsBinding.instance.lifecycleState;
+      _foreground =
+          state == null ||
+          state == AppLifecycleState.resumed ||
+          state == AppLifecycleState.inactive;
+      _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
       studio.timeline.addListener(_sample);
       studio.addListener(_status);
       _reset();
     }
     super.addListener(listener);
+  }
+
+  void _onLifecycle(AppLifecycleState state) {
+    final foreground =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    _pulse?.cancel();
+    _pulse = null;
+    if (foreground) _reset();
   }
 
   void _status() {
@@ -73,10 +94,13 @@ class _LyricClock extends ValueNotifier<Timeline> {
     _lastSample = null;
     _cadence = 0;
     final tick = studio.timeline.value;
-    value = (position: tick.position + _offset, total: tick.total);
+    if (_foreground) {
+      value = (position: tick.position + _offset, total: tick.total);
+    }
   }
 
   void _sample() {
+    if (!_foreground) return;
     _pulse?.cancel();
     final tick = studio.timeline.value;
     final prev = _lastSample;
@@ -130,6 +154,8 @@ class _LyricClock extends ValueNotifier<Timeline> {
     if (!_attached) return;
     _attached = false;
     _pulse?.cancel();
+    _lifecycle?.dispose();
+    _lifecycle = null;
     studio.timeline.removeListener(_sample);
     studio.removeListener(_status);
   }
@@ -156,7 +182,7 @@ class StudioController extends ChangeNotifier {
     _events.addAll([
       backend.output.phase.listen(_onPhase, onError: _streamError),
       backend.output.position.listen((value) {
-        if (!_closed && !_restored) {
+        if (!_closed && !_restored && !_switching) {
           // Network backed cloud-disk streams can report the decoder's old
           // position for a few frames after seek() resolves. Keep that stale
           // sample from pulling the lyric clock back to the pre-seek line.
@@ -178,7 +204,7 @@ class StudioController extends ChangeNotifier {
         }
       }, onError: _streamError),
       backend.output.duration.listen((value) {
-        if (!_closed && value > Duration.zero) {
+        if (!_closed && !_switching && value > Duration.zero) {
           timeline.value = (position: timeline.value.position, total: value);
         }
       }, onError: _streamError),
@@ -1291,22 +1317,38 @@ class StudioController extends ChangeNotifier {
     bool? fm,
     Duration? resumeAt,
     bool resetDecoder = false,
+    int? selectionRequest,
   }) async {
+    bool selectionCurrent() =>
+        !_closed && (selectionRequest == null || selectionRequest == _source);
+
+    if (!selectionCurrent()) return;
     _preparingTrack = track;
     final continuation = current?.id == track.id && resumeAt != null;
     _resetListening(report: !continuation, completed: false);
     final account = accountRevision;
     final previous = timeline.value;
-    timeline.value = (position: Duration.zero, total: track.duration);
     _changed();
     try {
       final output = backend.output;
       if (resetDecoder && output is PlaybackPositionProbe) {
         await (output as PlaybackPositionProbe).resetDecoder();
       }
-      await backend.play(track);
+      if (!selectionCurrent()) return;
+      final native = backend;
+      if (native is NativeStudio) {
+        await native.playAtQuality(
+          track,
+          native.quality,
+          shouldStart: selectionCurrent,
+        );
+      } else {
+        await backend.play(track);
+      }
+      if (!selectionCurrent()) return;
       await _applyRate();
-      if (_closed) return;
+      if (!selectionCurrent()) return;
+      timeline.value = (position: Duration.zero, total: track.duration);
       _restored = false;
       if (fm != null) {
         privateFm = fm;
@@ -1346,6 +1388,8 @@ class StudioController extends ChangeNotifier {
           _recordPlay(track.remoteId, account),
         ]);
       }
+    } on PlaybackSelectionSuperseded {
+      return;
     } catch (_) {
       if (!_closed) timeline.value = previous;
       rethrow;
@@ -1653,10 +1697,16 @@ class StudioController extends ChangeNotifier {
       return Future.value();
     }
     final sourceChange = !identical(context, queue) || fm;
-    ++_source;
+    final request = ++_source;
     return _command(() async {
+      if (request != _source) return;
       try {
-        await _select(track, context, fm: sourceChange ? fm : null);
+        await _select(
+          track,
+          context,
+          fm: sourceChange ? fm : null,
+          selectionRequest: request,
+        );
       } on UnavailableTrack {
         if (together.room != null) {
           unawaited(together.skipUnavailableTrack(track, candidates: context));
@@ -1680,21 +1730,31 @@ class StudioController extends ChangeNotifier {
       return Future.value();
     }
     final sourceChange = !identical(context, queue);
-    ++_source;
+    final needsSelection =
+        (_restored && current?.id == track.id) ||
+        current?.id != track.id ||
+        (fm != privateFm && sourceChange) ||
+        phase == PlaybackPhase.completed ||
+        phase == PlaybackPhase.stopped;
+    final request = needsSelection ? ++_source : _source;
     return _command(() async {
+      if (needsSelection && request != _source) return;
       if (_restored && current?.id == track.id) {
         await _select(
           track,
           sourceChange ? context : queue,
           fm: sourceChange ? fm : null,
           resumeAt: timeline.value.position,
+          selectionRequest: request,
         );
-      } else if (current?.id != track.id ||
-          fm != privateFm && sourceChange ||
-          phase == PlaybackPhase.completed ||
-          phase == PlaybackPhase.stopped) {
+      } else if (needsSelection) {
         try {
-          await _select(track, context, fm: sourceChange ? fm : null);
+          await _select(
+            track,
+            context,
+            fm: sourceChange ? fm : null,
+            selectionRequest: request,
+          );
         } on UnavailableTrack {
           if (together.room != null) {
             unawaited(
@@ -1851,7 +1911,7 @@ class StudioController extends ChangeNotifier {
           continue;
         }
         try {
-          await _select(queue[target], queue);
+          await _select(queue[target], queue, selectionRequest: generation);
           if (together.room != null && trial && !_roomPlayback) {
             await _setPlaying(false);
             throw const UnavailableTrack();

@@ -5,11 +5,13 @@ class _StageBackdrop extends StatefulWidget {
     required this.studio,
     required this.track,
     required this.focusMode,
+    required this.blurCover,
     required this.background,
   });
   final StudioController studio;
   final StudioTrack track;
   final bool focusMode;
+  final bool blurCover;
   final LyricArt? background;
 
   @override
@@ -44,6 +46,7 @@ class _StageBackdropState extends State<_StageBackdrop> {
         (!syncingApp ||
             (look.appBackgroundMode == AppBackgroundMode.custom &&
                 look.appBackground != null));
+    final showCover = widget.blurCover && !showIllustrated;
     return FutureBuilder(
       future: image,
       builder: (context, snapshot) => AlbumBackdrop(
@@ -55,7 +58,8 @@ class _StageBackdropState extends State<_StageBackdrop> {
             ? snapshot.data!.toFilePath()
             : null,
         focus: widget.focusMode,
-        illustrated: showIllustrated,
+        illustrated: showIllustrated || showCover,
+        blurArtwork: showCover,
         artwork: showIllustrated
             ? LyricArtwork(
                 slot: slot,
@@ -67,6 +71,15 @@ class _StageBackdropState extends State<_StageBackdrop> {
                   placeholder: const SizedBox.expand(),
                   radius: 0,
                 ),
+              )
+            : showCover
+            ? RecordArt(
+                widget.track,
+                backend: widget.studio.backend,
+                online: true,
+                size: 1180,
+                placeholder: const SizedBox.expand(),
+                radius: 0,
               )
             : null,
         playing: widget.studio.playing,
@@ -244,10 +257,11 @@ class _StageFloatingDock extends StatelessWidget {
                   borderRadius: corners,
                   boxShadow: [
                     BoxShadow(
-                      color: (colors.dark
-                              ? const Color(0xff020308)
-                              : const Color(0xff1b2538))
-                          .withValues(alpha: colors.dark ? .26 : .10),
+                      color:
+                          (colors.dark
+                                  ? const Color(0xff020308)
+                                  : const Color(0xff1b2538))
+                              .withValues(alpha: colors.dark ? .26 : .10),
                       blurRadius: slim ? 14 : 22,
                       offset: const Offset(0, 6),
                       spreadRadius: -4,

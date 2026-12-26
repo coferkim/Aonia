@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:aonia/ui/album_backdrop.dart';
 import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/design.dart';
@@ -58,6 +60,30 @@ void main() {
       expect(find.byKey(key), findsNothing);
       await tester.pumpWidget(app(dynamicScene: false));
       expect(find.byKey(key), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'classic and dual-line lyric backdrops use a softly blurred cover',
+    (tester) async {
+      await tester.pumpWidget(
+        const CupertinoApp(
+          home: AlbumBackdrop(
+            art: null,
+            focus: true,
+            illustrated: true,
+            blurArtwork: true,
+            artwork: ColoredBox(color: Color(0xff456789)),
+          ),
+        ),
+      );
+      await tester.pump();
+      final blur = tester.widget<ImageFiltered>(
+        find.byKey(const ValueKey('lyric-cover-backdrop-blur')),
+      );
+      expect(blur.enabled, isTrue);
+      expect(blur.imageFilter, isA<ui.ImageFilter>());
       await tester.pumpWidget(const SizedBox());
     },
   );

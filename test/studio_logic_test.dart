@@ -152,6 +152,34 @@ void main() {
       await studio.toggle(fixtureTracks.first, fixtureTracks);
       expect(studio.playing, true);
     });
+
+    test(
+      'slow playlist changes keep the old clock and skip obsolete queued songs',
+      () async {
+        await studio.play(fixtureTracks.first, fixtureTracks);
+        await studio.seek(const Duration(seconds: 7));
+        final before = studio.timeline.value;
+        final started = Completer<void>();
+        final release = Completer<void>();
+        backend.beforePlay = (track) async {
+          if (track.id != fixtureTracks[1].id) return;
+          if (!started.isCompleted) started.complete();
+          await release.future;
+        };
+
+        final stale = studio.play(fixtureTracks[1], [fixtureTracks[1]]);
+        await started.future;
+        expect(studio.timeline.value, before);
+        final latest = studio.play(fixtureTracks.last, [fixtureTracks.last]);
+        release.complete();
+        await Future.wait([stale, latest]);
+
+        expect(studio.current, fixtureTracks.last);
+        expect(studio.queue, [fixtureTracks.last]);
+        expect(studio.timeline.value.position, Duration.zero);
+        expect(studio.timeline.value.total, fixtureTracks.last.duration);
+      },
+    );
   });
 
   group('NativeStudio', () {

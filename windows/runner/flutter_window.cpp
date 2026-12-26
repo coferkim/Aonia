@@ -110,9 +110,8 @@ void SetIslandRegion(HWND window, aonia::IslandRegion state) {
   // border, the sides taper inward, and the lower corners stay rounded.
   HRGN region;
   if (state == aonia::IslandRegion::compact) {
-    // Sample the same Bezier edges as _IslandShape(0) in Flutter. A few
-    // manually chosen polygon corners made the tiny, 15-DIP trigger visibly
-    // angular at some display scales.
+    // Match _IslandShape(0) in Flutter. Keep the screen edge square and form
+    // each lower side from a true quarter-circle into the flat bottom.
     const double scale = static_cast<double>(frame.right) / aonia::kIslandWidth;
     const auto point = [cx, scale](double x, double y) {
       return POINT{cx + static_cast<LONG>(
@@ -121,8 +120,8 @@ void SetIslandRegion(HWND window, aonia::IslandRegion state) {
     };
     std::vector<POINT> points;
     points.reserve(54);
-    points.push_back(point(139, 0));
-    points.push_back(point(261, 0));
+    points.push_back(point(134, 0));
+    points.push_back(point(266, 0));
     const auto cubic = [&points, &point](double x0, double y0, double x1,
                                          double y1, double x2, double y2,
                                          double x3, double y3) {
@@ -137,13 +136,9 @@ void SetIslandRegion(HWND window, aonia::IslandRegion state) {
         points.push_back(point(x, y));
       }
     };
-    cubic(261, 0, 263.75, 0, 266, 3.3, 266, 6);
-    points.push_back(point(266, 10));
-    cubic(266, 10, 266, 10, 262.6, 15, 261, 15);
-    points.push_back(point(139, 15));
-    cubic(139, 15, 137.4, 15, 134, 10, 134, 10);
-    points.push_back(point(134, 6));
-    cubic(134, 6, 134, 3.3, 136.7, 0, 140, 0);
+    cubic(266, 0, 266, 8.2843, 259.2843, 15, 251, 15);
+    points.push_back(point(149, 15));
+    cubic(149, 15, 140.7157, 15, 134, 8.2843, 134, 0);
     region = CreatePolygonRgn(points.data(), static_cast<int>(points.size()), WINDING);
   } else {
     // During the morph keep the small trigger connected to the expanded card.
@@ -153,7 +148,7 @@ void SetIslandRegion(HWND window, aonia::IslandRegion state) {
   if (state == aonia::IslandRegion::expanded) {
     HRGN panel = CreateRoundRectRgn(cx - dip(200) - 1, dip(aonia::kIslandGap),
                                     cx + dip(200) + 2, dip(aonia::kIslandHeight) + 2,
-                                    dip(40), dip(40));
+                                    dip(80), dip(80));
     if (panel) {
       if (region) CombineRgn(region, region, panel, RGN_OR);
       DeleteObject(panel);
@@ -540,6 +535,8 @@ bool FlutterWindow::OnCreate() {
       ShowWindow(window, SW_SHOWNOACTIVATE);
       SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else if (name == "hideIsland" && dynamic_island_) {
+      ShowWindow(window, SW_HIDE);
     } else if (name == "islandRegion" && dynamic_island_ && call.arguments()) {
       if (const auto state = std::get_if<std::string>(call.arguments())) {
         island_region_ = *state == "compact" ? aonia::IslandRegion::compact

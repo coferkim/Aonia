@@ -45,6 +45,7 @@ abstract interface class QualityPlayback {
     StudioTrack track,
     String level, {
     bool requireMatch,
+    bool Function()? shouldStart,
   });
 }
 
@@ -178,7 +179,14 @@ class NativeStudio
     StudioTrack track,
     String level, {
     bool requireMatch = false,
+    bool Function()? shouldStart,
   }) async {
+    void checkRequest() {
+      if (shouldStart != null && !shouldStart()) {
+        throw const PlaybackSelectionSuperseded();
+      }
+    }
+
     if (track.isLocal) {
       final library = localLibrary;
       Uri? uri;
@@ -186,6 +194,7 @@ class NativeStudio
         final local = await library.track(track.id);
         if (local != null) uri = await library.audioUri(local);
       }
+      checkRequest();
       if (uri == null) throw const UnavailableTrack();
       await output.playFile(File.fromUri(uri));
       streamLevel = null;
@@ -195,6 +204,7 @@ class NativeStudio
       return;
     }
     final processed = requireMatch ? null : await _spatialTrack(track, level);
+    checkRequest();
     if (processed != null) {
       try {
         await output.playFile(processed);
@@ -208,6 +218,7 @@ class NativeStudio
       }
     }
     final cached = await mediaCache.cached(track, level);
+    checkRequest();
     if (cached != null) {
       try {
         await output.playFile(cached);
@@ -222,6 +233,7 @@ class NativeStudio
     }
     final scope = _cacheScope;
     final source = await _playbackSource(track, level);
+    checkRequest();
     if (requireMatch && (source.level != level || source.preview)) {
       throw StudioError(
         source.preview
@@ -844,6 +856,10 @@ class StudioError implements Exception {
 
 class UnavailableTrack extends StudioError {
   const UnavailableTrack() : super('这首歌暂无授权播放地址');
+}
+
+class PlaybackSelectionSuperseded implements Exception {
+  const PlaybackSelectionSuperseded();
 }
 
 Future<NativeStudio> openStudio({Directory? storage}) async {

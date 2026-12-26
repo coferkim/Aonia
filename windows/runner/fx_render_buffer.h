@@ -11,6 +11,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <condition_variable>
+#include <chrono>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -132,6 +135,110 @@ class FxPlaybackTimeline {
 
   double position_ms_ = 0.0;
   double duration_ms_ = 0.0;
+};
+
+// Network decoders may take longer than one WASAPI period to produce a sample.
+// Keep that blocking read on the decoder thread and let the render thread pull
+// only already-decoded PCM from this bounded, seek-resettable queue.
+class FxPcmRingBuffer {
+ public:
+  explicit FxPcmRingBuffer(size_t capacity_frames)
+      : capacity_frames_(capacity_frames), samples_(capacity_frames * 2) {}
+
+  template <typename Active>
+  bool Push(const float* stereo, size_t frames, size_t epoch, Active active) {
+    if (!stereo || frames == 0 || frames > capacity_frames_) return false;
+    std::unique_lock<std::mutex> lock(mutex_);
+    writable_.wait(lock, [&] {
+      return closed_ || epoch != epoch_ || !active() ||
+             capacity_frames_ - count_ >= frames;
+    });
+    if (closed_ || epoch != epoch_ || !active()) return false;
+    const size_t first = (std::min)(frames, capacity_frames_ - write_);
+    std::memcpy(samples_.data() + write_ * 2, stereo,
+                first * 2 * sizeof(float));
+    const size_t second = frames - first;
+    if (second != 0) {
+      std::memcpy(samples_.data(), stereo + first * 2,
+                  second * 2 * sizeof(float));
+    }
+    write_ = (write_ + frames) % capacity_frames_;
+    count_ += frames;
+    lock.unlock();
+    readable_.notify_all();
+    return true;
+  }
+
+  size_t Pop(float* stereo, size_t frames) {
+    if (!stereo || frames == 0) return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const size_t take = (std::min)(frames, count_);
+    const size_t first = (std::min)(take, capacity_frames_ - read_);
+    std::memcpy(stereo, samples_.data() + read_ * 2,
+                first * 2 * sizeof(float));
+    const size_t second = take - first;
+    if (second != 0) {
+      std::memcpy(stereo + first * 2, samples_.data(),
+                  second * 2 * sizeof(float));
+    }
+    read_ = (read_ + take) % capacity_frames_;
+    count_ -= take;
+    if (take != 0) writable_.notify_all();
+    return take;
+  }
+
+  template <typename Ready>
+  bool WaitForFrames(size_t frames, Ready ready,
+                     std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    readable_.wait_for(lock, timeout, [&] {
+      return count_ >= frames || closed_ || ready();
+    });
+    return count_ >= frames;
+  }
+
+  size_t AvailableFrames() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return count_;
+  }
+
+  size_t capacity_frames() const { return capacity_frames_; }
+
+  size_t Reset() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    read_ = write_ = count_ = 0;
+    ++epoch_;
+    writable_.notify_all();
+    readable_.notify_all();
+    return epoch_;
+  }
+
+  size_t epoch() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return epoch_;
+  }
+
+  void WakeAll() {
+    readable_.notify_all();
+    writable_.notify_all();
+  }
+
+  void Close() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      closed_ = true;
+    }
+    readable_.notify_all();
+    writable_.notify_all();
+  }
+
+ private:
+  const size_t capacity_frames_;
+  std::vector<float> samples_;
+  mutable std::mutex mutex_;
+  std::condition_variable readable_, writable_;
+  size_t read_ = 0, write_ = 0, count_ = 0, epoch_ = 0;
+  bool closed_ = false;
 };
 
 class FxRenderBuffer {

@@ -32,6 +32,7 @@ void main() {
     bool playing = true,
     bool closing = false,
     bool calm = false,
+    bool active = true,
     double width = 400,
   }) async {
     await tester.pumpWidget(
@@ -58,6 +59,7 @@ void main() {
                 ),
                 timeline: timeline,
                 shown: true,
+                active: active,
                 closing: closing,
                 onClosed: () => closed = true,
                 onExpanded: expanded.add,
@@ -86,6 +88,10 @@ void main() {
       silhouette(tester).getBounds(),
       const Rect.fromLTWH(0, 12, 400, 194),
     );
+    expect(silhouette(tester).contains(const Offset(390, 180)), isTrue);
+    expect(silhouette(tester).contains(const Offset(399, 180)), isFalse);
+    expect(silhouette(tester).contains(const Offset(10, 180)), isTrue);
+    expect(silhouette(tester).contains(const Offset(1, 180)), isFalse);
     final panel = tester.getRect(keyed('desktop-dynamic-island-expanded'));
     expect(panel, const Rect.fromLTWH(200, 12, 400, 194));
     expect(
@@ -124,6 +130,9 @@ void main() {
     expect(handle.contains(const Offset(200, 14.5)), isTrue);
     expect(handle.contains(const Offset(134, 14)), isFalse);
     expect(handle.contains(const Offset(150, 14)), isTrue);
+    expect(handle.contains(const Offset(141, 12)), isTrue);
+    expect(handle.contains(const Offset(136, 13)), isFalse);
+    expect(handle.contains(const Offset(134.5, 14.5)), isFalse);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(0, 100));
     await mouse.moveTo(const Offset(50, 100));
@@ -186,6 +195,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(expanded.last, isTrue);
       await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'fullscreen suppression hides an expanded island at compact size',
+    (tester) async {
+      await show(tester);
+      await tester.pumpAndSettle();
+      expect(expanded, [true]);
+      await show(tester, active: false);
+      await tester.pumpAndSettle();
+      expect(expanded, [true, false]);
+      expect(regions.last, IslandRegion.compact);
+      expect(
+        silhouette(tester).getBounds(),
+        const Rect.fromLTWH(134, 0, 132, 15),
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

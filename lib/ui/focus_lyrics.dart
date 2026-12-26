@@ -71,6 +71,8 @@ class _WordLightState extends State<_WordLight>
   double _playMs = 0;
   bool _playing = false;
   bool _useSweep = true;
+  bool _foreground = true;
+  late final AppLifecycleListener lifecycle;
 
   ValueNotifier<Timeline> get _clock => widget.studio.lyricTimeline;
 
@@ -108,7 +110,7 @@ class _WordLightState extends State<_WordLight>
   }
 
   void _ensureTicking() {
-    if (_ticker.isActive) return;
+    if (!_foreground || _ticker.isActive) return;
     _lastTick = Duration.zero;
     _ticker.start();
   }
@@ -116,10 +118,31 @@ class _WordLightState extends State<_WordLight>
   @override
   void initState() {
     super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground =
+        state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     _initBuffers();
     _playing = widget.studio.playing;
     _clock.addListener(_onClock);
     widget.studio.addListener(_onStudio);
+    sync(initial: true);
+  }
+
+  void _onLifecycle(AppLifecycleState state) {
+    final foreground =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (!foreground) {
+      _ticker.stop();
+      _lastTick = Duration.zero;
+      return;
+    }
+    _lastNowMs = null;
     sync(initial: true);
   }
 
@@ -271,7 +294,7 @@ class _WordLightState extends State<_WordLight>
   }
 
   void _onTick(Duration elapsed) {
-    if (!_playing) {
+    if (!_playing || !_foreground) {
       _ticker.stop();
       return;
     }
@@ -367,6 +390,7 @@ class _WordLightState extends State<_WordLight>
 
   @override
   void dispose() {
+    lifecycle.dispose();
     _clock.removeListener(_onClock);
     widget.studio.removeListener(_onStudio);
     _ticker.dispose();
@@ -412,9 +436,7 @@ class _WordLightState extends State<_WordLight>
                       highlight,
                       white,
                       colors.dark ? .28 : .72,
-                    )!.withValues(
-                      alpha: (colors.dark ? .41 : .34) * effective,
-                    ),
+                    )!.withValues(alpha: (colors.dark ? .41 : .34) * effective),
                     blurRadius: 13,
                   ),
                 ]
@@ -463,14 +485,22 @@ class _WordLightState extends State<_WordLight>
         }
         for (var i = leadEnd; i < restStart; i++) {
           final g = reduced ? (i == active ? 1.0 : 0.0) : _glow[i];
-          final s = reduced ? ((i < done || i == active) ? 1.0 : 0.0) : _sung[i];
+          final s = reduced
+              ? ((i < done || i == active) ? 1.0 : 0.0)
+              : _sung[i];
           if (g <= .01 && s >= .995) {
             children.add(
-              TextSpan(text: parts[i].text, style: TextStyle(color: sung)),
+              TextSpan(
+                text: parts[i].text,
+                style: TextStyle(color: sung),
+              ),
             );
           } else if (g <= .01 && s <= .005) {
             children.add(
-              TextSpan(text: parts[i].text, style: TextStyle(color: upcoming)),
+              TextSpan(
+                text: parts[i].text,
+                style: TextStyle(color: upcoming),
+              ),
             );
           } else {
             children.add(lit(i, g, s));
@@ -683,18 +713,23 @@ class _KaraokeLayoutCache {
     canvas.translate(pad, pad);
     painter.paint(canvas, Offset.zero);
     final picture = recorder.endRecording();
-    picture.toImage(pxW, pxH).then((image) {
-      picture.dispose();
-      if (_disposed || gen != _bakeGen) {
-        image.dispose();
-        return;
-      }
-      litImage?.dispose();
-      litImage = image;
-      onBaked?.call();
-    }, onError: (Object _, StackTrace _) {
-      picture.dispose();
-    });
+    picture
+        .toImage(pxW, pxH)
+        .then(
+          (image) {
+            picture.dispose();
+            if (_disposed || gen != _bakeGen) {
+              image.dispose();
+              return;
+            }
+            litImage?.dispose();
+            litImage = image;
+            onBaked?.call();
+          },
+          onError: (Object _, StackTrace _) {
+            picture.dispose();
+          },
+        );
   }
 
   void ensure({
@@ -791,8 +826,7 @@ class _KaraokeLayoutCache {
         ? 0.0
         : rawLines.fold<int>(0, (s, r) => s + r.trim().length) /
               rawLines.length;
-    isVertical =
-        rawLines.length >= 3 && avgNonEmpty > 0 && avgNonEmpty <= 2.2;
+    isVertical = rawLines.length >= 3 && avgNonEmpty > 0 && avgNonEmpty <= 2.2;
 
     final lineBands = <_SweepLineBand>[];
     for (final m in metrics) {
@@ -862,7 +896,8 @@ class _KaraokeLayoutCache {
       final last = words.last;
       final totalSpan = math.max(
         120,
-        last.startMs + (last.durationMs > 0 ? last.durationMs : 120) -
+        last.startMs +
+            (last.durationMs > 0 ? last.durationMs : 120) -
             first.startMs,
       );
       final totalW = lineBands.fold<double>(
@@ -947,6 +982,27 @@ class _KaraokeSweepPainter extends CustomPainter {
   final List<Shadow> litShadows;
   final double Function() playMs;
   final VoidCallback? onBaked;
+
+  Rect lineClipRect(int bandIndex, Size size) {
+    final bands = cache.bands;
+    final band = bands[bandIndex];
+    final vPad = math.min(
+      _KaraokeLayoutCache.pad,
+      (band.bottom - band.top) * .45,
+    );
+    final laneTop = bandIndex == 0
+        ? -_KaraokeLayoutCache.pad
+        : (bands[bandIndex - 1].bottom + band.top) * .5;
+    final laneBottom = bandIndex == bands.length - 1
+        ? size.height + _KaraokeLayoutCache.pad
+        : (band.bottom + bands[bandIndex + 1].top) * .5;
+    return Rect.fromLTRB(
+      -_KaraokeLayoutCache.pad,
+      math.max(band.top - vPad, laneTop),
+      size.width + _KaraokeLayoutCache.pad,
+      math.min(band.bottom + vPad, laneBottom),
+    );
+  }
 
   void _drawTextureSlice(
     Canvas canvas,
@@ -1153,7 +1209,8 @@ class _KaraokeSweepPainter extends CustomPainter {
 
     // 2. Paint each visual line left-to-right: direct GPU texture blit for the
     // already-lit span + zero-saveLayer cosine-eased alpha strips at the edge.
-    for (final band in bands) {
+    for (var bandIndex = 0; bandIndex < bands.length; bandIndex++) {
+      final band = bands[bandIndex];
       final segs = band.segments;
       if (segs.isEmpty) continue;
       double? sweepX;
@@ -1182,13 +1239,7 @@ class _KaraokeSweepPainter extends CustomPainter {
       }
 
       if (!anyStarted) continue;
-      final vPad = math.min(glowPad, (band.bottom - band.top) * .45);
-      final bandRect = Rect.fromLTRB(
-        -glowPad,
-        band.top - vPad,
-        size.width + glowPad,
-        band.bottom + vPad,
-      );
+      final bandRect = lineClipRect(bandIndex, size);
 
       if (allDone && now >= lastEndMs + 100) {
         if (litImg != null) {
@@ -1503,16 +1554,16 @@ class _FocusLyrics extends StatelessWidget {
                   // Slender luminous editorial divider separating the active
                   // line from the upcoming companion line.
                   if (reduced)
-                    Container(
-                      width: 64,
-                      height: 1.5,
-                      color: colors.rule,
-                    )
+                    Container(width: 64, height: 1.5, color: colors.rule)
                   else
                     TweenAnimationBuilder<double>(
                       tween: Tween(begin: 0, end: 1),
                       duration: duration,
-                      curve: const Interval(.14, .92, curve: Curves.easeOutCubic),
+                      curve: const Interval(
+                        .14,
+                        .92,
+                        curve: Curves.easeOutCubic,
+                      ),
                       builder: (_, t, _) => Transform.scale(
                         scaleX: .35 + .65 * t,
                         child: Container(
@@ -1524,7 +1575,8 @@ class _FocusLyrics extends StatelessWidget {
                               colors: [
                                 clear,
                                 colors.accent.withValues(
-                                  alpha: (colors.dark ? .62 : .48) *
+                                  alpha:
+                                      (colors.dark ? .62 : .48) *
                                       (.25 + .65 * t),
                                 ),
                                 clear,

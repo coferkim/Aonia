@@ -50,23 +50,18 @@ void main() {
       backend.output.positions.add(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 32));
 
-      // Active plane (0) has both text plane and sibling glow plane.
+      // Timed syllables own their glow. A whole-line overlay would make dark
+      // mode look fully sung as soon as the first word starts.
       final plane0 = find.byKey(const ValueKey(('orbit-plane', 0)));
       expect(plane0, findsOneWidget);
-      expect(
-        find.byKey(const ValueKey(('orbit-glow-plane', 0))),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey(('orbit-glow-plane', 0))), findsNothing);
       // Verify Orbit preserves the exact v1.7.4 base fontSize (100) so
       // Align + FittedBox fills split/stacked rows without shrinking gaps.
       final orbitBox0 = find.byKey(const ValueKey(('orbit-box', 0)));
       expect(orbitBox0, findsOneWidget);
       final textStyleWidget = tester.widget<DefaultTextStyle>(
         find
-            .descendant(
-              of: orbitBox0,
-              matching: find.byType(DefaultTextStyle),
-            )
+            .descendant(of: orbitBox0, matching: find.byType(DefaultTextStyle))
             .first,
       );
       expect(textStyleWidget.style.fontSize, 100);
@@ -80,14 +75,8 @@ void main() {
 
       // Distant stops (2 and 3) mount blurred text planes but skip glow planes.
       expect(find.byKey(const ValueKey(('orbit-plane', 2))), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey(('orbit-glow-plane', 2))),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey(('orbit-glow-plane', 3))),
-        findsNothing,
-      );
+      expect(find.byKey(const ValueKey(('orbit-glow-plane', 2))), findsNothing);
+      expect(find.byKey(const ValueKey(('orbit-glow-plane', 3))), findsNothing);
 
       // Switching lines keeps permanent RepaintBoundary caches and handles
       // rapid seeks + async texture bake cancellation cleanly on dispose.
@@ -120,12 +109,73 @@ void main() {
       final imgFile = File('${dir.path}/bg.png');
       // Minimal valid 1x1 PNG.
       imgFile.writeAsBytesSync(const <int>[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
-        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
-        0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x00,
+        0x00,
+        0x00,
+        0x0D,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x08,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x1F,
+        0x15,
+        0xC4,
+        0x89,
+        0x00,
+        0x00,
+        0x00,
+        0x0A,
+        0x49,
+        0x44,
+        0x41,
+        0x54,
+        0x78,
+        0x9C,
+        0x63,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x05,
+        0x00,
+        0x01,
+        0x0D,
+        0x0A,
+        0x2D,
+        0xB4,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x49,
+        0x45,
+        0x4E,
+        0x44,
+        0xAE,
+        0x42,
+        0x60,
+        0x82,
       ]);
 
       final look = Appearance(directory: dir);

@@ -136,7 +136,9 @@ class _ReadmeBackend
     StudioTrack track,
     String level, {
     bool requireMatch = false,
+    bool Function()? shouldStart,
   }) async {
+    if (shouldStart != null && !shouldStart()) return;
     streamLevel = level;
     trial = false;
     final total = track.duration > Duration.zero

@@ -34,6 +34,7 @@ class DynamicIslandBridge {
   Process? _child;
   int _generation = 0;
   bool _expanded = false;
+  bool _fullscreenSuppressed = false;
   String? _id, _path;
   Timer? _startup;
 
@@ -71,12 +72,23 @@ class DynamicIslandBridge {
         onDone: disconnected,
       );
       _startup = Timer(const Duration(seconds: 10), disconnected);
+      if (_fullscreenSuppressed) {
+        _send({'type': 'visibility', 'visible': false});
+      }
       player.addListener(_sync);
       appearance?.addListener(_sync);
       _sync();
     } on Exception {
       if (generation == _generation) close();
     }
+  }
+
+  /// Keep the independent desktop companion off-screen while the lyric stage
+  /// owns the monitor, then restore its compact state when the stage closes.
+  void setFullscreen(bool value) {
+    if (_fullscreenSuppressed == value) return;
+    _fullscreenSuppressed = value;
+    _send({'type': 'visibility', 'visible': !value});
   }
 
   void _sync() {
@@ -236,7 +248,7 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
   ));
   StreamSubscription<PlayerPacket>? input;
   FloatingState? state;
-  bool closing = false, shown = false;
+  bool closing = false, shown = false, suppressed = false;
 
   @override
   void initState() {
@@ -271,6 +283,12 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
           }
         });
       }
+    } else if (packet['type'] == 'visibility' && packet['visible'] is bool) {
+      final visible = packet['visible'] == true;
+      setState(() => suppressed = !visible);
+      final method = visible ? 'showIsland' : 'hideIsland';
+      unawaited(dynamicIslandChannel.invokeMethod<void>(method));
+      return;
     } else if (packet['type'] != 'cursor' || packet['track'] != state?.track) {
       return;
     }
@@ -326,6 +344,7 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
             data: data,
             timeline: timeline,
             shown: shown,
+            active: !suppressed,
             closing: closing,
             onClosed: quit,
             onExpanded: (value) => send({'type': 'expanded', 'value': value}),
@@ -355,6 +374,7 @@ class DynamicIslandSurface extends StatefulWidget {
     required this.data,
     required this.timeline,
     required this.shown,
+    this.active = true,
     required this.closing,
     required this.onClosed,
     required this.onExpanded,
@@ -364,7 +384,7 @@ class DynamicIslandSurface extends StatefulWidget {
 
   final FloatingState data;
   final ValueNotifier<Timeline> timeline;
-  final bool shown, closing;
+  final bool shown, active, closing;
   final VoidCallback onClosed;
   final ValueChanged<bool> onExpanded;
   final ValueChanged<IslandRegion> onRegion;
@@ -403,6 +423,16 @@ class _DynamicIslandSurfaceState extends State<DynamicIslandSurface>
           .then((_) {
             if (mounted) widget.onClosed();
           });
+    } else if (oldWidget.active && !widget.active) {
+      collapse?.cancel();
+      motion.stop();
+      motion.value = 0;
+      inside = false;
+      if (expanded) {
+        expanded = false;
+        widget.onExpanded(false);
+      }
+      widget.onRegion(IslandRegion.compact);
     } else if (!oldWidget.shown && widget.shown) {
       open();
     }
@@ -415,7 +445,7 @@ class _DynamicIslandSurfaceState extends State<DynamicIslandSurface>
 
   void showPanel() {
     collapse?.cancel();
-    if (expanded || widget.closing || !widget.shown) return;
+    if (expanded || widget.closing || !widget.shown || !widget.active) return;
     expanded = true;
     widget.onRegion(IslandRegion.moving);
     widget.onExpanded(true);
@@ -635,10 +665,10 @@ class _IslandShape extends CustomClipper<Path> {
     final bottom = size.height;
     final topHalf = (66 * (1 - t) + 200 * t) * sx;
     final sideHalf = (66 * (1 - t) + 200 * t) * sx;
-    final bottomFlatHalf = (61 * (1 - t) + 160 * t) * sx;
-    final bottomCorner = (5 * (1 - t) + 40 * t) * math.min(sx, sy);
-    final topInset = (5 * (1 - t) + 40 * t) * math.min(sx, sy);
-    final topCorner = (6 * (1 - t) + 40 * t) * math.min(sx, sy);
+    final bottomFlatHalf = (51 * (1 - t) + 160 * t) * sx;
+    final bottomCorner = (15 * (1 - t) + 40 * t) * math.min(sx, sy);
+    final topCorner = 40 * t * math.min(sx, sy);
+    final topInset = topCorner;
     final compactHeight = _handle.height * sy;
     final height = compactHeight * (1 - t) + (bottom - top) * t;
     final sideBottom = top + height;
@@ -647,36 +677,36 @@ class _IslandShape extends CustomClipper<Path> {
       ..moveTo(cx - topHalf + topInset, top)
       ..lineTo(cx + topHalf - topInset, top)
       ..cubicTo(
-        cx + topHalf - topInset * .45,
+        cx + topHalf - topInset + topCorner * _quarterCircleKappa,
         top,
-        cx + topHalf,
-        top + topCorner * .55,
+        cx + topHalf - topInset + topCorner,
+        top + topCorner * (1 - _quarterCircleKappa),
         cx + topHalf,
         top + topCorner,
       )
       ..lineTo(cx + sideHalf, sideY)
       ..cubicTo(
         cx + sideHalf,
-        sideY,
-        cx + bottomFlatHalf + bottomCorner * .32,
+        sideY + bottomCorner * _quarterCircleKappa,
+        cx + bottomFlatHalf + bottomCorner * _quarterCircleKappa,
         sideBottom,
         cx + bottomFlatHalf,
         sideBottom,
       )
       ..lineTo(cx - bottomFlatHalf, sideBottom)
       ..cubicTo(
-        cx - bottomFlatHalf - bottomCorner * .32,
+        cx - bottomFlatHalf - bottomCorner * _quarterCircleKappa,
         sideBottom,
         cx - sideHalf,
-        sideY,
+        sideY + bottomCorner * _quarterCircleKappa,
         cx - sideHalf,
         sideY,
       )
       ..lineTo(cx - topHalf, top + topCorner)
       ..cubicTo(
         cx - topHalf,
-        top + topCorner * .55,
-        cx - topHalf + topCorner * .45,
+        top + topCorner * (1 - _quarterCircleKappa),
+        cx - topHalf + topCorner * (1 - _quarterCircleKappa),
         top,
         cx - topHalf + topCorner,
         top,
@@ -687,6 +717,8 @@ class _IslandShape extends CustomClipper<Path> {
   @override
   bool shouldReclip(_IslandShape oldClipper) => t != oldClipper.t;
 }
+
+const _quarterCircleKappa = .5522847498307936;
 
 class _IslandPlayer extends StatelessWidget {
   const _IslandPlayer({

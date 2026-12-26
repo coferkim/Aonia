@@ -89,6 +89,7 @@ class TestStudio implements StudioBackend {
   final played = <String>[], terms = <String>[];
   bool denyPlayback = false, failSave = false;
   Future<List<StudioTrack>> Function(String)? remoteSearch;
+  Future<void> Function(StudioTrack)? beforePlay;
   Future<String> Function(StudioTrack)? readLyrics;
   Future<Uri?> Function(StudioTrack, bool)? readArt;
   @override
@@ -111,6 +112,7 @@ class TestStudio implements StudioBackend {
 
   @override
   Future<void> play(StudioTrack track) async {
+    await beforePlay?.call(track);
     if (denyPlayback) throw const StudioError('这首歌暂无授权播放地址');
     played.add(track.id);
     output.phases.add(PlaybackPhase.playing);

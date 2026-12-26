@@ -154,6 +154,8 @@ class _FlyingLineState extends State<_FlyingLine>
   double _gaze = 0, _gazeVel = 0;
   int? _lastPosMs;
   bool _reanchoredBySeek = false;
+  bool _foreground = true;
+  late final AppLifecycleListener lifecycle;
   Size _stageSize = const Size(1280, 720);
   bool _hasStageSize = false;
   final _glowAlpha = <int, ValueNotifier<double>>{};
@@ -310,13 +312,13 @@ class _FlyingLineState extends State<_FlyingLine>
   }
 
   void _onPhaseTick() {
-    if (_idleBlend.value > 0 && !widget.calm) {
+    if (_foreground && _idleBlend.value > 0 && !widget.calm) {
       _frameTick.value++;
     }
   }
 
   void _syncIdleSway({bool snapZero = false}) {
-    if (snapZero || widget.calm) {
+    if (snapZero || widget.calm || !_foreground) {
       _idleBlend.stop();
       _idleBlend.value = 0;
       _phaseOrigin = _lastPhase;
@@ -378,7 +380,7 @@ class _FlyingLineState extends State<_FlyingLine>
   }
 
   void _ensureTicking() {
-    if (widget.calm || _ticker.isActive) return;
+    if (!_foreground || widget.calm || _ticker.isActive) return;
     _lastFrame = Duration.zero;
     _ticker.start();
     _syncIdleSway();
@@ -400,6 +402,10 @@ class _FlyingLineState extends State<_FlyingLine>
 
   void _onClock() {
     final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    if (!_foreground) {
+      _lastPosMs = nowMs;
+      return;
+    }
     final prevMs = _lastPosMs;
     _lastPosMs = nowMs;
     if (widget.calm) return;
@@ -416,6 +422,10 @@ class _FlyingLineState extends State<_FlyingLine>
   }
 
   void _onTick(Duration elapsed) {
+    if (!_foreground) {
+      _ticker.stop();
+      return;
+    }
     final dt = ((elapsed - _lastFrame).inMicroseconds / 1e6).clamp(0.0, .5);
     _lastFrame = elapsed;
     if (dt <= 0) return;
@@ -508,10 +518,35 @@ class _FlyingLineState extends State<_FlyingLine>
   @override
   void initState() {
     super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground =
+        state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     playing = widget.studio.playing;
     goal = route.stopFor[widget.index];
     _reanchor(widget.studio.lyricTimeline.value.position.inMilliseconds);
     widget.studio.lyricTimeline.addListener(_onClock);
+  }
+
+  void _onLifecycle(AppLifecycleState state) {
+    final foreground =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (!foreground) {
+      _ticker.stop();
+      _idleBlend.stop();
+      _lastFrame = Duration.zero;
+      _lastPosMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+      return;
+    }
+    final nowMs = widget.studio.lyricTimeline.value.position.inMilliseconds;
+    _reanchor(nowMs);
+    _frameTick.value++;
+    if (playing && _needsMotion(nowMs)) _ensureTicking();
   }
 
   @override
@@ -574,6 +609,7 @@ class _FlyingLineState extends State<_FlyingLine>
 
   @override
   void dispose() {
+    lifecycle.dispose();
     widget.studio.lyricTimeline.removeListener(_onClock);
     _attachedPhase?.removeListener(_onPhaseTick);
     _attachedPhase = null;
@@ -628,7 +664,7 @@ class _FlyingLineState extends State<_FlyingLine>
           final live = current && !widget.intro;
           final row = widget.lines[i];
           if (emissive) {
-            if (!glow || cue || widget.intro) {
+            if (!glow || cue || widget.intro || row.words.isNotEmpty) {
               return ExcludeSemantics(
                 child: RichText(
                   softWrap: false,
@@ -758,18 +794,18 @@ class _FlyingLineState extends State<_FlyingLine>
           );
           final stopBox = group.boxSize(size);
           ({Widget text, Widget? glow}) styledSingle() {
+            final row = widget.lines[last];
             if (group.layout == _OrbitLayout.singleWide ||
                 group.parts.isEmpty) {
               return (
                 text: fitted(phrase(last)),
-                glow: glow && !widget.intro
+                glow: glow && !widget.intro && row.words.isEmpty
                     ? fitted(phrase(last, emissive: true))
                     : null,
               );
             }
             final current = last == index;
             final live = current && !widget.intro;
-            final row = widget.lines[last];
             final baseColor = (current && widget.intro)
                 ? c.ink.withValues(alpha: .62)
                 : c.ink;
@@ -1054,7 +1090,10 @@ class _FlyingLineState extends State<_FlyingLine>
                 child: body,
               );
             }
-            final Widget? glowBody = glow && !widget.intro
+            final hasTimedWords = group.parts.any(
+              (part) => part.words.isNotEmpty,
+            );
+            final Widget? glowBody = glow && !widget.intro && !hasTimedWords
                 ? layoutBody(emissive: true)
                 : null;
             return (
@@ -1111,7 +1150,10 @@ class _FlyingLineState extends State<_FlyingLine>
               multiColumn(emissive: false),
               boxKey: ValueKey(('orbit-box', last)),
             ),
-            glow: glow && !widget.intro
+            glow:
+                glow &&
+                    !widget.intro &&
+                    !group.parts.any((part) => part.words.isNotEmpty)
                 ? wrapBox(multiColumn(emissive: true))
                 : null,
             glowMarkers: glowMarkers,
@@ -1702,6 +1744,8 @@ class _DialogueCamera extends StatefulWidget {
 class _DialogueCameraState extends State<_DialogueCamera>
     with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_onTick);
+  late final AppLifecycleListener lifecycle;
+  bool foreground = true;
   final _tick = ValueNotifier<int>(0);
   Duration _last = Duration.zero;
   double _x = 0, _vx = 0;
@@ -1739,12 +1783,16 @@ class _DialogueCameraState extends State<_DialogueCamera>
   }
 
   void _ensureTicking() {
-    if (widget.calm || _ticker.isActive) return;
+    if (!foreground || widget.calm || _ticker.isActive) return;
     _last = Duration.zero;
     _ticker.start();
   }
 
   void _onTick(Duration elapsed) {
+    if (!foreground) {
+      _ticker.stop();
+      return;
+    }
     final dt = ((elapsed - _last).inMicroseconds / 1e6).clamp(0.0, .25);
     _last = elapsed;
     if (dt <= 0) return;
@@ -1785,7 +1833,27 @@ class _DialogueCameraState extends State<_DialogueCamera>
   @override
   void initState() {
     super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    foreground =
+        state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     _snap();
+  }
+
+  void _onLifecycle(AppLifecycleState state) {
+    final next =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (foreground == next) return;
+    foreground = next;
+    if (!foreground) {
+      _ticker.stop();
+      _last = Duration.zero;
+    } else {
+      _ensureTicking();
+    }
   }
 
   @override
@@ -1808,6 +1876,7 @@ class _DialogueCameraState extends State<_DialogueCamera>
 
   @override
   void dispose() {
+    lifecycle.dispose();
     _ticker.dispose();
     _tick.dispose();
     super.dispose();

@@ -1,9 +1,13 @@
 #include "../runner/fx_render_buffer.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <limits>
+#include <thread>
 
 namespace {
 
@@ -207,6 +211,61 @@ void TestPlaybackTimeline() {
         "upper rate clamp");
 }
 
+void TestPcmRingBuffer() {
+  using aonia::FxPcmRingBuffer;
+  FxPcmRingBuffer ring(4);
+  const auto epoch = ring.epoch();
+  const std::array<float, 8> first{0, 0, 1, 1, 2, 2, 3, 3};
+  const std::array<float, 6> wrapped{10, 10, 11, 11, 12, 12};
+  Check(ring.Push(first.data(), 4, epoch, [] { return true; }),
+        "initial PCM push failed");
+
+  std::array<float, 6> prefix{};
+  Check(ring.Pop(prefix.data(), 3) == 3 &&
+            prefix == std::array<float, 6>{0, 0, 1, 1, 2, 2},
+        "PCM pop returned the wrong prefix");
+  Check(ring.Push(wrapped.data(), 3, epoch, [] { return true; }),
+        "wrapped PCM push failed");
+
+  std::array<float, 8> output{};
+  Check(ring.Pop(output.data(), 4) == 4 &&
+            output == std::array<float, 8>{3, 3, 10, 10, 11, 11, 12, 12},
+        "PCM ring wrap changed frame order");
+
+  Check(ring.Push(first.data(), 4, ring.epoch(), [] { return true; }),
+        "PCM queue could not be filled for backpressure test");
+  std::promise<void> started;
+  std::promise<bool> pushed;
+  auto result = pushed.get_future();
+  const auto pushEpoch = ring.epoch();
+  std::thread producer([&] {
+    started.set_value();
+    pushed.set_value(ring.Push(wrapped.data(), 2, pushEpoch,
+                               [] { return true; }));
+  });
+  started.get_future().wait();
+  Check(result.wait_for(std::chrono::milliseconds(20)) ==
+            std::future_status::timeout,
+        "full PCM queue did not apply backpressure");
+  Check(ring.Pop(prefix.data(), 2) == 2,
+        "PCM consumer did not release queue capacity");
+  Check(result.wait_for(std::chrono::seconds(1)) == std::future_status::ready &&
+            result.get(),
+        "PCM producer did not resume after capacity became available");
+  producer.join();
+
+  const auto staleEpoch = ring.epoch();
+  ring.Reset();
+  Check(!ring.Push(first.data(), 1, staleEpoch, [] { return true; }) &&
+            ring.AvailableFrames() == 0,
+        "a pre-seek PCM block entered the reset queue");
+  Check(ring.Push(first.data(), 1, ring.epoch(), [] { return true; }),
+        "PCM push failed after seek reset");
+  ring.Close();
+  Check(!ring.Push(first.data(), 1, ring.epoch(), [] { return true; }),
+        "closed PCM queue accepted data");
+}
+
 }  // namespace
 
 int main() {
@@ -214,5 +273,6 @@ int main() {
   TestRefill(48000);
   TestRefill(192000);
   TestPlaybackTimeline();
+  TestPcmRingBuffer();
   return EXIT_SUCCESS;
 }

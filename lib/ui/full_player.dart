@@ -14,6 +14,7 @@ import 'album_backdrop.dart';
 import 'appearance.dart';
 import 'cover_swipe.dart';
 import 'design.dart';
+import 'dynamic_island.dart';
 import 'glass_popover.dart' show anchorRect;
 import 'queue_modes.dart' show openQueuePopover;
 import 'artist_page.dart';
@@ -35,11 +36,19 @@ Future<void> openFullPlayer(
 ) async {
   Future<void> fullscreen(bool value) async {
     if (Platform.isWindows) {
+      if (value) DynamicIslandBridge.instance.setFullscreen(true);
       try {
         await windowChannel.invokeMethod('fullscreen', value);
         WindowChrome.syncState();
       } on MissingPluginException {
+        if (value) DynamicIslandBridge.instance.setFullscreen(false);
         return;
+      } catch (_) {
+        if (value) DynamicIslandBridge.instance.setFullscreen(false);
+        rethrow;
+      }
+      if (!value) {
+        DynamicIslandBridge.instance.setFullscreen(false);
       }
     }
     if (Platform.isAndroid) {
@@ -226,11 +235,7 @@ class _FullPlayerState extends State<_FullPlayer> {
   }
 
   void _syncIdlePolicy() {
-    final immersive = scene.immersive;
-    final keepVisible =
-        MediaQuery.accessibleNavigationOf(context) ||
-        (_mobile &&
-            !(defaultTargetPlatform == TargetPlatform.android && immersive));
+    final keepVisible = MediaQuery.accessibleNavigationOf(context);
     // Theme, text metrics and the root media query can change during playback.
     // Only input and actual accessibility changes restart the idle countdown.
     if (holdChrome == keepVisible && _idle != null) return;
@@ -427,6 +432,9 @@ class _FullPlayerState extends State<_FullPlayer> {
                               studio: studio,
                               track: track,
                               focusMode: focusMode,
+                              blurCover:
+                                  scene == LyricScene.classic ||
+                                  scene == LyricScene.focus,
                               background: scene.background,
                             ),
                           if (!focusMode)

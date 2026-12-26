@@ -46,9 +46,6 @@ struct FxPlayer {
   std::atomic<bool> stopFlag{false};
   std::atomic<bool> resetPending{false};
   std::atomic<long long> generation{0};
-  // 工作线程全程持有，保证同一时刻只有一个线程操作 AudioFxEngine
-  std::mutex engineMutex;
-
   std::atomic<double> volume{1.0};
   std::atomic<double> rate{1.0};
   std::atomic<double> positionMs{0.0};
@@ -58,8 +55,6 @@ struct FxPlayer {
 
   std::atomic<int> pendingPreset{0};
   std::atomic<double> pendingIntensity{1.0};
-  portable_fx::AudioFxEngine engine;
-
   bool openDone = false;
   int openResult = -1;
   long long openGen = -1;
@@ -100,11 +95,15 @@ struct FxPlayer {
     std::optional<aonia::FxOutputFormat> format;
     UINT32 bufferFrames = 0;
     UINT32 mixRate = 0;
+    std::thread decoder;
+    aonia::FxPcmRingBuffer* decoderQueue = nullptr;
 
     auto active = [&] {
       return !stopFlag.load() && gen == generation.load();
     };
     auto cleanup = [&] {
+      if (decoderQueue) decoderQueue->WakeAll();
+      if (decoder.joinable()) decoder.join();
       render.Reset();
       client.Reset();
       reader.Reset();
@@ -193,33 +192,181 @@ struct FxPlayer {
       PropVariantClear(&var);
     }
 
+    portable_fx::AudioFxEngine engine;
     engine.init(mixRate);
-    engine.setPreset(pendingPreset.load(),
-                     static_cast<float>(pendingIntensity.load()));
+    int appliedPreset = pendingPreset.load();
+    double appliedIntensity = pendingIntensity.load();
+    engine.setPreset(appliedPreset, static_cast<float>(appliedIntensity));
     engine.reset();
 
-    // ---- 渲染主循环 ----
+    // Keep blocking Media Foundation reads away from the WASAPI event loop.
+    // The bounded queue holds at most two seconds of decoded stereo PCM.
+    aonia::FxPcmRingBuffer pcm(
+        (std::max)(static_cast<size_t>(mixRate) * 2,
+                   static_cast<size_t>(bufferFrames) * 4));
+    decoderQueue = &pcm;
+    std::atomic<bool> decoderDone{false};
+    std::atomic<bool> decoderEof{false};
+    std::atomic<HRESULT> decoderResult{S_OK};
+    std::atomic<long long> seekRevision{0};
+    ComPtr<IMFSourceReader> decodeReader = reader;
+    decoder = std::thread([&, decodeReader]() mutable {
+      const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      if (FAILED(comResult)) {
+        decoderResult.store(comResult);
+        decoderDone.store(true);
+        pcm.WakeAll();
+        return;
+      }
+
+      long long observedSeek = seekRevision.load();
+      auto finishAtEnd = [&] {
+        decoderEof.store(true);
+        decoderDone.store(true);
+        pcm.WakeAll();
+        while (active() && seekRevision.load() == observedSeek) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!active()) return false;
+        decoderDone.store(false);
+        decoderEof.store(false);
+        return true;
+      };
+      while (active()) {
+        const long long requestedSeek = seekRevision.load();
+        if (requestedSeek != observedSeek) {
+          PROPVARIANT position;
+          PropVariantInit(&position);
+          position.vt = VT_I8;
+          position.hVal.QuadPart =
+              static_cast<LONGLONG>(seekMs.load() * 10000.0);
+          const HRESULT seekResult =
+              decodeReader->SetCurrentPosition(GUID_NULL, position);
+          PropVariantClear(&position);
+          if (FAILED(seekResult)) {
+            decoderResult.store(seekResult);
+            break;
+          }
+          observedSeek = requestedSeek;
+          decoderEof.store(false);
+        }
+
+        const size_t epoch = pcm.epoch();
+        DWORD flags = 0;
+        ComPtr<IMFSample> sample;
+        const HRESULT result = decodeReader->ReadSample(
+            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
+            nullptr, &flags, nullptr, &sample);
+        if (!active()) break;
+        if (seekRevision.load() != observedSeek) continue;
+        if (FAILED(result)) {
+          decoderResult.store(result);
+          break;
+        }
+        if (flags & MF_SOURCE_READERF_ERROR) {
+          decoderResult.store(E_FAIL);
+          break;
+        }
+        const bool endAfterSample =
+            (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0;
+        if (endAfterSample && !sample) {
+          if (!finishAtEnd()) break;
+          continue;
+        }
+        if (!sample) continue;
+
+        ComPtr<IMFMediaBuffer> buffer;
+        HRESULT bufferResult = sample->ConvertToContiguousBuffer(&buffer);
+        if (FAILED(bufferResult)) {
+          decoderResult.store(bufferResult);
+          break;
+        }
+        BYTE* data = nullptr;
+        DWORD length = 0;
+        bufferResult = buffer->Lock(&data, nullptr, &length);
+        if (FAILED(bufferResult)) {
+          decoderResult.store(bufferResult);
+          break;
+        }
+        if (length % kStereoFrameBytes != 0 || (length && !data)) {
+          buffer->Unlock();
+          decoderResult.store(MF_E_INVALIDMEDIATYPE);
+          break;
+        }
+        std::vector<float> decoded(length / sizeof(float));
+        if (length != 0) std::memcpy(decoded.data(), data, length);
+        buffer->Unlock();
+
+        const size_t decodedFrames = decoded.size() / 2;
+        size_t offset = 0;
+        while (offset < decodedFrames && active() &&
+               seekRevision.load() == observedSeek) {
+          const size_t frames = (std::min)(
+              decodedFrames - offset, pcm.capacity_frames());
+          if (!pcm.Push(decoded.data() + offset * 2, frames, epoch, active)) {
+            break;
+          }
+          offset += frames;
+        }
+        if (endAfterSample && !finishAtEnd()) break;
+      }
+      decoderDone.store(true);
+      pcm.WakeAll();
+      CoUninitialize();
+    });
+
+    // Let the decoder build a short lead before playback starts. A slow source
+    // may still open successfully with an empty queue and resume when data lands.
+    const size_t startupFrames = (std::min)(
+        pcm.capacity_frames(),
+        (std::max)(static_cast<size_t>(bufferFrames),
+                   static_cast<size_t>(mixRate / 2)));
+    pcm.WaitForFrames(startupFrames,
+                      [&] { return !active() || decoderDone.load(); },
+                      std::chrono::milliseconds(750));
+    if (!active() ||
+        (pcm.AvailableFrames() == 0 && decoderDone.load() &&
+         FAILED(decoderResult.load()))) {
+      const HRESULT error = FAILED(decoderResult.load())
+                                ? decoderResult.load()
+                                : HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+      fail(error);
+      return;
+    }
+
+    // ---- Render thread state. The source reader is owned by decoder above. ----
     aonia::FxRenderBuffer output(*render.Get(), *format, bufferFrames);
     std::vector<float> input;   // 交织立体声 float，已解码待消费
     input.reserve(static_cast<size_t>(bufferFrames) * 2);
     double cursor = 0.0;        // 消费游标（帧）
-    bool eof = false;
 
     auto doSeek = [&]() {
       const double target = seekMs.load();
-      PROPVARIANT pv;
-      PropVariantInit(&pv);
-      pv.vt = VT_I8;
-      pv.hVal.QuadPart =
-          static_cast<LONGLONG>(target * 10000.0);  // 100ns 单位
-      reader->SetCurrentPosition(GUID_NULL, pv);
-      PropVariantClear(&pv);
+      seekRevision.fetch_add(1);
+      pcm.Reset();
       input.clear();
       cursor = 0.0;
-      eof = false;
+      decoderDone.store(false);
+      decoderEof.store(false);
+      decoderResult.store(S_OK);
       timeline.Seek(target);
       positionMs.store(timeline.position_ms());
       engine.reset();
+    };
+
+    auto requiredInputFrames = [&](UINT32 want) {
+      const double step = aonia::FxPlaybackTimeline::ClampRate(rate.load());
+      if (step == 1.0 && cursor == 0.0) return static_cast<size_t>(want);
+      return (std::max)(
+          static_cast<size_t>(cursor + (want - 1) * step) + 2,
+          static_cast<size_t>(cursor + want * step));
+    };
+    auto readyFor = [&](UINT32 want) {
+      const size_t buffered = input.size() / 2;
+      const size_t required = requiredInputFrames(want);
+      return buffered >= required ||
+             pcm.AvailableFrames() >= required - buffered ||
+             decoderDone.load();
     };
 
     double producedRate = 1.0;
@@ -228,39 +375,16 @@ struct FxPlayer {
       producedRate = step;
 
       const bool direct = step == 1.0 && cursor == 0.0;
-      // Include a lookahead frame for fractional playback rates.
-      const size_t needFrames = direct ? want : (std::max)(
-          static_cast<size_t>(cursor + (want - 1) * step) + 2,
-          static_cast<size_t>(cursor + want * step));
-      while (!eof && input.size() / 2 < needFrames) {
-        if (!active()) return E_ABORT;
-        DWORD flags = 0;
-        ComPtr<IMFSample> sample;
-        HRESULT result = reader->ReadSample(
-            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
-            nullptr, &flags, nullptr, &sample);
-        if (FAILED(result)) return result;
-        if (flags & MF_SOURCE_READERF_ERROR) return E_FAIL;
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) eof = true;
-        if (!sample) continue;
-
-        ComPtr<IMFMediaBuffer> buffer;
-        result = sample->ConvertToContiguousBuffer(&buffer);
-        if (FAILED(result)) return result;
-        BYTE* data = nullptr;
-        DWORD length = 0;
-        result = buffer->Lock(&data, nullptr, &length);
-        if (FAILED(result)) return result;
-        if (length % kStereoFrameBytes != 0 || (length && !data)) {
-          buffer->Unlock();
-          return MF_E_INVALIDMEDIATYPE;
-        }
-        if (length != 0) {
-          const size_t offset = input.size();
-          input.resize(offset + length / sizeof(float));
-          std::memcpy(input.data() + offset, data, length);
-        }
-        buffer->Unlock();
+      const size_t needFrames = requiredInputFrames(want);
+      while (input.size() / 2 < needFrames) {
+        const size_t missing = needFrames - input.size() / 2;
+        const size_t take = (std::min)(missing, pcm.AvailableFrames());
+        if (take == 0) break;
+        const size_t offset = input.size();
+        input.resize(offset + take * 2);
+        const size_t copied = pcm.Pop(input.data() + offset, take);
+        input.resize(offset + copied * 2);
+        if (copied == 0) break;
       }
       if (!active()) return E_ABORT;
 
@@ -295,7 +419,6 @@ struct FxPlayer {
         cursor = cursor - static_cast<double>(consumed);
       }
 
-      // 实时音效处理 + 音量
       engine.process(block, static_cast<int>(produced));
       const double gain = volume.load();
       if (gain != 1.0) {
@@ -325,9 +448,51 @@ struct FxPlayer {
     ReportOpen(gen, 0, kStatePlaying);
 
     bool completed = false;
+    bool clientStarted = true;
     while (active()) {
       if (resetPending.exchange(false)) engine.reset();
       if (seekPending.exchange(false)) doSeek();
+
+      const int nextPreset = pendingPreset.load();
+      const double nextIntensity = pendingIntensity.load();
+      if (nextPreset != appliedPreset || nextIntensity != appliedIntensity) {
+        appliedPreset = nextPreset;
+        appliedIntensity = nextIntensity;
+        engine.setPreset(appliedPreset, static_cast<float>(appliedIntensity));
+      }
+      if (decoderDone.load() && FAILED(decoderResult.load())) break;
+
+      if (!clientStarted) {
+        if (state.load() == kStatePaused) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(50));
+          continue;
+        }
+        UINT32 padding = 0;
+        if (FAILED(client->GetCurrentPadding(&padding))) break;
+        if (decoderDone.load() && input.empty() &&
+            pcm.AvailableFrames() == 0 && padding == 0) {
+          completed = decoderEof.load();
+          break;
+        }
+        if (padding < bufferFrames && !readyFor(bufferFrames - padding)) {
+          const size_t required = requiredInputFrames(bufferFrames - padding);
+          const size_t buffered = input.size() / 2;
+          const size_t missing = required > buffered ? required - buffered : 0;
+          if (missing != 0) {
+            pcm.WaitForFrames(
+                (std::min)(missing, pcm.capacity_frames()),
+                [&] { return !active() || decoderDone.load() ||
+                             state.load() == kStatePaused; },
+                std::chrono::milliseconds(100));
+          }
+          continue;
+        }
+        if (padding < bufferFrames && FAILED(refill(padding))) break;
+        if (FAILED(client->Start())) break;
+        clientStarted = true;
+        continue;
+      }
+
       const DWORD wait = WaitForSingleObject(event, 100);
       if (!active()) break;
       if (wait == WAIT_TIMEOUT) continue;
@@ -336,18 +501,28 @@ struct FxPlayer {
 
       UINT32 padding = 0;
       if (FAILED(client->GetCurrentPadding(&padding))) break;
-      if (eof && input.empty()) {
+      if (decoderDone.load() && input.empty() && pcm.AvailableFrames() == 0) {
         if (padding == 0) {
-          completed = true;
+          completed = decoderEof.load();
           break;
         }
-      } else if (FAILED(refill(padding))) {
+        continue;
+      }
+      if (padding < bufferFrames && !readyFor(bufferFrames - padding)) {
+        if (FAILED(client->Stop())) break;
+        clientStarted = false;
+        continue;
+      }
+      if (FAILED(refill(padding))) {
         break;
       }
     }
 
-    client->Stop();
-    if (active()) state.store(completed ? kStateCompleted : kStateStopped);
+    if (clientStarted) client->Stop();
+    if (active()) {
+      state.store(completed ? kStateCompleted : kStateStopped);
+      stopFlag.store(true);
+    }
     cleanup();
   }
 };
@@ -360,7 +535,7 @@ AEFX_API int aefx_play(const wchar_t* source, int timeoutMs) {
   if (!source || !*source) return -1;
   FxPlayer& p = FxPlayer::Instance();
   const long long gen = p.generation.fetch_add(1) + 1;
-  p.stopFlag.store(true);
+  p.stopFlag.store(false);
   p.durationMs.store(0.0);
   p.positionMs.store(0.0);
   {
@@ -371,10 +546,8 @@ AEFX_API int aefx_play(const wchar_t* source, int timeoutMs) {
   }
   if (p.worker.joinable()) p.worker.detach();
   std::wstring copy(source);
+  p.state.store(kStatePlaying);
   p.worker = std::thread([&p, copy, gen] {
-    // 全程持有 engineMutex，等待上一个工作线程完全退出后再操作引擎
-    std::lock_guard<std::mutex> engineLock(p.engineMutex);
-    p.stopFlag.store(false);
     p.Worker(copy, gen);
   });
   std::unique_lock<std::mutex> lock(p.apiMutex);
@@ -440,7 +613,6 @@ AEFX_API void aefx_set_preset(int preset, double intensity) {
   if (intensity > 1.0) intensity = 1.0;
   p.pendingPreset.store(preset);
   p.pendingIntensity.store(intensity);
-  p.engine.setPreset(preset, static_cast<float>(intensity));
 }
 
 AEFX_API void aefx_reset_fx(void) {

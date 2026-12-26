@@ -19,11 +19,12 @@ class AlbumBackdrop extends StatelessWidget {
     this.focus = false,
     this.playing = false,
     this.illustrated = false,
+    this.blurArtwork = false,
     this.artwork,
   });
 
   final String? art, path;
-  final bool panel, focus, playing, illustrated;
+  final bool panel, focus, playing, illustrated, blurArtwork;
   final Widget? artwork;
 
   @override
@@ -110,7 +111,19 @@ class AlbumBackdrop extends StatelessWidget {
             builder: (context, phase) => ClipRect(
               child: AnimatedBuilder(
                 animation: phase,
-                child: RepaintBoundary(child: artwork!),
+                child: RepaintBoundary(
+                  child: blurArtwork
+                      ? ImageFiltered(
+                          key: const ValueKey('lyric-cover-backdrop-blur'),
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: 34,
+                            sigmaY: 34,
+                            tileMode: TileMode.decal,
+                          ),
+                          child: Transform.scale(scale: 1.14, child: artwork!),
+                        )
+                      : artwork!,
+                ),
                 builder: (context, child) {
                   if (quiet(context) || colors.antiGhosting) return child!;
                   final t = phase.value * 2 * math.pi;

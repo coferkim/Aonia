@@ -97,9 +97,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 90));
       expect(keyed('glass-popover-card'), findsOneWidget);
-      final transitioningPopover = tester.getRect(
-        keyed('glass-popover-card'),
-      );
+      final transitioningPopover = tester.getRect(keyed('glass-popover-card'));
       await tester.pumpAndSettle();
       expect(
         tester.getRect(keyed('glass-popover-card')).width,
@@ -1678,7 +1676,7 @@ void main() {
   );
 
   testWidgets(
-    'mobile full player keeps controls visible permanently while desktop auto-hides',
+    'mobile full player auto-hides the line controls and wakes on pointer activity',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -1704,10 +1702,10 @@ void main() {
       unawaited(openFullPlayer(host, studio));
       await tester.pumpAndSettle();
 
-      // Advance well past the desktop 1.5s auto-hide delay in portrait.
+      // Advance well past the mobile idle delay in portrait.
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+      expect(keyed('exit-fullscreen').hitTestable(), findsNothing);
       final portraitFade = tester.widget<AnimatedOpacity>(
         find
             .ancestor(
@@ -1716,14 +1714,21 @@ void main() {
             )
             .first,
       );
-      expect(portraitFade.opacity, 1);
+      expect(portraitFade.opacity, 0);
 
-      // Rotate to mobile landscape and verify controls still never auto-hide.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(190, 410));
+      await mouse.moveTo(const Offset(191, 411));
+      await tester.pump();
+      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      // Rotate to landscape and verify its progress rail also auto-hides.
       tester.view.physicalSize = const Size(844, 390);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(keyed('exit-fullscreen').hitTestable(), findsOneWidget);
+      expect(keyed('exit-fullscreen').hitTestable(), findsNothing);
       final landscapeFade = tester.widget<AnimatedOpacity>(
         find
             .ancestor(
@@ -1732,10 +1737,13 @@ void main() {
             )
             .first,
       );
-      expect(landscapeFade.opacity, 1);
+      expect(landscapeFade.opacity, 0);
 
+      await mouse.moveTo(const Offset(420, 195));
+      await tester.pump();
       await tester.tap(keyed('exit-fullscreen'));
       await tester.pumpAndSettle();
+      await mouse.removePointer();
     },
   );
 

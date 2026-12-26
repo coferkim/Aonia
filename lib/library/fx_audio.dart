@@ -43,9 +43,7 @@ class FfiAudioOutput
     _resume = _lib.lookupFunction<_VoidNative, _VoidDart>('aefx_resume');
     _stop = _lib.lookupFunction<_VoidNative, _VoidDart>('aefx_stop');
     _seek = _lib.lookupFunction<_SeekNative, _SeekDart>('aefx_seek_ms');
-    _setVolume = _lib.lookupFunction<_SeekNative, _SeekDart>(
-      'aefx_set_volume',
-    );
+    _setVolume = _lib.lookupFunction<_SeekNative, _SeekDart>('aefx_set_volume');
     _setRate = _lib.lookupFunction<_SeekNative, _SeekDart>('aefx_set_rate');
     _state = _lib.lookupFunction<_StateNative, _StateDart>('aefx_state');
     _position = _lib.lookupFunction<_DoubleNative, _DoubleDart>(
@@ -141,7 +139,10 @@ class FfiAudioOutput
     final native = source.toNativeUtf16();
     int code;
     try {
-      code = _play(native, 8000);
+      // The native decoder opens and primes network streams off the UI thread.
+      // Return promptly while the status ticker reports when its WASAPI client
+      // becomes ready instead of freezing rapid playlist changes for seconds.
+      code = _play(native, 450);
     } finally {
       malloc.free(native);
     }
@@ -318,7 +319,8 @@ class AndroidFxAudioOutput
   @override
   Future<void> playFile(File file) => _start(file.path, isFile: true);
   @override
-  Future<void> playUrl(Uri address) => _start(address.toString(), isFile: false);
+  Future<void> playUrl(Uri address) =>
+      _start(address.toString(), isFile: false);
 
   @override
   Future<void> pause() async {
