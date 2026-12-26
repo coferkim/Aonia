@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/liquid_surface.dart';
 import 'package:aonia/ui/water_scene.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -262,8 +263,16 @@ void main() {
             }
           }
         }
-        expect(changedRim, greaterThan(65));
-        expect(changingWithScene, greaterThan(65));
+        if (style == 'mini-player') {
+          expect(
+            changedRim,
+            0,
+            reason: 'frosted mini-player rim omits the optical lens band',
+          );
+        } else {
+          expect(changedRim, greaterThan(65));
+          expect(changingWithScene, greaterThan(65));
+        }
         final middle = 26 + height ~/ 2;
         final center = [
           for (int column = 120; column < 163; column++)
@@ -276,6 +285,15 @@ void main() {
         );
         phase.value = -1;
         final shadow = await read();
+        if (style == 'mini-player') {
+          expect(
+            (red(shadow, width ~/ 2, middle) -
+                    red(refracted, width ~/ 2, middle))
+                .abs(),
+            greaterThan(20),
+            reason: 'frosted mini-player still diffuses the live scene beneath',
+          );
+        }
         final outside = red(shadow, 2, 2);
         expect(
           (red(shadow, 29, 27) - outside).abs(),
@@ -296,4 +314,123 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'stationary mini player has no dark cast shadow bleed, bevel banding, or shader centerline NaN',
+    (tester) async {
+      final original = debugDisableShadows;
+      debugDisableShadows = false;
+      addTearDown(() => debugDisableShadows = original);
+      await tester.binding.setSurfaceSize(const Size(600, 160));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1.25;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Future<(int, Uint8List)> render(GlassFinish finish, Color bg) async {
+        final appearance = Appearance()..finish = finish;
+        final frame = GlobalKey();
+        final link = WaterSceneLink();
+        await tester.pumpWidget(
+          AppearanceScope(
+            appearance: appearance,
+            child: CupertinoApp(
+              theme: const CupertinoThemeData(brightness: Brightness.light),
+              home: Align(
+                alignment: Alignment.topLeft,
+                child: RepaintBoundary(
+                  key: frame,
+                  child: SizedBox(
+                    width: 600,
+                    height: 160,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: WaterScene(
+                            link: link,
+                            child: ColoredBox(color: bg),
+                          ),
+                        ),
+                        Positioned(
+                          left: 20,
+                          right: 20,
+                          top: 50,
+                          height: 86,
+                          child: LiquidSurface.player(
+                            scene: link,
+                            radius: 999,
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        final result = (await tester.runAsync(() async {
+          final b =
+              frame.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final shot = await b.toImage(pixelRatio: 1.25);
+          try {
+            final data = (await shot.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!;
+            return (
+              shot.width,
+              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            );
+          } finally {
+            shot.dispose();
+          }
+        }))!;
+        await tester.pumpWidget(const SizedBox.shrink());
+        link.dispose();
+        appearance.dispose();
+        return result;
+      }
+
+      // 1. Balanced finish over #f6f7fa: no grey silhouette bleed and smooth top rim.
+      final (w, balanced) = await render(
+        GlassFinish.balanced,
+        const Color(0xfff6f7fa),
+      );
+      int luma(Uint8List data, int x, int y) {
+        final i = (y * w + x) * 4;
+        return (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])
+            .round();
+      }
+
+      final x = (w * 0.70).round();
+      // Center of the capsule (y = (50 + 43) * 1.25 = 116) must not be darkened
+      // by an unblurred BoxShadow.scale(0) silhouette.
+      expect(luma(balanced, x, 116), greaterThan(235));
+      // Inside the top edge (y = 63..74), no sharp inner dark trough or bevel step.
+      final edgeProfile = [for (var y = 63; y <= 74; y++) luma(balanced, x, y)];
+      for (var i = 1; i < edgeProfile.length - 1; i++) {
+        final dip =
+            ((edgeProfile[i - 1] + edgeProfile[i + 1]) / 2) - edgeProfile[i];
+        expect(
+          dip.abs(),
+          lessThan(4),
+          reason: 'unexpected banding/hairline around y=${63 + i}: $edgeProfile',
+        );
+      }
+
+      // 2. Airy (liquid) finish over dark slate: centerline must not turn white from atan(0, 0).
+      final (_, airy) = await render(
+        GlassFinish.airy,
+        const Color(0xff2a303c),
+      );
+      expect(luma(airy, (w * 0.5).round(), 116), lessThan(120));
+    },
+  );
 }

@@ -1135,6 +1135,40 @@ void main() {
     },
   );
 
+  test('syncInterval and ambientInterval scale consistently across high refresh rates', () async {
+    addTearDown(
+      () => DisplayRefresh.instance.debugSetCapabilities(maxHz: 60, targetHz: 60),
+    );
+    var notifications = 0;
+    void onChange() => notifications++;
+    DisplayRefresh.instance.addListener(onChange);
+    addTearDown(() => DisplayRefresh.instance.removeListener(onChange));
+
+    for (final (maxHz, targetHz, expectedUs) in [
+      (60, 60, 16667),
+      (120, 90, 11111),
+      (120, 120, 8333),
+      (144, 144, 6944),
+      (165, 165, 6061),
+      (240, 240, 4167),
+    ]) {
+      DisplayRefresh.instance.debugSetCapabilities(
+        maxHz: maxHz,
+        targetHz: targetHz,
+      );
+      expect(DisplayRefresh.instance.syncInterval.inMicroseconds, expectedUs);
+      expect(DisplayRefresh.instance.ambientInterval.inMicroseconds, expectedUs);
+      final before = notifications;
+      await DisplayRefresh.instance.apply(targetHz);
+      expect(notifications, before);
+    }
+
+    // Setting target above screen max clamps cleanly to screen max.
+    DisplayRefresh.instance.debugSetCapabilities(maxHz: 144, targetHz: 240);
+    expect(DisplayRefresh.instance.effectiveHz, 144);
+    expect(DisplayRefresh.instance.syncInterval.inMicroseconds, 6944);
+  });
+
   testWidgets(
     'AccountAuthCard supports SMS captcha login with validation, resend cooldown and callback',
     (tester) async {

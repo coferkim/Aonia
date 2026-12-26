@@ -9,6 +9,7 @@ class NavTabFace extends StatelessWidget {
     required this.index,
     required this.item,
     required this.proximity,
+    this.lensOffset = 0,
     required this.hovered,
     required this.focused,
     required this.colors,
@@ -17,7 +18,7 @@ class NavTabFace extends StatelessWidget {
 
   final int index;
   final (IconData, IconData, String) item;
-  final double proximity;
+  final double proximity, lensOffset;
   final bool hovered, focused;
   final StudioPalette colors;
   final double side;
@@ -25,15 +26,32 @@ class NavTabFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final reduce = quiet(context);
+    final focus = (proximity * proximity * (3.0 - 2.0 * proximity)).clamp(
+      0.0,
+      1.0,
+    );
+    final pullX = reduce ? 0.0 : lensOffset * focus * 4.5;
+    final tabScale = reduce ? 1.0 : 1.0 + 0.08 * focus;
+    final glyphScale = reduce ? 1.0 : 1.0 + 0.07 * focus;
+    final glyphLift = reduce ? 0.0 : -1.5 * focus;
+    final labelWeight = FontWeight.lerp(
+      FontWeight.w500,
+      FontWeight.w700,
+      focus,
+    )!;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: hovered ? 1 : 0),
       duration: motionTime(context, 250),
       curve: stateEase,
       builder: (context, hover, child) {
+        final inactive = colors.high
+            ? colors.ink
+            : colors.ink.withValues(alpha: colors.dark ? .58 : .54);
+        final active = colors.lyricInk;
         final color = Color.lerp(
-          Color.lerp(colors.ink, colors.lyricInk, .21),
-          colors.lyricInk,
-          proximity + (1 - proximity) * hover * .7,
+          inactive,
+          active,
+          (focus + (1 - focus) * hover * .78).clamp(0.0, 1.0),
         )!;
         return Stack(
           alignment: Alignment.center,
@@ -166,54 +184,66 @@ class NavTabFace extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Transform.translate(
-                            offset: Offset(0, reduce ? 0 : -hover),
-                            child: SizedBox(
-                              width: 48 + 68 * side,
-                              height: 40,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  Transform.translate(
-                                    offset: Offset(-34 * side, -9 * (1 - side)),
-                                    child: SizedBox.square(
-                                      key: ValueKey('nav-glyph-$index'),
-                                      dimension: 20,
-                                      child: Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          Opacity(
-                                            opacity: 1 - proximity,
-                                            child: Icon(
-                                              item.$1,
-                                              size: 20,
-                                              color: color,
-                                            ),
+                            offset: Offset(pullX, reduce ? 0 : -hover),
+                            child: Transform.scale(
+                              scale: tabScale,
+                              child: SizedBox(
+                                width: 48 + 68 * side,
+                                height: 40,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    Transform.translate(
+                                      offset: Offset(
+                                        -34 * side,
+                                        -9 * (1 - side) + glyphLift,
+                                      ),
+                                      child: Transform.scale(
+                                        scale: glyphScale,
+                                        child: SizedBox.square(
+                                          key: ValueKey('nav-glyph-$index'),
+                                          dimension: 20,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              Opacity(
+                                                opacity: 1 - focus,
+                                                child: Icon(
+                                                  item.$1,
+                                                  size: 20,
+                                                  color: color,
+                                                ),
+                                              ),
+                                              Opacity(
+                                                opacity: focus,
+                                                child: Icon(
+                                                  item.$2,
+                                                  size: 20,
+                                                  color: color,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          Opacity(
-                                            opacity: proximity,
-                                            child: Icon(
-                                              item.$2,
-                                              size: 20,
-                                              color: color,
-                                            ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  Transform.translate(
-                                    offset: Offset(4 * side, 12 * (1 - side)),
-                                    child: Text(
-                                      item.$3,
-                                      style: type(
-                                        12 + 3 * side,
-                                        height: 1.17,
-                                        weight: FontWeight.w600,
-                                        color: color,
+                                    Transform.translate(
+                                      offset: Offset(
+                                        4 * side,
+                                        12 * (1 - side),
+                                      ),
+                                      child: Text(
+                                        item.$3,
+                                        style: type(
+                                          12 + 3 * side,
+                                          height: 1.17,
+                                          weight: labelWeight,
+                                          color: color,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),

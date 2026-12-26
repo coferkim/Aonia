@@ -134,14 +134,19 @@ class _LyricClock extends ValueNotifier<Timeline> {
     }
     final limit = (delta + 12).clamp(50, 365);
     _cadence = _cadence == 0 ? limit : math.min(limit, _cadence + 30);
-    _pulse = Timer.periodic(const Duration(milliseconds: 20), (timer) {
-      final elapsed = timer.tick * 20;
-      if (elapsed >= _cadence || !_playing || !_attached) {
+    final interval =
+        StudioController.lyricPulseInterval?.call() ??
+        const Duration(milliseconds: 20);
+    final intervalUs = math.max(1000, interval.inMicroseconds);
+    _pulse = Timer.periodic(Duration(microseconds: intervalUs), (timer) {
+      final elapsedUs = timer.tick * intervalUs;
+      final elapsedMs = elapsedUs / 1000.0;
+      if (elapsedMs >= _cadence || !_playing || !_attached) {
         timer.cancel();
         return;
       }
       final position =
-          tick.position + Duration(milliseconds: (elapsed * _speed).round());
+          tick.position + Duration(microseconds: (elapsedUs * _speed).round());
       if (tick.total > Duration.zero && position >= tick.total) {
         timer.cancel();
         return;
@@ -174,6 +179,7 @@ class _LyricClock extends ValueNotifier<Timeline> {
 }
 
 class StudioController extends ChangeNotifier {
+  static Duration Function()? lyricPulseInterval;
   StudioController(this.backend, {PlaybackMemory? memory})
     : memory = memory ?? (backend is NativeStudio ? backend.memory : null) {
     final native = backend;

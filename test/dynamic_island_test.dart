@@ -284,7 +284,7 @@ void main() {
     },
   );
 
-  testWidgets('caption arrow stays down while compact and can close', (
+  testWidgets('caption island icon switches state and can close', (
     tester,
   ) async {
     final bridge = DynamicIslandBridge.instance;
@@ -292,14 +292,14 @@ void main() {
     await tester.pumpWidget(
       const CupertinoApp(home: Center(child: IslandButton())),
     );
-    expect(find.byIcon(CupertinoIcons.arrowtriangle_up_fill), findsOneWidget);
+    expect(keyed('island-icon-idle'), findsOneWidget);
     bridge.enabled.value = true;
     await tester.pumpAndSettle();
-    expect(find.byIcon(CupertinoIcons.arrowtriangle_down_fill), findsOneWidget);
+    expect(keyed('island-icon-active'), findsOneWidget);
     await tester.tap(keyed('dynamic-island-button'));
     await tester.pumpAndSettle();
     expect(bridge.enabled.value, isFalse);
-    expect(find.byIcon(CupertinoIcons.arrowtriangle_up_fill), findsOneWidget);
+    expect(keyed('island-icon-idle'), findsOneWidget);
   });
 
   testWidgets(

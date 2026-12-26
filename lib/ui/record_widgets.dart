@@ -670,13 +670,14 @@ class MiniPlayer extends StatelessWidget {
     this.onOpen,
     this.scene,
     this.docked = false,
+    this.attachedBottom = false,
   });
 
   static const mobileMaxWidth = 470.0;
   final StudioController studio;
   final VoidCallback? onOpen;
   final WaterSceneLink? scene;
-  final bool docked;
+  final bool docked, attachedBottom;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: openPlayerSheetCount(context),
@@ -702,7 +703,8 @@ class MiniPlayer extends StatelessWidget {
     return LiquidSurface.player(
       key: const ValueKey('mini-glass'),
       scene: docked ? null : scene,
-      radius: 999,
+      radius: attachedBottom ? 42 : 999,
+      bottomFlat: attachedBottom,
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = !docked && box.maxWidth >= 504;
@@ -833,7 +835,7 @@ class MiniPlayer extends StatelessWidget {
               compact: true,
               slim: !wide,
               controlKey: 'mini-progress',
-              followSamples: Platform.isWindows,
+              followSamples: false,
             ),
           );
           final queue = tool(
@@ -857,10 +859,10 @@ class MiniPlayer extends StatelessWidget {
           );
           return Padding(
             padding: EdgeInsets.fromLTRB(
-              wide ? 18 : 10,
-              wide ? 6 : 7,
-              wide ? 16 : 10,
-              wide ? 4 : 2,
+              attachedBottom ? (wide ? 26 : 18) : (wide ? 18 : 10),
+              attachedBottom ? 8 : (wide ? 6 : 7),
+              attachedBottom ? (wide ? 26 : 18) : (wide ? 16 : 10),
+              attachedBottom ? (wide ? 11 : 10) : (wide ? 4 : 2),
             ),
             child: !wide
                 ? Column(
@@ -1135,7 +1137,7 @@ class _SpinningDisc extends StatelessWidget {
           playing: studio.playing,
           timeline: studio.timeline,
           periodMs: 18000,
-          followSamples: Platform.isWindows,
+          followSamples: false,
           rotationKey: const ValueKey('disc-angle'),
           child: RecordArt(
             track,

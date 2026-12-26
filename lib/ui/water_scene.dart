@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'refresh_rate.dart';
+
 class WaterSceneLink extends ChangeNotifier {
   WaterSceneLink() : this._(Platform.isAndroid);
 
@@ -25,7 +27,8 @@ class WaterSceneLink extends ChangeNotifier {
     }
   }
 
-  static const _minSyncIntervalUs = 32000;
+  int get _syncIntervalUs =>
+      DisplayRefresh.instance.syncInterval.inMicroseconds;
 
   final bool _asyncSnapshots;
   final _pending = <GlobalKey>{};
@@ -56,10 +59,11 @@ class WaterSceneLink extends ChangeNotifier {
       final lastUs = _lastSampleUs[target];
       if (lastUs != null) {
         final elapsedUs = _clock.elapsedMicroseconds - lastUs;
-        if (elapsedUs < _minSyncIntervalUs) {
+        final minIntervalUs = _syncIntervalUs;
+        if (elapsedUs < minIntervalUs) {
           _cooldownTimers[target]?.cancel();
           _cooldownTimers[target] = Timer(
-            Duration(microseconds: _minSyncIntervalUs - elapsedUs),
+            Duration(microseconds: minIntervalUs - elapsedUs),
             () {
               _cooldownTimers.remove(target);
               if (!_canSample || !isCurrent()) return;

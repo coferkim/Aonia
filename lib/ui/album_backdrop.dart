@@ -21,15 +21,18 @@ class AlbumBackdrop extends StatelessWidget {
     this.illustrated = false,
     this.blurArtwork = false,
     this.artwork,
+    this.sampledPalette,
   });
 
   final String? art, path;
   final bool panel, focus, playing, illustrated, blurArtwork;
   final Widget? artwork;
+  final (Color, Color)? sampledPalette;
 
   @override
-  Widget build(BuildContext context) =>
-      AlbumPalette(art: art, path: path, builder: _paintBackdrop);
+  Widget build(BuildContext context) => sampledPalette != null
+      ? _paintBackdrop(context, sampledPalette)
+      : AlbumPalette(art: art, path: path, builder: _paintBackdrop);
 
   Widget _paintBackdrop(BuildContext context, (Color, Color)? light) {
     final colors = palette(context);

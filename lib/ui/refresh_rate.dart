@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -103,8 +104,11 @@ class AoniaWidgetsBinding extends WidgetsFlutterBinding {
       _lastFrameUs,
     );
     // Account for OS timer wakeup slack on Windows so the timer lands just
-    // before the target DWM vsync instead of overshooting and dropping to 30fps.
-    final delayUs = Platform.isWindows ? rawDelayUs - 1500 : rawDelayUs;
+    // before the target DWM vsync instead of overshooting and dropping frames,
+    // clamped proportionally so high-refresh caps (e.g. 144->120Hz) stay steady.
+    final delayUs = Platform.isWindows
+        ? rawDelayUs - math.min<int>(1500, rawDelayUs ~/ 3)
+        : rawDelayUs;
     if (delayUs <= 0) {
       _paceTimer?.cancel();
       _paceTimer = null;
@@ -142,8 +146,11 @@ class DisplayRefresh extends ChangeNotifier {
   int get targetHz => _targetHz;
   int get effectiveHz => _targetHz.clamp(60, _maxHz);
 
-  Duration get ambientInterval =>
-      Duration(microseconds: (1000000 / effectiveHz).round().clamp(4000, 16000));
+  Duration get syncInterval => Duration(
+    microseconds: (1000000 / effectiveHz).round().clamp(4000, 16667),
+  );
+
+  Duration get ambientInterval => syncInterval;
 
   List<int> get options => optionsFor(_maxHz, hardwareModes: _hardwareModes);
 
@@ -273,13 +280,18 @@ class DisplayRefresh extends ChangeNotifier {
 
   Future<void> apply(int hz) async {
     final next = hz.clamp(60, 480);
+    final nextEffective = next.clamp(60, _maxHz);
+    final unchanged =
+        _targetHz == next &&
+        pacer.displayHz == _maxHz &&
+        pacer.targetHz == nextEffective;
     _targetHz = next;
     pacer
       ..displayHz = _maxHz
       ..targetHz = effectiveHz
       ..reset();
     AoniaWidgetsBinding.flushPacer();
-    notifyListeners();
+    if (!unchanged) notifyListeners();
     if (Platform.isAndroid) {
       await _applyAndroid(effectiveHz);
     }

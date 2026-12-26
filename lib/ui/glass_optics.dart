@@ -15,6 +15,7 @@ void bindGlass(
   bool rail = false,
   double surface = 0,
   double padding = glassCapturePad,
+  bool flatBottom = false,
 }) {
   shader
     ..setFloat(0, size.width)
@@ -28,5 +29,6 @@ void bindGlass(
     ..setFloat(8, rail ? 1 : 0)
     ..setFloat(9, corner)
     ..setFloat(10, surface)
+    ..setFloat(11, flatBottom ? 1 : 0)
     ..setImageSampler(0, image, filterQuality: ui.FilterQuality.low);
 }

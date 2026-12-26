@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 
 import '../studio/controller.dart';
@@ -13,6 +14,8 @@ import 'appearance.dart';
 import 'cloud_art.dart';
 import 'design.dart';
 import 'floating_wire.dart';
+import 'player_ambience.dart';
+import 'refresh_rate.dart';
 
 const dynamicIslandChannel = MethodChannel('aonia/window');
 
@@ -36,6 +39,7 @@ class DynamicIslandBridge {
   bool _expanded = false;
   bool _fullscreenSuppressed = false;
   String? _id, _path;
+  int? _lastRefreshRate;
   Timer? _startup;
 
   Future<void> toggle() async {
@@ -111,7 +115,15 @@ class DynamicIslandBridge {
         }).ignore();
       }
     }
-    if (!_expanded && _startup == null) return;
+    final refreshRate = appearance?.refreshRate ?? 60;
+    if (!_expanded && _startup == null) {
+      if (_lastRefreshRate != refreshRate) {
+        _lastRefreshRate = refreshRate;
+        _send({'type': 'refreshRate', 'value': refreshRate});
+      }
+      return;
+    }
+    _lastRefreshRate = refreshRate;
     _send({
       'type': 'state',
       'track': _id ?? '',
@@ -125,6 +137,7 @@ class DynamicIslandBridge {
       'tint': appearance?.tint.name,
       'rgb': appearance?.rgb,
       'reduceMotion': appearance?.reduceMotion == true,
+      'refreshRate': refreshRate,
       ..._time(player.timeline.value),
     });
   }
@@ -194,6 +207,7 @@ class DynamicIslandBridge {
     appearance?.removeListener(_sync);
     _expanded = false;
     _id = _path = null;
+    _lastRefreshRate = null;
     enabled.value = false;
     if (child == null) return;
     // EOF lets the child finish its exit animation even if the parent quits.
@@ -216,21 +230,91 @@ class IslandButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bridge = DynamicIslandBridge.instance;
+    final colors = palette(context);
     return ValueListenableBuilder<bool>(
       valueListenable: bridge.enabled,
-      builder: (_, shown, _) => RoundTool(
+      builder: (context, shown, _) => SpringTap(
         key: const ValueKey('dynamic-island-button'),
-        hint: false,
         label: shown ? '收回灵动岛' : '打开灵动岛',
-        icon: shown
-            ? CupertinoIcons.arrowtriangle_down_fill
-            : CupertinoIcons.arrowtriangle_up_fill,
-        iconSize: 14,
-        size: 34,
+        hint: false,
+        radius: 100,
+        selected: shown,
         onTap: bridge.toggle,
+        child: SizedBox.square(
+          dimension: 34,
+          child: Center(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: shown ? 1.0 : 0.0),
+              duration: motionTime(context, stateDuration),
+              curve: stateEase,
+              builder: (context, active, _) => CustomPaint(
+                key: ValueKey(
+                  shown ? 'island-icon-active' : 'island-icon-idle',
+                ),
+                size: const Size(18, 12),
+                painter: _IslandGlyphPainter(
+                  ink: colors.ink,
+                  paper: colors.paper,
+                  active: active,
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
+}
+
+class _IslandGlyphPainter extends CustomPainter {
+  const _IslandGlyphPainter({
+    required this.ink,
+    required this.paper,
+    required this.active,
+  });
+  final Color ink, paper;
+  final double active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final capsule = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(1, 1.5, 16, 9),
+      const Radius.circular(4.5),
+    );
+    if (active > 0) {
+      canvas.drawRRect(
+        capsule,
+        Paint()..color = ink.withValues(alpha: active),
+      );
+    }
+    canvas.drawRRect(
+      capsule,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = ink,
+    );
+    // Tiny indicator dot matching the compact Dynamic Island pill.
+    final dotColor = Color.lerp(ink, paper, active)!;
+    canvas.drawCircle(
+      const Offset(12.2, 6),
+      1.35,
+      Paint()..color = dotColor,
+    );
+    if (active > .05) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(4.2, 5.1, 4.6, 1.8),
+          const Radius.circular(0.9),
+        ),
+        Paint()..color = paper.withValues(alpha: active * .9),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_IslandGlyphPainter old) =>
+      old.ink != ink || old.paper != paper || old.active != active;
 }
 
 class DynamicIslandApp extends StatefulWidget {
@@ -240,7 +324,8 @@ class DynamicIslandApp extends StatefulWidget {
   State<DynamicIslandApp> createState() => _DynamicIslandAppState();
 }
 
-class _DynamicIslandAppState extends State<DynamicIslandApp> {
+class _DynamicIslandAppState extends State<DynamicIslandApp>
+    with WidgetsBindingObserver {
   final look = Appearance();
   final timeline = ValueNotifier<Timeline>((
     position: Duration.zero,
@@ -253,15 +338,34 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
     stdout.encoding = utf8;
     input = playerPackets(stdin)
         .listen(accept, onDone: close, onError: (Object _) => close());
   }
 
+  @override
+  void didChangeMetrics() {
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
+  }
+
+  void _syncRefreshRate(Object? raw) {
+    if (raw is! num) return;
+    final hz = raw.round().clamp(60, 480);
+    if (look.refreshRate != hz) look.refreshRate = hz;
+    unawaited(DisplayRefresh.instance.apply(hz));
+  }
+
   void accept(PlayerPacket packet) {
     if (!mounted || closing) return;
+    if (packet['type'] == 'refreshRate') {
+      _syncRefreshRate(packet['value']);
+      return;
+    }
     if (packet['type'] == 'state') {
       final first = state == null;
+      _syncRefreshRate(packet['refreshRate']);
       setState(() {
         state = const FloatingState().merge(packet);
         look.tint =
@@ -277,6 +381,7 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
           if (!mounted || closing) return;
           try {
             await dynamicIslandChannel.invokeMethod<void>('showIsland');
+            unawaited(DisplayRefresh.instance.refreshCapabilities());
             if (mounted && !closing) setState(() => shown = true);
           } on PlatformException {
             close();
@@ -317,6 +422,7 @@ class _DynamicIslandAppState extends State<DynamicIslandApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     input?.cancel();
     look.dispose();
     timeline.dispose();
@@ -509,137 +615,146 @@ class _DynamicIslandSurfaceState extends State<DynamicIslandSurface>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = palette(context);
-    final backdrop = AlbumBackdrop(
-      art: widget.data.art,
-      path: widget.data.path,
-    );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: FadeTransition(
-        opacity: presence,
-        child: ScaleTransition(
-          scale: Tween(begin: .92, end: 1.0).animate(presence),
-          alignment: Alignment.topCenter,
-          child: FittedBox(
+  Widget build(BuildContext context) => AlbumPalette(
+    art: widget.data.art,
+    path: widget.data.path,
+    builder: (context, coverPalette) {
+      final colors = palette(context);
+      final accent = _islandAccent(colors, coverPalette);
+      final backdrop = AlbumBackdrop(
+        art: widget.data.art,
+        path: widget.data.path,
+        sampledPalette: coverPalette,
+      );
+      return Align(
+        alignment: Alignment.topCenter,
+        child: FadeTransition(
+          opacity: presence,
+          child: ScaleTransition(
+            scale: Tween(begin: .92, end: 1.0).animate(presence),
             alignment: Alignment.topCenter,
-            fit: BoxFit.scaleDown,
-            child: SizedBox(
-              width: _panel.width,
-              height: _panel.height + _gap,
-              child: MouseRegion(
-                key: const ValueKey('desktop-dynamic-island'),
-                hitTestBehavior: HitTestBehavior.deferToChild,
-                onEnter: trackPointer,
-                onHover: trackPointer,
-                onExit: (_) {
-                  inside = false;
-                  waitToCollapse();
-                },
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Keep the original trigger under a stationary pointer
-                    // while the visible panel moves away from the top edge.
-                    Positioned.fromRect(
-                      rect: Rect.fromLTWH(
-                        (_panel.width - _handle.width) / 2,
-                        0,
-                        _handle.width,
-                        _handle.height,
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            _handle.height / 2,
+            child: FittedBox(
+              alignment: Alignment.topCenter,
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: _panel.width,
+                height: _panel.height + _gap,
+                child: MouseRegion(
+                  key: const ValueKey('desktop-dynamic-island'),
+                  hitTestBehavior: HitTestBehavior.deferToChild,
+                  onEnter: trackPointer,
+                  onHover: trackPointer,
+                  onExit: (_) {
+                    inside = false;
+                    waitToCollapse();
+                  },
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Keep the original trigger under a stationary pointer
+                      // while the visible panel moves away from the top edge.
+                      Positioned.fromRect(
+                        rect: Rect.fromLTWH(
+                          (_panel.width - _handle.width) / 2,
+                          0,
+                          _handle.width,
+                          _handle.height,
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              _handle.height / 2,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    AnimatedBuilder(
-                      animation: motion,
-                      child: _IslandPlayer(
-                        data: widget.data,
-                        timeline: widget.timeline,
-                        onControl: widget.onControl,
-                      ),
-                      builder: (context, player) {
-                        final t = motion.value;
-                        final reveal = const Interval(
-                          .5,
-                          1,
-                          curve: Curves.easeOut,
-                        ).transform(t);
-                        return ClipPath(
-                          clipBehavior: Clip.antiAlias,
-                          key: const ValueKey('island-silhouette'),
-                          clipper: _IslandShape(t),
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerDown: (_) {
-                              pressed = true;
-                              collapse?.cancel();
-                            },
-                            onPointerUp: release,
-                            onPointerCancel: release,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ColoredBox(
-                                  color: colors.paper.withValues(alpha: .58),
-                                ),
-                                // Keep the sampled cover palette between
-                                // hovers. No blur or ticker runs at rest.
-                                Opacity(opacity: t, child: backdrop),
-                                if (t < .5)
-                                  Positioned(
-                                    top: 6 + _gap * t,
-                                    left: 182,
-                                    right: 182,
-                                    child: DecoratedBox(
-                                      key: const ValueKey(
-                                        'desktop-dynamic-island-collapsed',
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: white.withValues(
-                                          alpha: .68 * (1 - t * 2),
-                                        ),
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                      child: const SizedBox(height: 3),
-                                    ),
+                      AnimatedBuilder(
+                        animation: motion,
+                        child: _IslandPlayer(
+                          data: widget.data,
+                          timeline: widget.timeline,
+                          accent: accent,
+                          onControl: widget.onControl,
+                        ),
+                        builder: (context, player) {
+                          final t = motion.value;
+                          final reveal = const Interval(
+                            .5,
+                            1,
+                            curve: Curves.easeOut,
+                          ).transform(t);
+                          return ClipPath(
+                            clipBehavior: Clip.antiAlias,
+                            key: const ValueKey('island-silhouette'),
+                            clipper: _IslandShape(t),
+                            child: Listener(
+                              behavior: HitTestBehavior.opaque,
+                              onPointerDown: (_) {
+                                pressed = true;
+                                collapse?.cancel();
+                              },
+                              onPointerUp: release,
+                              onPointerCancel: release,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  ColoredBox(
+                                    color: colors.paper.withValues(alpha: .58),
                                   ),
-                                if (reveal > 0)
-                                  Positioned.fill(
-                                    top: _gap,
-                                    child: IgnorePointer(
-                                      ignoring: reveal < .9,
-                                      child: Opacity(
-                                        opacity: reveal,
-                                        child: Transform.scale(
-                                          alignment: Alignment.topCenter,
-                                          scale: .9 + .1 * reveal,
-                                          child: player,
+                                  // Keep the sampled cover palette between
+                                  // hovers. No blur or ticker runs at rest.
+                                  Opacity(opacity: t, child: backdrop),
+                                  if (t < .5)
+                                    Positioned(
+                                      top: 6 + _gap * t,
+                                      left: 182,
+                                      right: 182,
+                                      child: DecoratedBox(
+                                        key: const ValueKey(
+                                          'desktop-dynamic-island-collapsed',
                                         ),
+                                        decoration: BoxDecoration(
+                                          color: white.withValues(
+                                            alpha: .68 * (1 - t * 2),
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            2,
+                                          ),
+                                        ),
+                                        child: const SizedBox(height: 3),
                                       ),
                                     ),
-                                  ),
-                              ],
+                                  if (reveal > 0)
+                                    Positioned.fill(
+                                      top: _gap,
+                                      child: IgnorePointer(
+                                        ignoring: reveal < .9,
+                                        child: Opacity(
+                                          opacity: reveal,
+                                          child: Transform.scale(
+                                            alignment: Alignment.topCenter,
+                                            scale: .9 + .1 * reveal,
+                                            child: player,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
 
 final _windowSize = Size(_panel.width, _panel.height + _gap);
@@ -720,14 +835,30 @@ class _IslandShape extends CustomClipper<Path> {
 
 const _quarterCircleKappa = .5522847498307936;
 
+Color _islandAccent(StudioPalette colors, (Color, Color)? cover) {
+  if (colors.high || cover == null) return colors.lyricInk;
+  final first = HSLColor.fromColor(cover.$1);
+  final second = HSLColor.fromColor(cover.$2);
+  final base = first.saturation >= second.saturation ? first : second;
+  final sat = base.saturation < .08
+      ? base.saturation
+      : base.saturation.clamp(.32, .82);
+  return base
+      .withSaturation(sat)
+      .withLightness(base.lightness.clamp(.66, .82))
+      .toColor();
+}
+
 class _IslandPlayer extends StatelessWidget {
   const _IslandPlayer({
     required this.data,
     required this.timeline,
+    required this.accent,
     required this.onControl,
   });
   final FloatingState data;
   final ValueNotifier<Timeline> timeline;
+  final Color accent;
   final IslandAction onControl;
 
   @override
@@ -849,13 +980,9 @@ class _IslandPlayer extends StatelessWidget {
                 Align(
                   alignment: const Alignment(0, -.72),
                   child: RepaintBoundary(
-                    child: CustomPaint(
-                      size: const Size(26, 22),
-                      painter: _IslandWave(
-                        timeline,
-                        data.playing && !quiet(context),
-                        colors.lyricInk,
-                      ),
+                    child: _IslandWave(
+                      playing: data.playing && !quiet(context),
+                      tint: accent,
                     ),
                   ),
                 ),
@@ -871,6 +998,7 @@ class _IslandPlayer extends StatelessWidget {
               child: _IslandProgress(
                 key: ValueKey(data.track),
                 timeline: timeline,
+                accent: accent,
                 onSeek: (ms) => onControl('seek', ms),
               ),
             ),
@@ -916,9 +1044,11 @@ class _IslandProgress extends StatefulWidget {
   const _IslandProgress({
     super.key,
     required this.timeline,
+    required this.accent,
     required this.onSeek,
   });
   final ValueNotifier<Timeline> timeline;
+  final Color accent;
   final ValueChanged<int> onSeek;
 
   @override
@@ -943,6 +1073,11 @@ class _IslandProgressState extends State<_IslandProgress> {
       final fraction = enabled ? position / total : 0.0;
       final colors = palette(context);
       final digits = mono(12.5, color: colors.muted);
+      final targetHeight = drag != null
+          ? 8.5
+          : hover && enabled
+          ? 6.5
+          : 4.5;
       Widget time(String label, Alignment alignment, double width) => SizedBox(
         width: width,
         child: FittedBox(
@@ -992,31 +1127,20 @@ class _IslandProgressState extends State<_IslandProgress> {
                       enabled: enabled,
                       label: '播放进度',
                       value: elapsed,
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: motionTime(context, feedbackTime),
-                          curve: cleanEase,
-                          height: drag != null
-                              ? 9
-                              : hover && enabled
-                              ? 7
-                              : 4.5,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: colors.ink.withValues(alpha: .18),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: FractionallySizedBox(
-                              widthFactor: fraction,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: colors.lyricInk,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: const SizedBox.expand(),
-                              ),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(end: targetHeight),
+                        duration: motionTime(context, feedbackTime),
+                        curve: cleanEase,
+                        builder: (_, barHeight, _) => CustomPaint(
+                          size: Size(bounds.maxWidth, 30),
+                          painter: _IslandProgressPainter(
+                            fraction: fraction,
+                            trackHeight: barHeight,
+                            accent: widget.accent,
+                            highContrast: colors.high,
+                            boost: drag != null ? 1.2 : hover ? 1.1 : 1.0,
+                            trackColor: colors.ink.withValues(
+                              alpha: colors.high ? .4 : .22,
                             ),
                           ),
                         ),
@@ -1034,26 +1158,191 @@ class _IslandProgressState extends State<_IslandProgress> {
   );
 }
 
-class _IslandWave extends CustomPainter {
-  _IslandWave(this.timeline, this.playing, this.tint)
-    : super(repaint: playing ? timeline : null);
-  final ValueNotifier<Timeline> timeline;
+class _IslandProgressPainter extends CustomPainter {
+  const _IslandProgressPainter({
+    required this.fraction,
+    required this.trackHeight,
+    required this.accent,
+    required this.highContrast,
+    required this.boost,
+    required this.trackColor,
+  });
+
+  final double fraction, trackHeight, boost;
+  final Color accent, trackColor;
+  final bool highContrast;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final cy = size.height / 2;
+    final radius = Radius.circular(trackHeight / 2);
+    final full = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, cy - trackHeight / 2, size.width, trackHeight),
+      radius,
+    );
+    canvas.drawRRect(full, Paint()..color = trackColor);
+    if (fraction <= 0) return;
+
+    final headX = (size.width * fraction).clamp(0.0, size.width);
+    final fillWidth = math.max(trackHeight, headX);
+    final activeRect = Rect.fromLTWH(
+      0,
+      cy - trackHeight / 2,
+      fillWidth,
+      trackHeight,
+    );
+    final active = RRect.fromRectAndRadius(activeRect, radius);
+
+    if (!highContrast) {
+      // Soft comet bloom trailing leftward underneath the lit progress head.
+      final tail = math.min(headX, 128.0).clamp(24.0, 128.0);
+      final spreadTop = trackHeight * 0.5 + 4.0;
+      final spreadBottom = trackHeight * 0.5 + 15.5 * boost;
+      final cone = Path()
+        ..moveTo(headX - tail, cy)
+        ..quadraticBezierTo(
+          headX - tail * 0.32,
+          cy - spreadTop * 0.5,
+          headX + 2.0,
+          cy - spreadTop,
+        )
+        ..quadraticBezierTo(
+          headX + 8.0,
+          cy,
+          headX + 1.5,
+          cy + spreadBottom * 0.45,
+        )
+        ..quadraticBezierTo(
+          headX - tail * 0.28,
+          cy + spreadBottom,
+          headX - tail,
+          cy + 1.5,
+        )
+        ..close();
+      final glowRect = Rect.fromLTWH(
+        headX - tail,
+        cy - spreadTop,
+        tail + 9.0,
+        spreadTop + spreadBottom,
+      );
+      canvas.drawPath(
+        cone,
+        Paint()
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 9.0 * boost)
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              accent.withValues(alpha: 0),
+              accent.withValues(alpha: (.38 * boost).clamp(0.0, .68)),
+              Color.lerp(
+                accent,
+                white,
+                .48,
+              )!.withValues(alpha: (.60 * boost).clamp(0.0, .86)),
+            ],
+            stops: const [0, .55, 1],
+          ).createShader(glowRect),
+      );
+      // Wide, flattened shimmer beneath the right end so there is no round hotspot.
+      final headGlowRect = Rect.fromCenter(
+        center: Offset(headX - math.min(headX * 0.16, 16.0), cy + 1.6),
+        width: math.min(math.max(fillWidth, 34.0), 76.0),
+        height: trackHeight + 12.0 * boost,
+      );
+      canvas.drawOval(
+        headGlowRect,
+        Paint()
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 6.5 * boost)
+          ..shader = RadialGradient(
+            colors: [
+              white.withValues(alpha: (.54 * boost).clamp(0.0, .80)),
+              Color.lerp(
+                accent,
+                white,
+                .35,
+              )!.withValues(alpha: (.30 * boost).clamp(0.0, .58)),
+              accent.withValues(alpha: 0),
+            ],
+            stops: const [0, .48, 1],
+          ).createShader(headGlowRect),
+      );
+    }
+
+    canvas.drawRRect(
+      active,
+      Paint()
+        ..shader = highContrast
+            ? null
+            : LinearGradient(
+                colors: [
+                  Color.lerp(accent, white, .16)!,
+                  Color.lerp(accent, white, .48)!,
+                  Color.lerp(accent, white, .94)!,
+                ],
+                stops: const [0, .62, 1],
+              ).createShader(activeRect)
+        ..color = accent,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_IslandProgressPainter old) =>
+      old.fraction != fraction ||
+      old.trackHeight != trackHeight ||
+      old.accent != accent ||
+      old.highContrast != highContrast ||
+      old.boost != boost ||
+      old.trackColor != trackColor;
+}
+
+class _IslandWave extends StatelessWidget {
+  const _IslandWave({required this.playing, required this.tint});
   final bool playing;
   final Color tint;
 
   @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: playing ? 1.0 : 0.0),
+    duration: motionTime(context, 220),
+    curve: stateEase,
+    builder: (context, activity, _) => AmbientMotion(
+      enabled: playing,
+      period: const Duration(seconds: 12),
+      builder: (_, phase) => CustomPaint(
+        size: const Size(26, 22),
+        painter: _IslandWavePainter(phase, activity, tint),
+      ),
+    ),
+  );
+}
+
+class _IslandWavePainter extends CustomPainter {
+  _IslandWavePainter(this.phase, this.activity, this.tint)
+    : super(repaint: phase);
+  final ValueListenable<double> phase;
+  final double activity;
+  final Color tint;
+
+  @override
   void paint(Canvas canvas, Size size) {
-    final phase = timeline.value.position.inMilliseconds / 1000;
+    final t = phase.value * 2 * math.pi;
     final brush = Paint()
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 2.6;
-    const heights = [9.0, 19.0, 13.0, 8.0, 12.0, 7.0];
+    const heights = [10.0, 17.5, 14.5, 11.5, 15.0, 9.0];
+    const freq1 = [9, 13, 11, 14, 10, 7];
+    const freq2 = [5, 7, 4, 6, 8, 5];
+    const shift1 = [0.2, 1.4, 2.5, 0.9, 3.1, 4.0];
+    const shift2 = [1.1, 0.3, 1.9, 2.8, 0.7, 2.2];
     const opacity = [.62, .82, 1.0, 1.0, .82, .62];
     for (var i = 0; i < heights.length; i++) {
       final x = 1.5 + 4.6 * i;
-      final h = playing
-          ? heights[i] * (.76 + .24 * math.cos(phase * (4.3 + i * .35) + i))
-          : 2.5;
+      final w1 = 0.5 + 0.5 * math.sin(t * freq1[i] + shift1[i]);
+      final w2 = 0.5 + 0.5 * math.cos(t * freq2[i] + shift2[i]);
+      final wave = 2.8 + (heights[i] - 2.8) * (0.28 + 0.48 * w1 + 0.24 * w2);
+      final h = 2.5 + (wave - 2.5) * activity;
       canvas.drawLine(
         Offset(x, 11 - h / 2),
         Offset(x, 11 + h / 2),
@@ -1063,8 +1352,8 @@ class _IslandWave extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_IslandWave oldDelegate) =>
-      oldDelegate.timeline != timeline ||
-      oldDelegate.playing != playing ||
+  bool shouldRepaint(_IslandWavePainter oldDelegate) =>
+      oldDelegate.phase != phase ||
+      oldDelegate.activity != activity ||
       oldDelegate.tint != tint;
 }

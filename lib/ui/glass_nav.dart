@@ -294,7 +294,9 @@ class _GlassNavState extends State<GlassNav> with TickerProviderStateMixin {
 
   Widget _tab(int index, NavGeometry frame, StudioPalette colors) {
     final item = items[index].item,
-        proximity = widget.showSelection || _finger != null
+        active = widget.showSelection || _finger != null,
+        signedDelta = active ? (frame.position - index).clamp(-1.0, 1.0) : 0.0,
+        proximity = active
             ? (1.0 - (frame.position - index).abs()).clamp(0.0, 1.0)
             : 0.0;
     return Positioned.fromRect(
@@ -343,6 +345,7 @@ class _GlassNavState extends State<GlassNav> with TickerProviderStateMixin {
             index: index,
             item: item,
             proximity: proximity,
+            lensOffset: signedDelta,
             hovered:
                 _hover == index &&
                 (!widget.showSelection || index != widget.index),

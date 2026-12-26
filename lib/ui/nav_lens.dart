@@ -60,16 +60,16 @@ class NavLens extends CustomPainter {
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
         );
       }
-      // Subtle luminous glass outer halo around both the rail and active lens.
+      // Subtle Fresnel outer catchlight around both the rail and active lens.
       canvas.drawRRect(
         capsule,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = rail ? 2.4 : 2.8
-          ..color = (colors.dark ? colors.accent : white).withValues(
-            alpha: colors.dark ? (rail ? .22 : .28) : (rail ? .48 : .58),
+          ..strokeWidth = rail ? 1.8 : 2.2
+          ..color = white.withValues(
+            alpha: colors.dark ? (rail ? .10 : .16) : (rail ? .32 : .42),
           )
-          ..maskFilter = MaskFilter.blur(BlurStyle.outer, rail ? 9 : 11),
+          ..maskFilter = MaskFilter.blur(BlurStyle.outer, rail ? 6 : 8),
       );
       canvas.restore();
     }
@@ -123,12 +123,12 @@ class NavLens extends CustomPainter {
           ).createShader(rect),
       );
     }
-    // Prismatic liquid glass edge rim (specular + subtle cyan/rose dispersion).
+    // Clean Fresnel glass rim (real spectral dispersion comes from the refracted scene).
     canvas.drawRRect(
       capsule,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = colors.high ? 1.7 : (rail ? 1.25 : 1.55)
+        ..strokeWidth = colors.high ? 1.7 : (rail ? 1.05 : 1.25)
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -138,16 +138,12 @@ class NavLens extends CustomPainter {
                   rail ? colors.ink : colors.accent,
                 ]
               : [
-                  white.withValues(alpha: colors.dark ? .52 : .94),
-                  const Color(0xff9be7ff).withValues(
-                    alpha: colors.dark ? (rail ? .26 : .34) : (rail ? .42 : .50),
-                  ),
-                  const Color(0xffffb3d9).withValues(
-                    alpha: colors.dark ? (rail ? .22 : .28) : (rail ? .34 : .42),
-                  ),
-                  white.withValues(alpha: colors.dark ? .36 : .78),
+                  white.withValues(alpha: colors.dark ? .46 : .92),
+                  white.withValues(alpha: colors.dark ? .08 : .22),
+                  white.withValues(alpha: colors.dark ? .05 : .14),
+                  white.withValues(alpha: colors.dark ? .28 : .74),
                 ],
-          stops: colors.high ? null : const [0, .34, .68, 1],
+          stops: colors.high ? null : const [0, .32, .68, 1],
         ).createShader(rect),
     );
   }

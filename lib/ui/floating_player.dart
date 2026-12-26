@@ -19,6 +19,7 @@ import 'liquid_surface.dart';
 import 'playback_shortcuts.dart';
 import 'player_presence.dart';
 import 'player_ambience.dart';
+import 'refresh_rate.dart';
 import 'sheets.dart';
 import 'water_scene.dart';
 import 'window_chrome.dart';
@@ -219,6 +220,7 @@ class FloatingBridge {
       'fontId': appearance?.fontId,
       'fontScale': appearance?.fontScale,
       'reduceMotion': appearance?.reduceMotion,
+      'refreshRate': appearance?.refreshRate ?? 60,
       'active': _lastIndex,
       'position': studio.timeline.value.position.inMilliseconds,
       'loaded': _loaded,
@@ -306,6 +308,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
     windowChannel.setMethodCallHandler((call) async {
       if (call.method == 'playerMoving' && mounted) {
         final value = call.arguments == true;
@@ -330,6 +333,11 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
   }
 
   @override
+  void didChangeMetrics() {
+    unawaited(DisplayRefresh.instance.refreshCapabilities());
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!firstState && state == AppLifecycleState.resumed) {
       send({'type': 'sync'});
@@ -351,6 +359,11 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
     if (message['type'] == 'state') {
       look.rgb = message['rgb'] as int?;
       look.reduceMotion = message['reduceMotion'] == true;
+      if (message['refreshRate'] case final num rawHz) {
+        final hz = rawHz.round().clamp(60, 480);
+        if (look.refreshRate != hz) look.refreshRate = hz;
+        unawaited(DisplayRefresh.instance.apply(hz));
+      }
       look.fontScale =
           (message['fontScale'] as num?)?.toDouble().clamp(.8, 1.5) ?? 1;
       final id = message['fontId'] as String?;
@@ -392,6 +405,7 @@ class _FloatingPlayerAppState extends State<FloatingPlayerApp>
           'showPlayer',
           _windowCorner,
         );
+        unawaited(DisplayRefresh.instance.refreshCapabilities());
         if (mounted && nativeCorner is int && nativeCorner >= 0) {
           final nextRadius = nativeCorner.toDouble();
           if (nextRadius != cornerRadius) {

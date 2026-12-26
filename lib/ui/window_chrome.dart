@@ -341,7 +341,6 @@ class _WindowChromeState extends State<WindowChrome>
                     ),
                   ),
                   const IslandButton(),
-                  const SizedBox(width: 8),
                   for (final tool in [
                     ('最小化', CupertinoIcons.minus, 'minimize'),
                     (

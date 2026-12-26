@@ -304,4 +304,31 @@ void main() {
       expect(selected.value, 1);
     },
   );
+
+  testWidgets('tabs scale, lift, and pull subtly as the glass lens passes', (
+    tester,
+  ) async {
+    await show(tester);
+    Rect glyph(int index) =>
+        tester.getRect(find.byKey(ValueKey('nav-glyph-$index')));
+    final selectedRest = glyph(0);
+    final inactiveRest = glyph(1);
+    expect(selectedRest.width, greaterThan(inactiveRest.width + 2));
+
+    final finger = await tester.startGesture(tester.getCenter(lens));
+    await finger.moveBy(Offset(slot * 0.6, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    final passing = glyph(1);
+    expect(passing.width, greaterThan(inactiveRest.width + 1));
+    expect(passing.center.dx, lessThan(inactiveRest.center.dx));
+    expect(passing.center.dy, lessThan(inactiveRest.center.dy));
+
+    await finger.moveBy(Offset(-slot * 0.6, 0));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(glyph(1).width, closeTo(inactiveRest.width, .05));
+    expect(glyph(1).center.dx, closeTo(inactiveRest.center.dx, .05));
+    expect(glyph(0).width, closeTo(selectedRest.width, .05));
+  });
 }

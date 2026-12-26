@@ -8,6 +8,7 @@ uniform float uDark;
 uniform float uRail;
 uniform float uCorner;
 uniform float uSurface;
+uniform float uFlatBottom;
 uniform sampler2D uScene;
 out vec4 fragColor;
 
@@ -21,55 +22,89 @@ vec3 scene(vec2 pixel) {
 void main() {
   vec2 point = FlutterFragCoord().xy;
   vec2 halfSize = .5 * uLens;
-  float radius = min(uCorner, min(halfSize.x, halfSize.y));
+  bool flatBottom = uFlatBottom > 0.5;
+  float radius = flatBottom
+      ? min(uCorner, min(halfSize.x, uLens.y))
+      : min(uCorner, min(halfSize.x, halfSize.y));
   vec2 local = point - halfSize;
-  vec2 spine = clamp(local, -(halfSize - radius), halfSize - radius);
-  vec2 edge = (local - spine) / max(radius, 1.0);
-  float depth = clamp(dot(edge, edge), 0.0, 1.0);
-  float rim = smoothstep(.24, .98, depth);
-  vec3 normal = normalize(vec3(edge, sqrt(max(.024, 1.0 - depth))));
-  vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.44);
+  vec2 wall = vec2(
+    abs(local.x) - (halfSize.x - radius),
+    (flatBottom ? -local.y : abs(local.y)) - (halfSize.y - radius)
+  );
+  vec2 q = max(wall, 0.0);
+  float qLen = length(q);
+  float signedDist = qLen + min(max(wall.x, wall.y), 0.0) - radius;
+  float distIn = max(0.0, -signedDist);
 
-  // Stronger optical edge refraction on both the navigation rail and active lens.
-  vec2 bend = mix(15.0, 11.5, uRail) * ray.xy / max(.34, -ray.z);
+  // Outward surface direction (smooth around rounded caps, exact on flat edges).
+  vec2 dir;
+  if (qLen > 1e-4) {
+    dir = (q / qLen) * vec2(
+      local.x >= 0.0 ? 1.0 : -1.0,
+      (flatBottom || local.y < 0.0) ? -1.0 : 1.0
+    );
+  } else if (wall.x > wall.y) {
+    dir = vec2(local.x >= 0.0 ? 1.0 : -1.0, 0.0);
+  } else {
+    dir = vec2(0.0, (flatBottom || local.y < 0.0) ? -1.0 : 1.0);
+  }
 
-  // Prismatic RGB dispersion (chromatic aberration) along the curved bezel.
-  float dispersion = mix(.17, .24, uRail) * smoothstep(.22, .96, depth);
-  vec2 atR = uOrigin + point + bend * (1.0 - dispersion);
-  vec2 atG = uOrigin + point + bend;
-  vec2 atB = uOrigin + point + bend * (1.0 + dispersion);
-  vec3 light = vec3(scene(atR).r, scene(atG).g, scene(atB).b);
+  // Real convex liquid-glass bezel optics:
+  //   bezel curvature = 22px, refraction strength = 1.15,
+  //   center magnification = 0.03 (1.03x), spectral dispersion = 0.45.
+  const float kRefractionStrength = 1.15;
+  const float kBezelWidth = 22.0;
+  const float kCenterZoom = 0.03;
+  const float kDispersion = 0.45;
 
-  // Remove milky white veil on narrow-screen nav bar: crystal-clear tint in light mode,
-  // deep translucent obsidian glass in dark mode.
+  float bezel = min(kBezelWidth, min(halfSize.x, halfSize.y));
+  float edgeT = clamp(1.0 - distIn / max(bezel, 1.0), 0.0, 1.0);
+  // Quartic squircle dome profile: C2-smooth flat center blending into a steep glass bevel.
+  float t2 = edgeT * edgeT;
+  float t4 = t2 * t2;
+  float dome = sqrt(max(1e-4, 1.0 - t4));
+  float slope = 2.0 * edgeT * t2 / max(0.32, dome);
+  vec3 normal = normalize(vec3(dir * slope * 0.72, 1.0));
+  vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.48);
+  vec2 bend = bezel * kRefractionStrength * ray.xy / max(0.28, -ray.z);
+
+  // Gentle 1.03x optical magnification anchored at the capsule center.
+  vec2 sampleBase = uOrigin + halfSize + local / (1.0 + kCenterZoom);
+
+  // 5-band continuous spectral dispersion along the real refracted ray.
+  // Neutral/flat backgrounds remain completely colorless; high-contrast edges disperse naturally.
+  float disp = kDispersion * smoothstep(0.08, 0.98, edgeT);
+  vec3 sR = scene(sampleBase + bend * (1.0 - disp));
+  vec3 sY = scene(sampleBase + bend * (1.0 - disp * 0.5));
+  vec3 sG = scene(sampleBase + bend);
+  vec3 sB = scene(sampleBase + bend * (1.0 + disp * 0.5));
+  vec3 sV = scene(sampleBase + bend * (1.0 + disp));
+  vec3 light = vec3(
+    sR.r * 0.62 + sY.r * 0.38,
+    sY.g * 0.25 + sG.g * 0.50 + sB.g * 0.25,
+    sB.b * 0.38 + sV.b * 0.62
+  );
+
+  // Crystal-clear optical glass body with deep obsidian tint in dark mode.
   vec3 tint = mix(vec3(.97, .985, 1.0), vec3(.085, .10, .135), uDark);
-  vec3 glass = mix(light, tint, mix(.055, .025, uRail) + mix(.13, .16, uRail) * uDark);
+  vec3 glass = mix(light, tint, mix(.04, .02, uRail) + mix(.13, .16, uRail) * uDark);
 
-  // Spectral prismatic iridescence along grazing incidence bevel angles.
-  float spectralBand = smoothstep(.52, .98, depth) * (1.0 - .35 * uDark);
-  float angle = atan(edge.y, edge.x);
-  vec3 prism = 0.5 + 0.5 * cos(angle * 2.0 + vec3(0.0, 2.094, 4.188));
-  glass = mix(glass, mix(glass, prism, .36), spectralBand * mix(.22, .32, uRail));
+  // Physical Fresnel reflection + dual-lobe specular catchlight (no fake angle-based rainbow).
+  float fresnel = pow(max(0.0, 1.0 - max(0.0, normal.z)), 2.6);
+  float primaryHalo = pow(max(0.0, dot(normal, normalize(vec3(-.42, -.78, .46)))), 14.0);
+  float bounceHalo = pow(max(0.0, dot(normal, normalize(vec3(.40, .74, .54)))), 12.0);
+  // Subtle curved-wall thickness shading just inside the grazing lip for lens volume.
+  float lipDepth = smoothstep(0.55, 1.0, edgeT) * (1.0 - smoothstep(0.88, 1.0, edgeT));
+  glass = mix(glass, mix(vec3(.12, .16, .22), vec3(0.0), uDark), lipDepth * mix(.055, .12, uDark));
+  float haloStrength = (.42 * primaryHalo + .18 * bounceHalo + .24 * fresnel) * mix(1.0, .86, uRail);
+  glass = mix(glass, vec3(1.0), clamp(haloStrength, 0.0, .78));
 
-  // Dual-lobe specular halo (top-left catchlight + bottom-right caustic bounce + Fresnel glow).
-  float primaryHalo = pow(max(0.0, dot(normal, normalize(vec3(-.44, -.76, .48)))), 7.0);
-  float bounceHalo = pow(max(0.0, dot(normal, normalize(vec3(.38, .72, .56)))), 9.0);
-  float fresnelGlow = pow(rim, 1.9);
-  float haloStrength = (.34 * primaryHalo + .16 * bounceHalo + .18 * fresnelGlow) * mix(1.0, .92, uRail);
-  glass = mix(glass, vec3(1.0), clamp(haloStrength, 0.0, .72));
-
-  // High transmission alpha since `light` already carries the real refracted scene.
-  float alpha = mix(.82 + .17 * rim, .76 + .22 * rim, uRail);
+  float alpha = mix(.88 + .11 * fresnel, .82 + .16 * fresnel, uRail);
 
   if (uSurface > .5) {
-    vec2 wall = abs(local) - (halfSize - radius);
-    float distanceIn = radius - length(max(wall, 0.0)) - min(max(wall.x, wall.y), 0.0);
     float bandWidth = uSurface > 2.5 ? 22.0 : mix(8.0, 13.0, clamp(uSurface - 1.0, 0.0, 1.0));
-    float shoulder = 1.0 - smoothstep(0.0, bandWidth, distanceIn);
-    vec2 direction = length(max(wall, 0.0)) > .001
-        ? normalize(max(wall, 0.0)) * sign(local)
-        : (wall.x > wall.y ? vec2(sign(local.x), 0.0) : vec2(0.0, sign(local.y)));
-    vec3 surfaceNormal = normalize(vec3(direction * shoulder, 1.0 - .64 * shoulder));
+    float shoulder = 1.0 - smoothstep(0.0, bandWidth, distIn);
+    vec3 surfaceNormal = normalize(vec3(dir * shoulder, 1.0 - .64 * shoulder));
     vec3 surfaceRay = refract(vec3(0., 0., -1.), surfaceNormal, 1.0 / 1.44);
     vec2 refractedOffset = (uSurface > 2.5 ? 16.0 : 11.0) * surfaceRay.xy / max(.44, -surfaceRay.z);
     vec2 refracted = uOrigin + point + refractedOffset;
@@ -81,14 +116,14 @@ void main() {
       scene(refracted).g,
       scene(uOrigin + point + refractedOffset * (1.0 + rimDisp)).b
     );
-    edgeColor = .55 * edgeColor + .225 * scene(refracted + direction * 1.6) + .225 * scene(refracted - direction * 1.6);
+    edgeColor = .55 * edgeColor + .225 * scene(refracted + dir * 1.6) + .225 * scene(refracted - dir * 1.6);
 
     bool widePane = uSurface > 1.5 && uSurface < 2.5 && uLens.y > 260.0;
     if (widePane) {
-      vec2 tangent = vec2(-direction.y, direction.x);
+      vec2 tangent = vec2(-dir.y, dir.x);
       edgeColor = .24 * edgeColor + .19 * (
         scene(refracted + tangent * 5.0) + scene(refracted - tangent * 5.0) +
-        scene(refracted + direction * 4.0) + scene(refracted - direction * 4.0)
+        scene(refracted + dir * 4.0) + scene(refracted - dir * 4.0)
       );
     }
     float glint = pow(max(0.0, dot(surfaceNormal, normalize(vec3(-.46, -.67, .58)))), 7.0);
@@ -96,7 +131,7 @@ void main() {
     glass = mix(glass, vec3(1.0), (uSurface > 2.5 ? .16 : .36) * glint);
     alpha = shoulder * ((widePane ? .31 : (uSurface > 2.5 ? .36 : .43)) + .10 * glint);
     if (uSurface > 2.5) {
-      alpha *= smoothstep(0.0, 2.0, distanceIn);
+      alpha *= smoothstep(0.0, 2.0, distIn);
     }
   }
   fragColor = vec4(glass * alpha, alpha);

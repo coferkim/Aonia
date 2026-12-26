@@ -22,7 +22,8 @@ class LiquidSurface extends StatefulWidget {
     this.windowFrame = false,
     this.windowArtwork,
   }) : opaque = false,
-       expansion = null;
+       expansion = null,
+       bottomFlat = false;
 
   /// Compact player glass and its expansion into the solid record sleeve.
   /// Only the stationary dock samples the route for refraction.
@@ -32,16 +33,18 @@ class LiquidSurface extends StatefulWidget {
     required this.child,
     this.scene,
     this.expansion = 0,
+    this.bottomFlat = false,
   }) : opaque = false,
        panel = false,
-       density = .59,
-       diffusion = 5,
+       density = .62,
+       diffusion = 9,
        elevation = 1,
        windowFrame = false,
        windowArtwork = null,
        movement = null;
 
   final double? expansion;
+  final bool bottomFlat;
 
   /// An opaque player never samples the list or inherits the glass setting.
   const LiquidSurface.opaque({
@@ -51,6 +54,7 @@ class LiquidSurface extends StatefulWidget {
     this.panel = false,
   }) : opaque = true,
        expansion = null,
+       bottomFlat = false,
        density = 1,
        diffusion = 0,
        scene = null,
@@ -74,14 +78,22 @@ class LiquidSurface extends StatefulWidget {
   static BoxDecoration playerFinish(
     StudioPalette colors,
     double radius,
-    double expansion,
-  ) {
+    double expansion, {
+    bool bottomFlat = false,
+  }) {
     final dark = colors.dark;
     final base = colors.surface;
     final tint = colors.accent;
     final shade = dark ? const Color(0xff04050b) : const Color(0xff1d293e);
+    final borderColor = colors.high
+        ? colors.ink
+        : colors.ink.withValues(alpha: dark ? .145 : .09);
+    final borderWidth = colors.high ? 1.5 : .85;
+    final borderSide = BorderSide(color: borderColor, width: borderWidth);
     return BoxDecoration(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: bottomFlat
+          ? BorderRadius.vertical(top: Radius.circular(radius))
+          : BorderRadius.circular(radius),
       color: base,
       gradient: colors.high
           ? null
@@ -96,12 +108,9 @@ class LiquidSurface extends StatefulWidget {
               ],
               stops: const [0, .34, .68, 1],
             ),
-      border: Border.all(
-        color: colors.high
-            ? colors.ink
-            : colors.ink.withValues(alpha: dark ? .145 : .09),
-        width: colors.high ? 1.5 : .85,
-      ),
+      border: bottomFlat
+          ? Border(top: borderSide, left: borderSide, right: borderSide)
+          : Border.all(color: borderColor, width: borderWidth),
       boxShadow: colors.high
           ? null
           : [
@@ -241,7 +250,9 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
   @override
   Widget build(BuildContext context) {
     final colors = palette(context),
-        corners = BorderRadius.circular(widget.radius);
+        corners = widget.bottomFlat
+            ? BorderRadius.vertical(top: Radius.circular(widget.radius))
+            : BorderRadius.circular(widget.radius);
     final opening = widget.expansion;
     if (opening != null && !colors.high) {
       final glassFinish =
@@ -285,7 +296,13 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
           stops: const [0, .14, .37, .84, 1],
         ),
       );
-      final finish = LiquidSurface.playerFinish(colors, widget.radius, opening);
+      final useLiquid = (isLiquid || widget.bottomFlat) && !antiGhost;
+      final finish = LiquidSurface.playerFinish(
+        colors,
+        widget.radius,
+        opening,
+        bottomFlat: widget.bottomFlat,
+      );
       return CustomPaint(
         key: target,
         // Match the panel shadow before its aperture opens, including
@@ -297,27 +314,38 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                 colors.dark,
                 1 + .42 * opening,
                 1 - opacity,
+                widget.bottomFlat,
               ),
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: corners,
-            boxShadow: BoxShadow.lerpList(null, finish.boxShadow, opacity),
+            boxShadow: opacity <= 0 || finish.boxShadow == null
+                ? null
+                : [
+                    for (final shadow in finish.boxShadow!)
+                      shadow.copyWith(
+                        color: shadow.color.withValues(
+                          alpha: shadow.color.a * opacity,
+                        ),
+                      ),
+                  ],
           ),
           child: ClipRRect(
             borderRadius: corners,
             child: Stack(
               children: [
-                if (opacity < 1 && isLiquid && !antiGhost) ...[
-                  Positioned.fill(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(
-                        sigmaX: widget.scene == null ? 8 : 1.5,
-                        sigmaY: widget.scene == null ? 8 : 1.5,
-                        tileMode: TileMode.clamp,
+                if (opacity < 1 && useLiquid) ...[
+                  if (!(widget.bottomFlat && widget.scene != null))
+                    Positioned.fill(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: widget.scene == null ? 8 : 1.5,
+                          sigmaY: widget.scene == null ? 8 : 1.5,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: const SizedBox.expand(),
                       ),
-                      child: const SizedBox.expand(),
                     ),
-                  ),
                   Positioned.fill(
                     child: IgnorePointer(
                       child: CustomPaint(
@@ -327,6 +355,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                           shader,
                           widget.radius,
                           colors,
+                          bottomFlat: widget.bottomFlat,
                         ),
                       ),
                     ),
@@ -355,10 +384,8 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
                             colors,
                             false,
                             false,
-                          ),
-                          foregroundPainter: _PlayerBevel(
-                            colors.dark,
-                            widget.radius,
+                            refract: false,
+                            bottomFlat: widget.bottomFlat,
                           ),
                         ),
                       ),
@@ -386,6 +413,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
           colors,
           widget.radius,
           opening ?? (widget.panel ? 1 : 0),
+          bottomFlat: widget.bottomFlat,
         ),
         child: ClipRRect(borderRadius: corners, child: widget.child),
       );
@@ -472,20 +500,51 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
   }
 }
 
+Path _topOpenRimPath(Rect rect, double radius, double inset) {
+  final r = math.min(radius, math.min(rect.width / 2, rect.height));
+  final left = rect.left + inset;
+  final right = rect.right - inset;
+  final top = rect.top + inset;
+  final bottom = rect.bottom;
+  final cr = math.max(0.0, r - inset);
+  return Path()
+    ..moveTo(left, bottom)
+    ..lineTo(left, top + cr)
+    ..arcToPoint(Offset(left + cr, top), radius: Radius.circular(cr))
+    ..lineTo(right - cr, top)
+    ..arcToPoint(Offset(right, top + cr), radius: Radius.circular(cr))
+    ..lineTo(right, bottom);
+}
+
 class _CastShadow extends CustomPainter {
-  const _CastShadow(this.radius, this.dark, this.elevation, [this.opacity = 1]);
+  const _CastShadow(
+    this.radius,
+    this.dark,
+    this.elevation, [
+    this.opacity = 1,
+    this.bottomFlat = false,
+  ]);
   final double radius, elevation, opacity;
-  final bool dark;
+  final bool dark, bottomFlat;
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || elevation <= 0) return;
     final rect = Offset.zero & size;
-    final clampedRadius = math.min(radius, size.shortestSide / 2);
-    final shape = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(clampedRadius),
-    ).scaleRadii();
+    final clampedRadius = bottomFlat
+        ? math.min(radius, math.min(size.width / 2, size.height))
+        : math.min(radius, size.shortestSide / 2);
+    final shape = (bottomFlat
+            ? RRect.fromRectAndCorners(
+                rect,
+                topLeft: Radius.circular(clampedRadius),
+                topRight: Radius.circular(clampedRadius),
+              )
+            : RRect.fromRectAndRadius(rect, Radius.circular(clampedRadius)))
+        .scaleRadii();
     canvas.save();
+    if (bottomFlat) {
+      canvas.clipRect(Rect.fromLTRB(-40, -40, size.width + 40, size.height));
+    }
     canvas.clipPath(
       Path()
         ..fillType = PathFillType.evenOdd
@@ -514,7 +573,8 @@ class _CastShadow extends CustomPainter {
       old.radius != radius ||
       dark != old.dark ||
       old.elevation != elevation ||
-      old.opacity != opacity;
+      old.opacity != opacity ||
+      old.bottomFlat != bottomFlat;
 }
 
 class _OpticalEdge extends CustomPainter {
@@ -524,13 +584,15 @@ class _OpticalEdge extends CustomPainter {
     this.radius,
     this.colors,
     this.panel,
-    this.windowFrame,
-  ) : super(repaint: image);
+    this.windowFrame, {
+    this.refract = true,
+    this.bottomFlat = false,
+  }) : super(repaint: image);
   final ValueNotifier<ui.Image?> image;
   final ui.FragmentShader? shader;
   final double radius;
   final StudioPalette colors;
-  final bool panel, windowFrame;
+  final bool panel, windowFrame, refract, bottomFlat;
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
@@ -541,7 +603,7 @@ class _OpticalEdge extends CustomPainter {
       Radius.circular(clampedRadius),
     ).scaleRadii();
     final program = shader, pixels = image.value;
-    if (program != null && pixels != null && !colors.high) {
+    if (refract && program != null && pixels != null && !colors.high) {
       final scale = math.max(
         size.width / pixels.width,
         size.height / pixels.height,
@@ -584,25 +646,27 @@ class _OpticalEdge extends CustomPainter {
       canvas.drawPath(band, Paint()..shader = program);
     }
     if (windowFrame) return;
-    canvas.drawRRect(
-      shape.deflate(.65),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: colors.high
-              ? [colors.ink, colors.ink]
-              : [
-                  white.withValues(alpha: colors.dark ? .40 : .92),
-                  white.withValues(alpha: .18),
-                  white.withValues(alpha: colors.dark ? .10 : .25),
-                  white.withValues(alpha: colors.dark ? .25 : .70),
-                ],
-          stops: colors.high ? null : const [0, .29, .70, 1],
-        ).createShader(rect),
-    );
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: colors.high
+            ? [colors.ink, colors.ink]
+            : [
+                white.withValues(alpha: colors.dark ? .40 : .92),
+                white.withValues(alpha: .18),
+                white.withValues(alpha: colors.dark ? .10 : .25),
+                white.withValues(alpha: colors.dark ? .25 : .70),
+              ],
+        stops: colors.high ? null : const [0, .29, .70, 1],
+      ).createShader(rect);
+    if (bottomFlat) {
+      canvas.drawPath(_topOpenRimPath(rect, radius, .65), rimPaint);
+    } else {
+      canvas.drawRRect(shape.deflate(.65), rimPaint);
+    }
   }
 
   @override
@@ -613,78 +677,50 @@ class _OpticalEdge extends CustomPainter {
       old.colors.dark != colors.dark ||
       old.colors.high != colors.high ||
       old.panel != panel ||
-      old.windowFrame != windowFrame;
-}
-
-/// A fine double reflection follows the capsule rather than a flat border.
-/// Cover art is sampled separately by the optical edge below this layer.
-class _PlayerBevel extends CustomPainter {
-  const _PlayerBevel(this.dark, this.radius);
-  final double radius;
-  final bool dark;
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.shortestSide < 8) return;
-    final rect = Offset.zero & size;
-    final lens = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(math.min(radius, size.shortestSide / 2)),
-    );
-    final light = white.withValues(alpha: dark ? .36 : .88);
-    final glint = white.withValues(alpha: dark ? .07 : .23);
-    final shade = const Color(0xff132135).withValues(alpha: dark ? .19 : .12);
-    canvas.drawRRect(
-      lens.deflate(1.5),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.15
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [light, glint, shade, glint, light],
-          stops: const [0, .26, .56, .73, 1],
-        ).createShader(rect),
-    );
-    canvas.drawRRect(
-      lens.deflate(3.4),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.8
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [glint, clear, clear, glint],
-          stops: const [0, .16, .8, 1],
-        ).createShader(rect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_PlayerBevel oldDelegate) =>
-      oldDelegate.dark != dark || oldDelegate.radius != radius;
+      old.windowFrame != windowFrame ||
+      old.refract != refract ||
+      old.bottomFlat != bottomFlat;
 }
 
 /// Full-capsule optical liquid glass lens matching [NavLens], giving the
 /// floating mini-player crystal-clear refraction, chromatic edge dispersion,
 /// and luminous specular highlights in [GlassFinish.airy] ("通透") mode.
 class _PlayerLiquidLens extends CustomPainter {
-  _PlayerLiquidLens(this.image, this.shader, this.radius, this.colors)
-    : super(repaint: image);
+  _PlayerLiquidLens(
+    this.image,
+    this.shader,
+    this.radius,
+    this.colors, {
+    this.bottomFlat = false,
+  }) : super(repaint: image);
   final ValueNotifier<ui.Image?> image;
   final ui.FragmentShader? shader;
   final double radius;
   final StudioPalette colors;
+  final bool bottomFlat;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final clampedRadius = math.min(radius, size.shortestSide / 2);
-    final capsule = RRect.fromRectAndRadius(
-      rect.deflate(.6),
-      Radius.circular(clampedRadius),
-    ).scaleRadii();
+    final clampedRadius = bottomFlat
+        ? math.min(radius, math.min(size.width / 2, size.height))
+        : math.min(radius, size.shortestSide / 2);
+    final capsule = (bottomFlat
+            ? RRect.fromRectAndCorners(
+                Rect.fromLTRB(.6, .6, size.width - .6, size.height),
+                topLeft: Radius.circular(clampedRadius),
+                topRight: Radius.circular(clampedRadius),
+              )
+            : RRect.fromRectAndRadius(
+                rect.deflate(.6),
+                Radius.circular(clampedRadius),
+              ))
+        .scaleRadii();
     final program = shader, pixels = image.value;
+    // Keep the top-left / top-right optical dome matched to the outer clip
+    // and open the bottom edge so docked glass meets the nav rail cleanly.
+    final shaderCorner = bottomFlat ? clampedRadius : capsule.tlRadiusX;
     if (!colors.high && pixels != null && program != null) {
       bindGlass(
         program,
@@ -692,11 +728,12 @@ class _PlayerLiquidLens extends CustomPainter {
         capture: size,
         origin: Offset.zero,
         padding: glassCapturePad,
-        corner: capsule.tlRadiusX,
+        corner: shaderCorner,
         dark: colors.dark,
         image: pixels,
         rail: true,
         surface: 0,
+        flatBottom: bottomFlat,
       );
       canvas.drawRRect(capsule, Paint()..shader = program);
     } else {
@@ -714,34 +751,43 @@ class _PlayerLiquidLens extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            white.withValues(alpha: colors.dark ? .11 : .20),
-            white.withValues(alpha: 0),
-            white.withValues(alpha: 0),
-            (colors.dark ? colors.accent : white).withValues(
-              alpha: colors.dark ? .10 : .15,
+            white.withValues(
+              alpha: bottomFlat ? .14 : (colors.dark ? .11 : .20),
             ),
+            white.withValues(alpha: 0),
+            white.withValues(alpha: 0),
+            (bottomFlat
+                    ? white
+                    : (colors.dark ? colors.accent : white))
+                .withValues(
+                  alpha: bottomFlat
+                      ? (colors.dark ? .08 : .14)
+                      : (colors.dark ? .10 : .15),
+                ),
           ],
           stops: const [0, .28, .72, 1],
         ).createShader(rect),
     );
-    // Prismatic liquid glass rim matching the navigation bar.
-    canvas.drawRRect(
-      capsule,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.3
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            white.withValues(alpha: colors.dark ? .52 : .94),
-            const Color(0xff9be7ff).withValues(alpha: colors.dark ? .26 : .44),
-            const Color(0xffffb3d9).withValues(alpha: colors.dark ? .22 : .36),
-            white.withValues(alpha: colors.dark ? .36 : .78),
-          ],
-          stops: const [0, .34, .68, 1],
-        ).createShader(rect),
-    );
+    // Clean Fresnel glass rim matching the navigation bar.
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          white.withValues(alpha: colors.dark ? .46 : .92),
+          white.withValues(alpha: colors.dark ? .08 : .22),
+          white.withValues(alpha: colors.dark ? .05 : .14),
+          white.withValues(alpha: colors.dark ? .28 : .74),
+        ],
+        stops: const [0, .32, .68, 1],
+      ).createShader(rect);
+    if (bottomFlat) {
+      canvas.drawPath(_topOpenRimPath(rect, radius, .6), rimPaint);
+    } else {
+      canvas.drawRRect(capsule, rimPaint);
+    }
   }
 
   @override
@@ -751,5 +797,6 @@ class _PlayerLiquidLens extends CustomPainter {
       old.radius != radius ||
       old.colors.dark != colors.dark ||
       old.colors.high != colors.high ||
-      old.colors.accent != colors.accent;
+      old.colors.accent != colors.accent ||
+      old.bottomFlat != bottomFlat;
 }

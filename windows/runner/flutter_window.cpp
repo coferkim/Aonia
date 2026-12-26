@@ -712,6 +712,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       NotifyDisplayRefresh(hwnd);
       return 0;
     }
+    if (player_parent_) {
+      if (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED) {
+        NotifyDisplayRefresh(hwnd);
+      } else if (message == WM_MOVE) {
+        const HMONITOR current =
+            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (current && current != last_monitor_) {
+          last_monitor_ = current;
+          NotifyDisplayRefresh(hwnd);
+        }
+      }
+    }
     if (message == WM_ERASEBKGND) {
       RECT rc{};
       GetClientRect(hwnd, &rc);

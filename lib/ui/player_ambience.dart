@@ -14,11 +14,11 @@ class AmbientMotion extends StatefulWidget {
     required this.enabled,
     required this.period,
     required this.builder,
-    this.interval = const Duration(milliseconds: 16),
+    this.interval,
   });
   final bool enabled;
   final Duration period;
-  final Duration interval;
+  final Duration? interval;
   final Widget Function(BuildContext, ValueListenable<double>) builder;
 
   @override
@@ -30,6 +30,7 @@ class _AmbientMotionState extends State<AmbientMotion>
   final phase = ValueNotifier(0.0);
   Ticker? _ticker;
   Timer? _timer;
+  Duration? _timerStep;
   double _anchor = 0.0;
   late final AppLifecycleListener lifecycle;
   AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
@@ -40,12 +41,22 @@ class _AmbientMotionState extends State<AmbientMotion>
   @override
   void initState() {
     super.initState();
+    DisplayRefresh.instance.addListener(_onRefreshRateChanged);
     lifecycle = AppLifecycleListener(
       onStateChange: (value) {
         state = value;
         sync();
       },
     );
+  }
+
+  void _onRefreshRateChanged() {
+    if (_useVsyncTicker || widget.interval != null || _timer == null) return;
+    final next = DisplayRefresh.instance.ambientInterval;
+    if (_timerStep != next) {
+      stop();
+      sync();
+    }
   }
 
   void _onTick(Duration elapsed) {
@@ -68,12 +79,14 @@ class _AmbientMotionState extends State<AmbientMotion>
         }
       } else {
         if (_timer != null) return;
-        final step = widget.interval > Duration.zero
-            ? widget.interval
+        final target = widget.interval ?? DisplayRefresh.instance.ambientInterval;
+        final step = target > Duration.zero
+            ? target
             : const Duration(milliseconds: 16);
         final periodUs = widget.period.inMicroseconds;
         if (periodUs <= 0) return;
         final start = phase.value;
+        _timerStep = step;
         _timer = Timer.periodic(step, (clock) {
           phase.value = (start + clock.tick * step.inMicroseconds / periodUs) % 1.0;
         });
@@ -90,6 +103,7 @@ class _AmbientMotionState extends State<AmbientMotion>
     }
     _timer?.cancel();
     _timer = null;
+    _timerStep = null;
   }
 
   @override
@@ -118,6 +132,7 @@ class _AmbientMotionState extends State<AmbientMotion>
 
   @override
   void dispose() {
+    DisplayRefresh.instance.removeListener(_onRefreshRateChanged);
     stop();
     _ticker?.dispose();
     lifecycle.dispose();

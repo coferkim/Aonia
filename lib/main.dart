@@ -47,6 +47,8 @@ void main([List<String> arguments = const []]) {
     return;
   }
   AoniaWidgetsBinding.ensureInitialized();
+  StudioController.lyricPulseInterval = () =>
+      DisplayRefresh.instance.syncInterval;
   if (Platform.isAndroid) {
     // Leave room for the decoder even after browsing cover-heavy pages.
     PaintingBinding.instance.imageCache
@@ -71,12 +73,16 @@ void main([List<String> arguments = const []]) {
 @pragma('vm:entry-point')
 void floatingMain() {
   AoniaWidgetsBinding.ensureInitialized();
+  StudioController.lyricPulseInterval = () =>
+      DisplayRefresh.instance.syncInterval;
   runApp(const FloatingPlayerApp());
 }
 
 @pragma('vm:entry-point')
 void dynamicIslandMain() {
   AoniaWidgetsBinding.ensureInitialized();
+  StudioController.lyricPulseInterval = () =>
+      DisplayRefresh.instance.syncInterval;
   runApp(const DynamicIslandApp());
 }
 
@@ -589,13 +595,18 @@ class _ListeningRoomState extends State<_ListeningRoom>
                               ) *
                               morph;
                           final gutter = pageGutter(size.width - contentLeft);
+                          final mobileNavWidth = math.max(
+                            0.0,
+                            math.min(size.width - 32, 728.0),
+                          );
+                          final mobilePlayerWidth = math.max(
+                            0.0,
+                            mobileNavWidth - 58.0,
+                          );
                           final navRect = Rect.lerp(
                             Rect.fromCenter(
                               center: Offset(size.width / 2, size.height - 48),
-                              width: math.max(
-                                0,
-                                math.min(size.width - 32, 372),
-                              ),
+                              width: mobileNavWidth,
                               height: 88,
                             ),
                             Rect.fromLTWH(
@@ -903,9 +914,9 @@ class _ListeningRoomState extends State<_ListeningRoom>
                               ],
                               Positioned(
                                 key: const ValueKey('workspace-miniplayer'),
-                                bottom: 98 - 84 * morph,
-                                left: 16 + contentLeft + gutter,
-                                right: 16 + gutter,
+                                bottom: 76 - 62 * morph,
+                                left: 16 + (contentLeft + gutter) * morph,
+                                right: 16 + gutter * morph,
                                 child: softSwap(
                                   context,
                                   child: !ready
@@ -953,17 +964,12 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                   ? const SizedBox.shrink()
                                                   : Padding(
                                                       padding:
-                                                          const EdgeInsets.only(
-                                                            bottom: 8,
+                                                          EdgeInsets.only(
+                                                            bottom: 8 * morph,
                                                           ),
                                                       child: SizedBox(
                                                         width:
-                                                            math.min(
-                                                                  box.maxWidth -
-                                                                      32,
-                                                                  MiniPlayer
-                                                                      .mobileMaxWidth,
-                                                                ) *
+                                                            mobilePlayerWidth *
                                                                 (1 - morph) +
                                                             (box.maxWidth -
                                                                     contentLeft -
@@ -973,6 +979,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                                         child: MiniPlayer(
                                                           studio: studio,
                                                           scene: _scene,
+                                                          attachedBottom:
+                                                              !desktopItems,
                                                         ),
                                                       ),
                                                     ),
