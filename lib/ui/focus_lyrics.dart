@@ -67,22 +67,12 @@ class _WordLightState extends State<_WordLight>
   late Float64List _paintedSung;
   int active = -1, done = 0;
   int? _lastNowMs;
-  double _sampleMs = 0;
-  double _playMs = 0;
   bool _playing = false;
   bool _useSweep = true;
   bool _foreground = true;
   late final AppLifecycleListener lifecycle;
 
   ValueNotifier<Timeline> get _clock => widget.studio.lyricTimeline;
-
-  double get _lineEndMs {
-    final words = widget.line.words;
-    if (words.isEmpty) return 0;
-    final last = words.last;
-    return (last.startMs + (last.durationMs > 0 ? last.durationMs : 120))
-        .toDouble();
-  }
 
   void _initBuffers() {
     final count = widget.line.words.length;
@@ -186,8 +176,8 @@ class _WordLightState extends State<_WordLight>
     }
   }
 
-  // Smoothly drive both continuous left-to-right karaoke fill (_playMs) and
-  // word glow release tails across syllables at vsync rate.
+  // The lyric clock already fills the gaps between decoder samples. Only
+  // animate the glow tails locally so the sweep cannot run ahead on stalls.
   void sync({bool initial = false}) {
     final now = _clock.value.position.inMilliseconds;
     final playing = widget.studio.playing;
@@ -203,7 +193,7 @@ class _WordLightState extends State<_WordLight>
     final count = finished ? i + 1 : math.max(i, 0);
     final prevNow = _lastNowMs;
     _lastNowMs = now;
-    _sampleMs = now.toDouble();
+    if (_useSweep && prevNow != now) _sweepTick.value++;
 
     final continuous =
         !initial &&
@@ -212,14 +202,6 @@ class _WordLightState extends State<_WordLight>
         now >= prevNow &&
         now - prevNow <= 480 &&
         count >= done;
-
-    if (!continuous) {
-      _playMs = _sampleMs;
-      _sweepTick.value++;
-    } else if (_sampleMs > _playMs + 220 || _sampleMs < _playMs - 140) {
-      _playMs = _sampleMs;
-      _sweepTick.value++;
-    }
 
     if (!initial && active == next && done == count) {
       if (playing && !_ticker.isActive && _needsMoreFrames()) {
@@ -241,11 +223,7 @@ class _WordLightState extends State<_WordLight>
 
     if (!continuous && !enteringFirst) {
       _snapState();
-      if (playing && _needsSweepFrames()) _ensureTicking();
-      if (!initial) {
-        _repaint.value++;
-        _sweepTick.value++;
-      }
+      if (!initial) _repaint.value++;
       return;
     }
 
@@ -264,24 +242,10 @@ class _WordLightState extends State<_WordLight>
     }
     _syncPaintedBuffers();
     _ensureTicking();
-    if (!initial) {
-      _repaint.value++;
-      _sweepTick.value++;
-    }
-  }
-
-  bool _needsSweepFrames() {
-    if (!_playing || widget.line.words.isEmpty) return false;
-    final firstStart = widget.line.words.first.startMs.toDouble();
-    final finishEnd = _lineEndMs + 130.0;
-    // Allow at most 150ms lookahead beyond the last audio sample so stalled
-    // streams or test pumpAndSettle settle promptly without runaway tickers.
-    final capMs = math.min(finishEnd, _sampleMs + 150.0);
-    return _playMs >= firstStart - 80.0 && _playMs < capMs - .5;
+    if (!initial) _repaint.value++;
   }
 
   bool _needsMoreFrames() {
-    if (_needsSweepFrames()) return true;
     for (var i = 0; i < _glow.length; i++) {
       final targetGlow = i == active ? 1.0 : 0.0;
       final targetSung = (i < done || i == active) ? 1.0 : 0.0;
@@ -306,28 +270,6 @@ class _WordLightState extends State<_WordLight>
     final words = widget.line.words;
     var anyPending = false;
     var spanChanged = false;
-    var sweepChanged = false;
-
-    // Advance continuous karaoke clock smoothly on vsync, gently converging
-    // toward audio samples while capping lookahead to 150ms.
-    if (words.isNotEmpty) {
-      final finishEnd = _lineEndMs + 130.0;
-      final capMs = math.min(finishEnd, _sampleMs + 150.0);
-      if (_playMs < capMs - .5) {
-        final advance = dt * 1000.0 * speed;
-        var nextPlay = _playMs + advance;
-        final lag = _sampleMs - nextPlay;
-        if (lag > 18) {
-          nextPlay += lag * (1 - math.exp(-dt * 12));
-        }
-        nextPlay = math.min(nextPlay, capMs);
-        if ((nextPlay - _playMs).abs() > .05) {
-          _playMs = nextPlay;
-          sweepChanged = true;
-        }
-        if (_playMs < capMs - .5) anyPending = true;
-      }
-    }
 
     // In sweep mode the hidden RichText is opacity-0 metadata only; throttle
     // its span rebuilds to coarse milestones (~8% delta or settled endpoints)
@@ -384,7 +326,6 @@ class _WordLightState extends State<_WordLight>
       _syncPaintedBuffers();
       _repaint.value++;
     }
-    if (sweepChanged) _sweepTick.value++;
     if (!anyPending) _ticker.stop();
   }
 
@@ -618,7 +559,7 @@ class _WordLightState extends State<_WordLight>
                   unsungColor: sweepUnsung,
                   litColor: sweepLit,
                   litShadows: sweepShadows,
-                  playMs: () => _playMs,
+                  playMs: () => _clock.value.position.inMicroseconds / 1000,
                   onBaked: () {
                     if (mounted) _sweepTick.value++;
                   },

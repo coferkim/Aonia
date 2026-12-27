@@ -3,6 +3,10 @@ import 'dart:convert';
 const _translationSeparator = '\n\u001eAONIA_TLYRIC\u001e\n';
 final _hanPattern = RegExp(r'[\u4e00-\u9fff]');
 final _whitespacePattern = RegExp(r'\s+');
+final _punctuation = RegExp(r'^[\p{P}\s]+$', unicode: true);
+final _credit = RegExp(
+  r'^(?:作词|作曲|编曲|女声|男声|制作人|音频编辑|混音母带|混音|母带|封面|统筹|企划|推广|监制|出品人|录音|和声)\s*[:：]',
+);
 
 /// A syllable or word as timed by the lyric source. A word can include
 /// punctuation and spaces, so joining the original strings preserves shaping.
@@ -121,7 +125,15 @@ List<LyricLine> _parseSingleTrack(String source) {
           if (i == 0) segment = segment.trimLeft();
           if (i == stamps.length - 1) segment = segment.trimRight();
           if (segment.isNotEmpty) {
-            words.add(LyricWord(segment, start - offset, length));
+            // Some YRC tracks assign the whole instrumental outro to a
+            // closing bracket. Preserve its onset, not a prolonged glow.
+            final trailingMark =
+                i == stamps.length - 1 &&
+                length > 2000 &&
+                _punctuation.hasMatch(segment);
+            words.add(
+              LyricWord(segment, start - offset, trailingMark ? 0 : length),
+            );
           }
         }
         // Fall back to line timing if any untimed prefix would be lost.
@@ -154,6 +166,23 @@ List<LyricLine> _parseSingleTrack(String source) {
   }
   if (timed.isEmpty) return plain;
   timed.sort((left, right) => left.time!.compareTo(right.time!));
+  // Treat a rapid opening credit roll like structured credits. Keep standalone
+  // cues, ordinary introductions and all timestamps of the sung lines intact.
+  var credits = 0;
+  while (credits < timed.length) {
+    final line = timed[credits];
+    if (line.time!.inMilliseconds > 5000 ||
+        line.words.isNotEmpty ||
+        !_credit.hasMatch(line.text) ||
+        (credits > 0 &&
+            (line.time! - timed[credits - 1].time!).inMilliseconds > 400)) {
+      break;
+    }
+    credits++;
+  }
+  if (credits >= 3 && credits < timed.length) {
+    timed.removeRange(0, credits);
+  }
   return timed;
 }
 

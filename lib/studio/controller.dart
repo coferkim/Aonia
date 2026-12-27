@@ -94,15 +94,18 @@ class _LyricClock extends ValueNotifier<Timeline> {
     _lastSample = null;
     _cadence = 0;
     final tick = studio.timeline.value;
-    if (_foreground) {
-      value = (position: tick.position + _offset, total: tick.total);
-    }
+    value = (position: tick.position + _offset, total: tick.total);
   }
 
   void _sample() {
-    if (!_foreground) return;
     _pulse?.cancel();
     final tick = studio.timeline.value;
+    // The detached player can still be visible with the main window hidden.
+    // Forward real samples then, without running an interpolation timer.
+    if (!_foreground) {
+      value = (position: tick.position + _offset, total: tick.total);
+      return;
+    }
     final prev = _lastSample;
     // A late sample can land behind an interpolated syllable, even when the
     // decoder is advancing. Hold the display until it catches up. Explicit

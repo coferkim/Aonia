@@ -5,6 +5,7 @@ import 'package:aonia/library/local_player.dart' show PlaybackRateOutput;
 import 'package:aonia/studio/controller.dart';
 import 'package:aonia/studio/lyrics.dart';
 import 'package:aonia/studio/playback_memory.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/studio_fixture.dart';
@@ -34,6 +35,70 @@ Future<StudioController> _playing(TestStudio backend) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    '短发女孩 starts with vocals after dense credits without shifting the LRC',
+    () {
+      final lines = parseLyrics(
+        '[00:00.41]编曲：A\n[00:00.54]女声：B\n[00:00.63]制作人：C\n'
+        '[00:00.71]音频编辑：D\n[00:00.84]混音母带：E\n[00:00.94]封面：F\n'
+        '[00:01.03]统筹：G\n[00:01.22]企划：H\n[00:01.40]推广：I\n'
+        '[00:01.59]监制：J\n[00:01.78]出品人：K\n'
+        '[00:01.89]第一句\n[00:02.85]第二句\n[00:04.16]第三句',
+      );
+      expect(lines.map((line) => line.time), [_ms(1890), _ms(2850), _ms(4160)]);
+      expect(activeLyric(lines, _ms(1889)), -1);
+      expect(activeLyric(lines, _ms(1890)), 0);
+      expect(activeLyric(lines, _ms(2849)), 0);
+      expect(activeLyric(lines, _ms(2850)), 1);
+      expect(
+        parseLyrics('[00:00]作曲：A\n[00:02]编曲：B\n[00:03]女声：C\n[00:05]歌'),
+        hasLength(4),
+      );
+      expect(
+        parseLyrics('[00:00.10]你\n[00:00.20]我\n[00:00.30]他'),
+        hasLength(3),
+      );
+    },
+  );
+
+  test('Let Go outro does not sustain the final bracket for 44 seconds', () {
+    final line = parseLyrics(
+      '[129010,48640](129010,4170,0)note (133180,300,0)go(133480,44170,0)）',
+    ).single;
+    expect(line.words.first.durationMs, 4170);
+    expect(line.words.last.durationMs, 0);
+    expect(line.words.last.startMs, 133480);
+    expect(line.text, 'note go）');
+  });
+
+  testWidgets(
+    'detached lyrics follow real samples while the main window is hidden',
+    (tester) async {
+      final backend = TestStudio();
+      final studio = await _playing(backend);
+      studio.setLyricOffset(100);
+      final clock = studio.lyricTimeline;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      try {
+        backend.output.positions.add(_ms(1750));
+        backend.output.positions.add(_ms(1810));
+        await tester.pump(_ms(100));
+        expect(clock.value.position, _ms(1910));
+        studio.setLyricOffset(-100);
+        expect(clock.value.position, _ms(1710));
+      } finally {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+      expect(clock.value.position, _ms(1710));
+    },
+  );
 
   testWidgets(
     'a stalled decoder cannot carry the lyric clock across a long rest',
@@ -330,21 +395,24 @@ void main() {
     expect((await memory.read())!.lyricOffsets, {'cloud:101': 270});
   });
 
-  test('strips NetEase JSON credit rows without timestamps such as song "⚉"', () {
-    const rawInstrumental = '''
+  test(
+    'strips NetEase JSON credit rows without timestamps such as song "⚉"',
+    () {
+      const rawInstrumental = '''
 {"c":[{"tx":"作词: "},{"tx":"无"}]}
 {"c":[{"tx":"作曲: "},{"tx":"kyuu","li":"http://p1.music.126.net/a.jpg","or":"orpheus://nm/artist/home?id=12788519&type=artist"}]}
 ''';
-    expect(parseLyrics(rawInstrumental), isEmpty);
+      expect(parseLyrics(rawInstrumental), isEmpty);
 
-    const mixedWithSymbols = '''
+      const mixedWithSymbols = '''
 {"c":[{"tx":"作词: "},{"tx":"kyuu"}]}
 {"t":1000,"c":[{"tx":"作曲: "},{"tx":"kyuu"}]}
 [00:05.000]⚉ 星轨测试
 [00:08.500]◌⧂◌⧂◌
 ''';
-    final lines = parseLyrics(mixedWithSymbols);
-    expect(lines.map((l) => l.text), ['⚉ 星轨测试', '◌⧂◌⧂◌']);
-    expect(lines.first.time, _ms(5000));
-  });
+      final lines = parseLyrics(mixedWithSymbols);
+      expect(lines.map((l) => l.text), ['⚉ 星轨测试', '◌⧂◌⧂◌']);
+      expect(lines.first.time, _ms(5000));
+    },
+  );
 }

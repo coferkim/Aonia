@@ -104,8 +104,8 @@ class FloatingBridge {
       child.stderr.drain<void>().ignore();
       playerPackets(child.stdout)
           .listen(_receive, onError: (Object _) => _close(), onDone: _close);
+      studio.lyricTimeline.addListener(_tick);
       studio.addListener(_changed);
-      studio.timeline.addListener(_tick);
       appearance?.addListener(_changed);
       _changed(document: true);
       if (await _ready.future.timeout(
@@ -198,10 +198,7 @@ class FloatingBridge {
         unawaited(request.then(accept, onError: (Object _) => accept('')));
       }
     }
-    _lastIndex = activeLyric(
-      _lines,
-      studio.timeline.value.position + studio.lyricShift,
-    );
+    _lastIndex = activeLyric(_lines, studio.lyricTimeline.value.position);
     _cursorClock.reset();
     _send({
       'type': 'state',
@@ -234,7 +231,7 @@ class FloatingBridge {
   void _tick() {
     if (studio.current?.id != _id) return;
     final position = studio.timeline.value.position;
-    final index = activeLyric(_lines, position + studio.lyricShift);
+    final index = activeLyric(_lines, studio.lyricTimeline.value.position);
     if (index == _lastIndex &&
         (!studio.playing || _cursorClock.elapsedMilliseconds < 250)) {
       return;
@@ -266,7 +263,7 @@ class FloatingBridge {
     if (!_ready.isCompleted) _ready.complete(false);
     if (_live == this) _live = null;
     studio.removeListener(_changed);
-    studio.timeline.removeListener(_tick);
+    studio.lyricTimeline.removeListener(_tick);
     appearance?.removeListener(_changed);
     final child = _child;
     if (child != null) {
@@ -631,6 +628,7 @@ class FloatingStage extends StatelessWidget {
                         PlayerPresence(
                           enabled: true,
                           initiallyIdle: true,
+                          hideDelay: const Duration(milliseconds: 300),
                           holdVisible: moving,
                           builder: (context, idle) => FloatingLayout(
                             idle: idle,

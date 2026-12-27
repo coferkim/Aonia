@@ -208,7 +208,7 @@ struct FxPlayer {
     std::atomic<bool> decoderDone{false};
     std::atomic<bool> decoderEof{false};
     std::atomic<HRESULT> decoderResult{S_OK};
-    std::atomic<long long> seekRevision{0};
+    std::atomic<LONGLONG> decoderTarget{0};
     ComPtr<IMFSourceReader> decodeReader = reader;
     decoder = std::thread([&, decodeReader]() mutable {
       const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -219,12 +219,13 @@ struct FxPlayer {
         return;
       }
 
-      long long observedSeek = seekRevision.load();
+      size_t observedSeek = 0;
+      aonia::FxSeekPreroll preroll;
       auto finishAtEnd = [&] {
         decoderEof.store(true);
         decoderDone.store(true);
         pcm.WakeAll();
-        while (active() && seekRevision.load() == observedSeek) {
+        while (active() && pcm.epoch() == observedSeek) {
           std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!active()) return false;
@@ -233,13 +234,13 @@ struct FxPlayer {
         return true;
       };
       while (active()) {
-        const long long requestedSeek = seekRevision.load();
+        const size_t requestedSeek = pcm.epoch();
         if (requestedSeek != observedSeek) {
           PROPVARIANT position;
           PropVariantInit(&position);
           position.vt = VT_I8;
-          position.hVal.QuadPart =
-              static_cast<LONGLONG>(seekMs.load() * 10000.0);
+          position.hVal.QuadPart = decoderTarget.load();
+          preroll.Begin(position.hVal.QuadPart);
           const HRESULT seekResult =
               decodeReader->SetCurrentPosition(GUID_NULL, position);
           PropVariantClear(&position);
@@ -251,14 +252,14 @@ struct FxPlayer {
           decoderEof.store(false);
         }
 
-        const size_t epoch = pcm.epoch();
+        LONGLONG timestamp = 0;
         DWORD flags = 0;
         ComPtr<IMFSample> sample;
         const HRESULT result = decodeReader->ReadSample(
             static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
-            nullptr, &flags, nullptr, &sample);
+            nullptr, &flags, &timestamp, &sample);
         if (!active()) break;
-        if (seekRevision.load() != observedSeek) continue;
+        if (pcm.epoch() != observedSeek) continue;
         if (FAILED(result)) {
           decoderResult.store(result);
           break;
@@ -298,12 +299,12 @@ struct FxPlayer {
         buffer->Unlock();
 
         const size_t decodedFrames = decoded.size() / 2;
-        size_t offset = 0;
+        size_t offset = preroll.Trim(timestamp, decodedFrames, mixRate);
         while (offset < decodedFrames && active() &&
-               seekRevision.load() == observedSeek) {
+               pcm.epoch() == observedSeek) {
           const size_t frames = (std::min)(
               decodedFrames - offset, pcm.capacity_frames());
-          if (!pcm.Push(decoded.data() + offset * 2, frames, epoch, active)) {
+          if (!pcm.Push(decoded.data() + offset * 2, frames, observedSeek, active)) {
             break;
           }
           offset += frames;
@@ -342,13 +343,13 @@ struct FxPlayer {
 
     auto doSeek = [&]() {
       const double target = seekMs.load();
-      seekRevision.fetch_add(1);
-      pcm.Reset();
+      decoderTarget.store(static_cast<LONGLONG>(target * 10000.0));
       input.clear();
       cursor = 0.0;
       decoderDone.store(false);
       decoderEof.store(false);
       decoderResult.store(S_OK);
+      pcm.Reset();  // Publish the seek and invalidate old packets together.
       timeline.Seek(target);
       positionMs.store(timeline.position_ms());
       engine.reset();
@@ -433,9 +434,15 @@ struct FxPlayer {
       producedRate = 1.0;
       const HRESULT result = output.Refill(padding, produce, written);
       if (written != 0 && active()) {
-        positionMs.store(timeline.Advance(written, producedRate, mixRate));
+        timeline.Submit(written, producedRate);
       }
       return result;
+    };
+
+    auto readPadding = [&](UINT32& padding) {
+      if (FAILED(client->GetCurrentPadding(&padding)) || !active()) return false;
+      positionMs.store(timeline.ObservePadding(padding, mixRate));
+      return true;
     };
 
     // Prime the stream before the device asks for its first packet.
@@ -451,7 +458,15 @@ struct FxPlayer {
     bool clientStarted = true;
     while (active()) {
       if (resetPending.exchange(false)) engine.reset();
-      if (seekPending.exchange(false)) doSeek();
+      const bool seeking = seekPending.exchange(false);
+      if (clientStarted && (seeking || state.load() == kStatePaused)) {
+        if (FAILED(client->Stop())) break;
+        clientStarted = false;
+      }
+      if (seeking) {
+        if (FAILED(client->Reset())) break;
+        doSeek();
+      }
 
       const int nextPreset = pendingPreset.load();
       const double nextIntensity = pendingIntensity.load();
@@ -468,7 +483,7 @@ struct FxPlayer {
           continue;
         }
         UINT32 padding = 0;
-        if (FAILED(client->GetCurrentPadding(&padding))) break;
+        if (!readPadding(padding)) break;
         if (decoderDone.load() && input.empty() &&
             pcm.AvailableFrames() == 0 && padding == 0) {
           completed = decoderEof.load();
@@ -500,7 +515,7 @@ struct FxPlayer {
       if (state.load() == kStatePaused || seekPending.load()) continue;
 
       UINT32 padding = 0;
-      if (FAILED(client->GetCurrentPadding(&padding))) break;
+      if (!readPadding(padding)) break;
       if (decoderDone.load() && input.empty() && pcm.AvailableFrames() == 0) {
         if (padding == 0) {
           completed = decoderEof.load();
@@ -536,6 +551,7 @@ AEFX_API int aefx_play(const wchar_t* source, int timeoutMs) {
   FxPlayer& p = FxPlayer::Instance();
   const long long gen = p.generation.fetch_add(1) + 1;
   p.stopFlag.store(false);
+  p.seekPending.store(false);
   p.durationMs.store(0.0);
   p.positionMs.store(0.0);
   {

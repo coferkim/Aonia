@@ -393,10 +393,7 @@ void main() {
           // Vertical columns stack characters top-to-bottom with newlines.
           final verticalTexts = tester
               .widgetList<Text>(
-                find.descendant(
-                  of: plane(i + 1),
-                  matching: find.byType(Text),
-                ),
+                find.descendant(of: plane(i + 1), matching: find.byType(Text)),
               )
               .map((w) => w.data ?? w.textSpan?.toPlainText() ?? '');
           expect(verticalTexts.any((t) => t.contains('\n')), isTrue);
@@ -1031,7 +1028,10 @@ void main() {
       for (var ms = 22230; ms <= 30500; ms += 40) {
         if ((ms - 22230) % 80 == 0) at(ms);
         await tester.pump(const Duration(milliseconds: 40));
-        final active = activeLyric(dieLian, studio.lyricTimeline.value.position);
+        final active = activeLyric(
+          dieLian,
+          studio.lyricTimeline.value.position,
+        );
         for (final i in [active, active + 1]) {
           if (i < 0 || i >= dieLian.length || plane(i).evaluate().isEmpty) {
             continue;
@@ -1043,7 +1043,10 @@ void main() {
           prevZ[i] = z;
           if (i == active) {
             final yaw = math.acos(m[0].clamp(-1.0, 1.0)) * m[3].sign;
-            if (lastYaw != null && ms > 22230 && active == activeLyric(dieLian, Duration(milliseconds: ms - 40))) {
+            if (lastYaw != null &&
+                ms > 22230 &&
+                active ==
+                    activeLyric(dieLian, Duration(milliseconds: ms - 40))) {
               maxYawStep = math.max(maxYawStep, (yaw - lastYaw).abs());
             }
             lastYaw = yaw;
@@ -1106,11 +1109,25 @@ void main() {
       at(18550);
       await tester.pump();
       final xStart = centerX(0);
+      final paint = find.byKey(const ValueKey('karaoke-sweep-paint'));
+      for (final widget in tester.widgetList<CustomPaint>(paint)) {
+        final dynamic painter = widget.painter;
+        final LyricLine line = painter.line;
+        expect(line.words.map((word) => word.text).join(), line.text);
+        expect(painter.playMs(), 18550);
+      }
+      expect(paint, findsWidgets);
       // First word begins softly rather than snapping instantly to peak glow.
       final onsetAlpha = shadowAlphaFor('Sometimes ');
       for (var t = 0; t < 240; t += 30) {
         await tester.pump(const Duration(milliseconds: 30));
       }
+      // When samples stop, the glow can settle but the wipe must not
+      // extrapolate a second time beyond the shared lyric clock.
+      final dynamic firstSweep = tester
+          .widget<CustomPaint>(paint.first)
+          .painter;
+      expect(firstSweep.playMs(), 18550);
       final peakAlpha = shadowAlphaFor('Sometimes ');
       expect(onsetAlpha, greaterThan(0));
       expect(peakAlpha, greaterThan(onsetAlpha));
@@ -1146,6 +1163,15 @@ void main() {
       }
       expect(shadowAlphaFor('back'), greaterThan(0));
       expect(shadowAlphaFor('pray '), greaterThan(0));
+      for (final widget in tester.widgetList<CustomPaint>(paint)) {
+        final dynamic painter = widget.painter;
+        final LyricLine part = painter.line;
+        expect(part.words.map((word) => word.text).join(), part.text);
+        expect(
+          painter.playMs(),
+          studio.lyricTimeline.value.position.inMicroseconds / 1000,
+        );
+      }
       final renderedRows = tester
           .widgetList<Text>(find.byKey(const ValueKey('word-timed-lyric')))
           .map((w) => w.textSpan!.toPlainText().trim())

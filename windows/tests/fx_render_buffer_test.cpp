@@ -211,6 +211,35 @@ void TestPlaybackTimeline() {
         "upper rate clamp");
 }
 
+void TestDeviceTiming() {
+  aonia::FxPlaybackTimeline timeline;
+  timeline.Submit(4800, 1.0);
+  Check(timeline.ObservePadding(4800, 48000) == 0.0,
+        "priming the device must not advance lyrics");
+  Check(timeline.ObservePadding(2400, 48000) == 50.0,
+        "only played frames advance the clock");
+  timeline.Submit(2400, 2.0);
+  Check(timeline.ObservePadding(1200, 48000) == 150.0,
+        "buffered frames must retain their original speed");
+  Check(timeline.ObservePadding(1200, 48000) == 150.0,
+        "a stalled device must hold the clock");
+  timeline.Seek(18550.0);
+  timeline.Submit(960, 1.0);
+  Check(timeline.ObservePadding(0, 96000) == 18560.0,
+        "old queued frames leaked across a seek");
+  aonia::FxSeekPreroll preroll;
+  preroll.Begin(185500000);
+  Check(preroll.Trim(185000000, 960, 48000) == 960,
+        "a packet entirely before the seek point must be skipped");
+  Check(preroll.Trim(185400000, 960, 48000) == 480,
+        "seek within the first audible packet");
+  Check(preroll.Trim(185400000, 960, 48000) == 0,
+        "preroll should end on the first audible sample");
+  preroll.Begin(18900000);
+  Check(preroll.Trim(18900000, 441, 44100) == 0,
+        "the first on-time packet must be kept");
+}
+
 void TestPcmRingBuffer() {
   using aonia::FxPcmRingBuffer;
   FxPcmRingBuffer ring(4);
@@ -273,6 +302,7 @@ int main() {
   TestRefill(48000);
   TestRefill(192000);
   TestPlaybackTimeline();
+  TestDeviceTiming();
   TestPcmRingBuffer();
   return EXIT_SUCCESS;
 }

@@ -12,10 +12,12 @@ class PlayerPresence extends StatefulWidget {
     required this.enabled,
     required this.builder,
     this.initiallyIdle = false,
+    this.hideDelay = const Duration(seconds: 2),
     this.holdVisible = false,
   });
   final bool enabled;
   final bool initiallyIdle;
+  final Duration hideDelay;
   final bool holdVisible;
   final Widget Function(BuildContext, bool) builder;
   @override
@@ -38,7 +40,7 @@ class _PlayerPresenceState extends State<PlayerPresence> {
         !currentRoute) {
       return;
     }
-    timer = Timer(const Duration(seconds: 2), () {
+    timer = Timer(widget.hideDelay, () {
       if (mounted && !idle) setState(() => idle = true);
     });
   }

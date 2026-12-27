@@ -9,6 +9,7 @@ import 'package:aonia/ui/floating_layout.dart';
 import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
 import 'package:aonia/ui/liquid_surface.dart';
+import 'package:aonia/ui/player_presence.dart';
 import 'package:aonia/ui/window_chrome.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -249,7 +250,10 @@ void main() {
         await tester.tap(playKey);
         expect(actions, ['toggle']);
         await mouse.moveTo(Offset.zero);
-        await tester.pump(const Duration(milliseconds: 2001));
+        await tester.pump(const Duration(milliseconds: 299));
+        expect(playKey.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(playKey.hitTestable(), findsNothing);
         await tester.pump(const Duration(milliseconds: 70));
         final mid = width();
         expect(mid, reduced ? closeTo(40, .01) : inExclusiveRange(40, 150));
@@ -263,6 +267,123 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'floating controls leave the lyric and title clear during hover and resize',
+    (tester) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final stage = find.byType(FloatingStage);
+      final glass = keyed('float-transport-glass');
+      Finder button(String label) => find.byWidgetPredicate(
+        (widget) => widget is RoundTool && widget.label == label,
+      );
+      for (final size in const [
+        Size(236, 88),
+        Size(236, 148),
+        Size(236, 196),
+        Size(254, 283),
+        Size(326, 216),
+        Size(364, 88),
+        Size(414, 110),
+        Size(520, 88),
+        Size(700, 112),
+        Size(416, 324),
+        Size(520, 192),
+        Size(560, 212),
+        Size(525, 275),
+        Size(740, 380),
+      ]) {
+        for (final scale in [1.0, 1.6]) {
+          await tester.pumpWidget(
+            CupertinoApp(
+              home: Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
+                  child: Center(
+                    child: SizedBox.fromSize(
+                      size: size,
+                      child: FloatingStage(
+                        data: const FloatingState(
+                          track: 'cloud:1',
+                          title: 'Long title / 一首非常长的歌',
+                          artist: '很长很长的歌手名字',
+                          lines: words,
+                          active: 1,
+                          loaded: true,
+                          previous: true,
+                          next: true,
+                        ),
+                        control: (_, [index]) {},
+                        close: () {},
+                        dock: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          void check() {
+            expect(tester.takeException(), isNull, reason: '$size at $scale');
+            final visible = tester
+                .widget<Opacity>(
+                  find
+                      .ancestor(of: glass, matching: find.byType(Opacity))
+                      .first,
+                )
+                .opacity;
+            if (visible == 0) return;
+            for (final key in ['float-lyrics-cell', 'float-meta-cell']) {
+              final cell = keyed(key);
+              final child = tester.widget<Positioned>(cell).child;
+              if (child is Opacity && child.opacity == 0) continue;
+              for (final item in [
+                glass,
+                button('继续播放'),
+                button('下一首'),
+                button('上一首'),
+                button('关闭悬浮窗'),
+                button('返回主窗口'),
+                keyed('float-resize-grip'),
+                find.byWidgetPredicate((w) => w is PlayerGrip && !w.resize),
+              ]) {
+                final rect = tester.getRect(item);
+                final text = tester.getRect(cell);
+                expect(
+                  text.overlaps(rect),
+                  isFalse,
+                  reason: '$size at $scale, $key $text vs $item $rect',
+                );
+              }
+            }
+          }
+
+          await mouse.moveTo(tester.getCenter(stage));
+          await tester.pump();
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(const Duration(milliseconds: 25));
+            check();
+          }
+          await tester.pumpAndSettle();
+          check();
+          expect(button('继续播放').hitTestable(), findsOneWidget);
+          await mouse.moveTo(Offset.zero);
+          await tester.pump(const Duration(milliseconds: 300));
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 25));
+            check();
+          }
+          await tester.pumpAndSettle();
+          expect(button('继续播放').hitTestable(), findsNothing);
+        }
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('minimum window hands off from text to playable controls', (
     tester,
@@ -365,7 +486,7 @@ void main() {
     expect(actions.last, 'resize');
 
     await mouse.moveTo(Offset.zero);
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(button('继续播放').hitTestable(), findsNothing);
     expect(metaOpacity(), 1);

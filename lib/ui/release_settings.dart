@@ -68,6 +68,23 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.8': [
+    (
+      CupertinoIcons.rectangle_on_rectangle,
+      '悬浮窗播放键更快收起',
+      '鼠标移出独立悬浮窗 0.3 秒后收起播放键。横条、小窗和宽窗会为按钮留出空间，减少歌词和歌名被遮挡的情况。',
+    ),
+    (
+      CupertinoIcons.music_note_list,
+      '歌词跟随播放进度',
+      '修正英文歌词换行后逐字高亮偏拍的问题，跳过片头快速闪过的密集制作署名，改善跳转和缓冲时的歌词同步。',
+    ),
+    (
+      CupertinoIcons.waveform,
+      '桌面播放与显示',
+      '优化 Windows 音频缓冲和切歌响应，改进灵动岛的展开收起效果，让歌词动画跟随屏幕刷新率。',
+    ),
+  ],
   '1.7.7': [
     (
       CupertinoIcons.arrowtriangle_down_fill,

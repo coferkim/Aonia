@@ -106,7 +106,8 @@ List<LyricLine> _splitLyricParts(LyricLine line, int targetParts) {
       }
       if (_isClauseBreakPunct(prevLast)) cost -= .55;
       if (hasSpace) cost -= .24;
-      final prevEnd = prev.startMs + (prev.durationMs > 0 ? prev.durationMs : 0);
+      final prevEnd =
+          prev.startMs + (prev.durationMs > 0 ? prev.durationMs : 0);
       if (next.startMs - prevEnd >= 120) cost -= .32;
       if (_isCjkSoftBreak(prevLast)) cost -= .08;
       return cost;
@@ -116,8 +117,24 @@ List<LyricLine> _splitLyricParts(LyricLine line, int targetParts) {
       final out = <LyricLine>[];
       var start = 0;
       for (final end in [...cuts, n]) {
-        final slice = words.sublist(start, end);
-        final text = slice.map((w) => w.text).join().trim();
+        // Keep each split row's glyph offsets identical to its timed words.
+        // A trailing space on an English token otherwise invalidates the
+        // entire row and drops the source rhythm for a uniform sweep.
+        final slice = <LyricWord>[];
+        for (var i = start; i < end; i++) {
+          final word = words[i];
+          var token = word.text;
+          if (i == start) token = token.trimLeft();
+          if (i == end - 1) token = token.trimRight();
+          if (token.isNotEmpty) {
+            slice.add(
+              token == word.text
+                  ? word
+                  : LyricWord(token, word.startMs, word.durationMs),
+            );
+          }
+        }
+        final text = slice.map((w) => w.text).join();
         if (text.isEmpty) return null;
         out.add(
           LyricLine(
@@ -488,7 +505,12 @@ class _OrbitStop {
   final _OrbitTilt tiltKind;
   final _OrbitLayout layout;
   final List<LyricLine> parts;
-  late final double variation, obliqueSide, room, widthFactor, bearing, gazeSweep;
+  late final double variation,
+      obliqueSide,
+      room,
+      widthFactor,
+      bearing,
+      gazeSweep;
   late final double maxPartUnits;
   late final int maxVerticalGlyphs;
   late final bool mirrored, heroBottom;
@@ -513,7 +535,10 @@ class _OrbitStop {
         return base;
       case _OrbitLayout.stackedTwo:
         final rowH = base.height * .80;
-        final h = (rowH * 2.18).clamp(base.height * 1.45, viewport.height * .44);
+        final h = (rowH * 2.18).clamp(
+          base.height * 1.45,
+          viewport.height * .44,
+        );
         final desiredW = maxPartUnits * (rowH * .82) * 1.18;
         final w = desiredW.clamp(base.width * .92, viewport.width * 1.48);
         return Size(w, h);
@@ -615,9 +640,7 @@ class _OrbitStop {
         halfH - .34 * aspect * _OrbitFrame.readingDepth,
       );
       final cols = parts.length;
-      final horiz = cols > 1
-          ? math.max(.055 * room, halfW * .42)
-          : .028 * room;
+      final horiz = cols > 1 ? math.max(.055 * room, halfW * .42) : .028 * room;
       return (startX: -horiz, endX: horiz, startY: -needVert, endY: needVert);
     }
 
@@ -862,7 +885,12 @@ class _OrbitMesh extends CustomPainter {
 
   // Two winding strings of lights share the same lens as the lyrics.
   // Their spacing in world space stays fixed as they pass the viewer.
-  void _paintTrail(Canvas canvas, ui.Image atlas, _OrbitFrame frame, Color ink) {
+  void _paintTrail(
+    Canvas canvas,
+    ui.Image atlas,
+    _OrbitFrame frame,
+    Color ink,
+  ) {
     final size = frame.size;
     final w = size.width, h = size.height;
     final aspect = frame.aspect;
@@ -998,7 +1026,8 @@ class _OrbitMesh extends CustomPainter {
       if (cyScreen.abs() > halfH + edge) continue;
 
       final edgeFade =
-          ((cz - .33) * 2.7).clamp(0.0, 1.0) * ((5.65 - cz) * .5).clamp(0.0, 1.0);
+          ((cz - .33) * 2.7).clamp(0.0, 1.0) *
+          ((5.65 - cz) * .5).clamp(0.0, 1.0);
       final absCxRatio = cx.abs() * invW;
       final cyRatio = cyScreen * invH;
       final gap = math.max(absCxRatio, cyRatio.abs() * 2.2);
@@ -1008,8 +1037,8 @@ class _OrbitMesh extends CustomPainter {
       final mu = ((absCxRatio - .24) / .18).clamp(0.0, 1.0);
       final middle = 1.0 - mu * mu * (3.0 - 2.0 * mu);
       final gu = ((gap - .18) / .26).clamp(0.0, 1.0);
-      final reduce = (.2 + .8 * gu * gu * (3.0 - 2.0 * gu)) *
-          (1.0 - .96 * lower * middle);
+      final reduce =
+          (.2 + .8 * gu * gu * (3.0 - 2.0 * gu)) * (1.0 - .96 * lower * middle);
       final alpha = (1.22 * invCz).clamp(.12, .85) * edgeFade * reduce;
       if (alpha < .018) continue;
 

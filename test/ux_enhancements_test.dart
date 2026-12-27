@@ -116,7 +116,7 @@ void main() {
   );
 
   testWidgets(
-    'Playlist detail keeps the workspace mini player across a visit to song comments',
+    'Playlist detail restores its standalone mini player after a visit to song comments',
     (tester) async {
       final backend = TestStudio()
         ..featureCall = (endpoint, args) async => switch (endpoint) {
@@ -143,14 +143,18 @@ void main() {
       await tapKey(tester, 'open-charts');
       expect(find.text('排行榜'), findsOneWidget);
       expect(keyed('detail-miniplayer'), findsOneWidget);
-      expect(tester.getSize(keyed('mini-glass')), homeMini.size);
+      // The workspace player joins the navigation bar. Detail pages have
+      // no such bar and keep their own rounded player with 16 px gutters.
+      final chartsMini = tester.getRect(keyed('mini-glass'));
+      expect(homeMini.size, const Size(300, 74));
+      expect(chartsMini.size, const Size(358, 65));
+      expect(chartsMini.center.dx, homeMini.center.dx);
       await tapKey(tester, 'online-playlist-46');
       expect(find.text('歌单'), findsOneWidget);
       expect(keyed('track-cloud:103'), findsOneWidget);
       expect(keyed('detail-miniplayer'), findsOneWidget);
       final playlistMini = tester.getRect(keyed('mini-glass'));
-      expect(playlistMini.size, homeMini.size);
-      expect(playlistMini.left, homeMini.left);
+      expect(playlistMini, chartsMini);
 
       await tapKey(tester, 'more-cloud:101');
       await tapKey(tester, 'tool-comments');

@@ -6,7 +6,7 @@ import 'package:flutter/physics.dart';
 import 'design.dart';
 import 'player_presence.dart';
 
-// At the smallest sizes, leave the text area clear before showing controls.
+// Finish making room for the controls before they become visible.
 const floatingContentSwitch = .45;
 
 class FloatSpring extends StatefulWidget {
@@ -100,9 +100,10 @@ class FloatingChrome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final progress = amount.clamp(0.0, 1.0);
-    final visible = compact
-        ? const Interval(floatingContentSwitch, 1).transform(progress)
-        : progress;
+    final visible = const Interval(
+      floatingContentSwitch,
+      1,
+    ).transform(progress);
     final inactive = idle || visible == 0;
     final colors = palette(context);
     final actionSize = compact ? 28.0 : 32.0;
@@ -143,12 +144,16 @@ class FloatingChrome extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: movement(
-                    PlayerGrip(resize: false, onStart: (_) => drag()),
-                    const Offset(0, -8),
-                    scale: .78,
+                Positioned(
+                  top: compact ? 6 : 0,
+                  left: compact ? transport.left - 4 : 90,
+                  right: compact ? 84 : 90,
+                  child: Center(
+                    child: movement(
+                      PlayerGrip(resize: false, onStart: (_) => drag()),
+                      const Offset(0, -8),
+                      scale: .78,
+                    ),
                   ),
                 ),
                 Positioned(
@@ -179,12 +184,12 @@ class FloatingChrome extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  left: compact ? coverRight + 1 : 16,
+                  left: compact ? transport.left - 30 : 12,
                   bottom: 10,
                   child: movement(
-                    compact
+                    compact || transport.left < 60
                         ? SizedBox.square(
-                            dimension: 24,
+                            dimension: compact ? 24 : 26,
                             child: FittedBox(child: resizeGrip),
                           )
                         : resizeGrip,
@@ -239,7 +244,7 @@ class FloatingChrome extends StatelessWidget {
       key: const ValueKey('float-transport-glass'),
       width: compact
           ? 40 + (transport.width - 40) * amount.clamp(0.0, 1.0)
-          : 40 + 110 * amount.clamp(-.08, 1.08),
+          : 40 + 110 * amount.clamp(0.0, 1.0),
       height: compact ? 22 + 16 * visible : 25 + 19 * visible,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(25),

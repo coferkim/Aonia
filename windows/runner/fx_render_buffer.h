@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <condition_variable>
 #include <chrono>
 #include <mutex>
@@ -99,6 +100,7 @@ class FxPlaybackTimeline {
   void Reset(double position_ms = 0.0, double duration_ms = 0.0) {
     position_ms_ = position_ms > 0.0 ? position_ms : 0.0;
     duration_ms_ = duration_ms > 0.0 ? duration_ms : 0.0;
+    ClearPending();
     ClampPosition();
   }
 
@@ -108,8 +110,31 @@ class FxPlaybackTimeline {
   }
 
   void Seek(double position_ms) {
-    position_ms_ = position_ms > 0.0 ? position_ms : 0.0;
-    ClampPosition();
+    Reset(position_ms, duration_ms_);
+  }
+
+  // WASAPI padding counts output frames that are still queued. Remember the
+  // speed under which each run was produced, including across rate changes.
+  void Submit(UINT32 frames, double rate) {
+    if (!frames) return;
+    rate = ClampRate(rate);
+    if (pending_.empty() || pending_.back().rate != rate)
+      pending_.push_back({0, rate});
+    pending_.back().frames += frames;
+    queued_ += frames;
+  }
+
+  double ObservePadding(UINT32 padding, UINT32 sample_rate) {
+    if (padding >= queued_ || !sample_rate) return position_ms_;
+    while (queued_ > padding) {
+      auto& run = pending_.front();
+      const UINT32 played = (std::min)(queued_ - padding, run.frames);
+      Advance(played, run.rate, sample_rate);
+      queued_ -= played;
+      run.frames -= played;
+      if (!run.frames && pending_.size() > 1) pending_.pop_front();
+    }
+    return position_ms_;
   }
 
   // Advances source-media playback time corresponding to |output_frames|
@@ -127,6 +152,18 @@ class FxPlaybackTimeline {
   double position_ms() const { return position_ms_; }
 
  private:
+  struct Run {
+    UINT32 frames;
+    double rate;
+  };
+  std::deque<Run> pending_;
+  UINT32 queued_ = 0;
+
+  void ClearPending() {
+    pending_.clear();
+    queued_ = 0;
+  }
+
   void ClampPosition() {
     if (duration_ms_ > 0.0 && position_ms_ > duration_ms_) {
       position_ms_ = duration_ms_;
@@ -135,6 +172,25 @@ class FxPlaybackTimeline {
 
   double position_ms_ = 0.0;
   double duration_ms_ = 0.0;
+};
+
+// A source reader may seek to a compressed packet before the requested
+// time. Drop only the leading PCM frames before the target (100 ns units).
+class FxSeekPreroll {
+ public:
+  void Begin(LONGLONG target) { target_ = target; }
+
+  size_t Trim(LONGLONG timestamp, size_t frames, UINT32 sample_rate) {
+    if (target_ <= 0 || !frames || !sample_rate) return 0;
+    const double delta = static_cast<double>(target_) - timestamp;
+    const double skip = std::round(delta * sample_rate / 10000000.0);
+    if (skip >= static_cast<double>(frames)) return frames;
+    target_ = 0;
+    return skip > 0 ? static_cast<size_t>(skip) : 0;
+  }
+
+ private:
+  LONGLONG target_ = 0;
 };
 
 // Network decoders may take longer than one WASAPI period to produce a sample.
