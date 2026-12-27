@@ -6,6 +6,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../studio/controller.dart';
+import '../studio/track.dart';
 import 'design.dart';
 
 class CoverSwipe extends StatefulWidget {
@@ -15,20 +16,34 @@ class CoverSwipe extends StatefulWidget {
     required this.child,
     this.previous,
     this.next,
+    this.preview,
+    this.pageExtent = 1,
   });
 
   factory CoverSwipe.forStudio(
     StudioController studio, {
     required Widget child,
+    Widget Function(StudioTrack track)? preview,
+    double pageExtent = 1,
   }) => CoverSwipe(
     trackId: studio.current?.id ?? '',
+    pageExtent: pageExtent,
     previous: studio.canSkip(-1) ? () => studio.skip(-1) : null,
     next: studio.canSkip(1) ? () => studio.skip(1) : null,
+    preview: preview == null
+        ? null
+        : (int direction) {
+            final target = studio.peekSkip(direction);
+            return target == null ? null : (target.id, preview(target));
+          },
     child: child,
   );
 
   final String trackId;
+  // Distance between two covers in multiples of the square artwork width.
+  final double pageExtent;
   final Widget child;
+  final (String, Widget)? Function(int direction)? preview;
   // The detached player acknowledges by publishing a new trackId instead of
   // completing a local command. Its synchronous callbacks return null.
   final Future<void>? Function()? previous, next;
@@ -56,6 +71,12 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
   double _distance = 0, _origin = 0, _travel = 0, _entry = 0;
   Key _coverKey = UniqueKey();
   _CoverExit? _exit;
+  (String, Widget)? _neighbor;
+  Key _neighborKey = UniqueKey();
+  double _page = 0;
+  // Once the backend acknowledges, the incoming image owns the active
+  // element. Both images continue moving on the original release animation.
+  bool _confirmed = false;
   Object? _pending;
   Timer? _remoteDeadline;
 
@@ -69,6 +90,7 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     super.didChangeDependencies();
     _reduced = quiet(context);
     if (_reduced) {
+      _resetPage();
       _exit = null;
       _entry = 0;
       _slide.value = 0;
@@ -80,6 +102,17 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
   void didUpdateWidget(CoverSwipe oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trackId == widget.trackId) return;
+    if (_pending != null && _neighbor?.$1 == widget.trackId && !_reduced) {
+      _clearPending();
+      _confirmed = true;
+      _neighbor = (oldWidget.trackId, oldWidget.child);
+      final outgoing = _coverKey;
+      _coverKey = _neighborKey;
+      _neighborKey = outgoing;
+      if (!_slide.isAnimating) _resetPage();
+      return;
+    }
+    if (_neighbor != null) _resetPage();
     final travel = _pending == null ? 0.0 : _travel;
     _clearPending();
     _dragTrack = null;
@@ -134,9 +167,18 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     if (_pending != null || _multiTouch || _pointerTrack != widget.trackId) {
       return;
     }
+    if (widget.preview != null && _exit != null) {
+      _handoff.value = 1;
+    }
+    if (_confirmed) {
+      // Rebase the partial slide onto the newly selected page on re-grab.
+      _slide.value -= _page;
+      _page = -_page;
+      _confirmed = false;
+    }
     _dragTrack = widget.trackId;
-    _distance = 0;
     _origin = _slide.value;
+    _distance = 0;
     _slide.stop();
   }
 
@@ -145,6 +187,24 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     _distance += details.primaryDelta ?? 0;
     if (_reduced) return;
     final width = context.size!.width;
+    final offset = _origin + _distance;
+    if (widget.preview != null && width > 0) {
+      final side = offset.sign;
+      if (side != _page.sign) {
+        final target = side == 0 ? null : widget.preview!(-side.toInt());
+        if (target != null || _neighbor != null) {
+          setState(() {
+            _neighbor = target;
+            _neighborKey = UniqueKey();
+            _page = target == null ? 0 : side * width * widget.pageExtent;
+          });
+        }
+      }
+      if (_neighbor != null) {
+        _slide.value = offset.clamp(-_page.abs(), _page.abs());
+        return;
+      }
+    }
     final range = (width * .20).clamp(8.0, 40.0);
     final available = _command(_distance) != null;
     final fraction = _distance / (_distance.abs() + 70);
@@ -158,20 +218,37 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     final velocity = details.primaryVelocity ?? 0;
     final width = context.size!.width;
     final threshold = (width * .22).clamp(26.0, 72.0);
+    final drag = _neighbor == null ? _distance : _slide.value;
     final flick =
-        _distance.abs() >= 16 &&
-        velocity.abs() >= 650 &&
-        velocity.sign == _distance.sign;
-    final action = stillCurrent && (_distance.abs() >= threshold || flick)
-        ? _command(_distance)
+        drag.abs() >= 16 && velocity.abs() >= 650 && velocity.sign == drag.sign;
+    final reversing = velocity.abs() >= 650 && velocity.sign != drag.sign;
+    final action =
+        stillCurrent && !reversing && (drag.abs() >= threshold || flick)
+        ? _command(drag)
         : null;
     _dragTrack = null;
     if (action == null) {
-      if (_pending == null) _settle(velocity);
+      if (_pending == null && !_confirmed) _settle(velocity);
       return;
     }
     final pending = _pending = Object();
     _travel = _distance.sign * (width * .20).clamp(10.0, 44.0);
+    if (_neighbor != null) {
+      final remaining = (_page - _slide.value).abs();
+      final millis =
+          (remaining * 1000 / velocity.abs().clamp(width * 3.4, width * 7))
+              .round()
+              .clamp(110, 280);
+      _slide
+          .animateTo(
+            _page,
+            duration: Duration(milliseconds: millis),
+            curve: Curves.easeOutCubic,
+          )
+          .then((_) {
+            if (mounted && _confirmed) setState(_resetPage);
+          });
+    }
     try {
       final completion = action();
       if (completion == null) {
@@ -191,7 +268,7 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     try {
       await completion;
     } catch (_) {
-      // The cover never changes until playback confirms a different track.
+      // An unconfirmed preview rolls back to the playing track.
     }
     if (!mounted || _pending != pending) return;
     await SchedulerBinding.instance.endOfFrame;
@@ -212,12 +289,32 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
 
   void _cancel() {
     _dragTrack = null;
-    if (_pending == null) _settle();
+    if (_pending == null && !_confirmed) _settle();
+  }
+
+  void _resetPage() {
+    _confirmed = false;
+    _neighbor = null;
+    _page = 0;
+    _slide.value = 0;
   }
 
   void _settle([double velocity = 0]) {
     if (_reduced || _slide.value == 0) {
       _slide.value = 0;
+      if (_neighbor != null) setState(_resetPage);
+      return;
+    }
+    if (_neighbor != null) {
+      _slide
+          .animateTo(
+            0,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          )
+          .then((_) {
+            if (mounted) setState(_resetPage);
+          });
       return;
     }
     _slide.animateWith(
@@ -240,34 +337,49 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  Widget _layer(Key key, Widget child, {_CoverExit? leaving}) =>
-      AnimatedBuilder(
-        key: key,
-        animation: _motion,
-        child: IgnorePointer(
-          ignoring: leaving != null,
-          child: ExcludeSemantics(
-            excluding: leaving != null,
-            child: RepaintBoundary(child: child),
-          ),
-        ),
-        builder: (_, child) => Transform.translate(
-          offset: Offset(
-            _reduced ? 0 : leaving?.at(_progress) ?? _entryOffset,
-            0,
-          ),
-          transformHitTests: false,
-          child: Opacity(
-            opacity: leaving != null ? leaving.opacity * _exitFade : _entryFade,
-            child: child,
-          ),
+  Widget _layer(
+    Key key,
+    Widget child, {
+    _CoverExit? leaving,
+    bool neighbor = false,
+  }) => AnimatedBuilder(
+    key: key,
+    animation: _motion,
+    child: IgnorePointer(
+      ignoring: leaving != null || neighbor,
+      child: ExcludeSemantics(
+        excluding: leaving != null || neighbor,
+        child: RepaintBoundary(child: child),
+      ),
+    ),
+    builder: (_, child) {
+      final dx = _reduced
+          ? 0.0
+          : leaving?.at(_progress) ??
+                _entryOffset - (neighbor != _confirmed ? _page : 0);
+      // A page can paint outside its square (vinyl, shadows and hover tilt).
+      // Fade the complete outgoing page rather than slicing it at that edge.
+      final distance = _page == 0 ? 0.0 : (dx / _page).abs().clamp(0.0, 1.0);
+      final alpha = leaving != null ? leaving.opacity * _exitFade : _entryFade;
+      return Transform.translate(
+        offset: Offset(dx, 0),
+        transformHitTests: false,
+        child: Opacity(
+          opacity: alpha * (1 - Curves.easeInOut.transform(distance)),
+          child: child,
         ),
       );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.previous != null || widget.next != null;
     return Listener(
+      onPointerPanZoomStart: (_) {
+        _pointerTrack = widget.trackId;
+        _multiTouch = false;
+      },
       onPointerDown: (event) {
         if (_pointers.isEmpty) {
           _multiTouch = false;
@@ -296,6 +408,8 @@ class _CoverSwipeState extends State<CoverSwipe> with TickerProviderStateMixin {
             if (_exit case final leaving?)
               _layer(leaving.key, leaving.child, leaving: leaving),
             _layer(_coverKey, widget.child),
+            if (_neighbor case final neighbor?)
+              _layer(_neighborKey, neighbor.$2, neighbor: true),
           ],
         ),
       ),

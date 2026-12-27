@@ -495,7 +495,7 @@ class _WordLightState extends State<_WordLight>
     );
     final sweepUnsung = widget.orbit
         ? sung.withValues(alpha: colors.dark ? .44 : .40)
-        : sung.withValues(alpha: colors.dark ? .36 : .34);
+        : sung.withValues(alpha: colors.dark ? .36 : .56);
     final sweepLit = widget.orbit
         ? Color.lerp(sung, highlight, colors.dark ? .32 : .48)!
         : colors.dark

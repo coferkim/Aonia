@@ -71,6 +71,52 @@ double _opacity(WidgetTester tester, Finder control) {
 }
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      '$platform landscape sleeve centers after the transport fades',
+      (tester) async {
+        await _show(
+          tester,
+          LyricScene.classic,
+          platform: platform,
+          size: const Size(844, 390),
+        );
+        final sleeve = _key('landscape-cover');
+        final progress = _key('full-progress');
+        for (final size in const [Size(844, 390), Size(568, 320)]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          await tester.tapAt(const Offset(4, 4));
+          await tester.pumpAndSettle();
+          final top = tester.getCenter(sleeve).dy;
+          final pane = tester.getRect(_key('lyrics-lines'));
+          expect(top, lessThan(size.height / 2));
+          await tester.pump(const Duration(milliseconds: 2600));
+          await tester.pump(const Duration(milliseconds: 540));
+          expect(_opacity(tester, progress), 0);
+          expect(tester.getCenter(sleeve).dy, closeTo(top, .2));
+          await tester.pump(const Duration(milliseconds: 160));
+          expect(
+            tester.getCenter(sleeve).dy,
+            inExclusiveRange(top, size.height / 2),
+          );
+          await tester.pump(const Duration(milliseconds: 160));
+          expect(tester.getCenter(sleeve).dy, closeTo(size.height / 2, .5));
+          // The ambient drift uses a paint transform. Layout must stay fixed.
+          final after = tester.getRect(_key('lyrics-lines'));
+          expect(after.size, pane.size);
+          expect((after.center - pane.center).distance, lessThan(2.2));
+          await tester.tapAt(const Offset(4, 4));
+          await tester.pumpAndSettle();
+          expect(tester.getCenter(sleeve).dy, closeTo(top, .5));
+          expect(progress.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'timing controls on a narrow screen target only the track shown',
     (tester) async {

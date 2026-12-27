@@ -102,6 +102,12 @@ class NavLens extends CustomPainter {
       );
     }
     if (!colors.high) {
+      if (colors.lensTint > 0) {
+        canvas.drawRRect(
+          capsule,
+          Paint()..color = colors.navWash.withValues(alpha: colors.lensTint),
+        );
+      }
       // Crystal-clear specular highlight & subtle bottom caustic glow (zero white wash).
       canvas.drawRRect(
         capsule,
@@ -159,6 +165,7 @@ class NavLens extends CustomPainter {
       old.origin != origin ||
       old.captureSize != captureSize ||
       old.corner != corner ||
+      old.colors.finish != colors.finish ||
       old.colors.accent != colors.accent ||
       old.colors.dark != colors.dark ||
       old.colors.high != colors.high ||

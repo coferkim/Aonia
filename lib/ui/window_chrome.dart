@@ -289,8 +289,10 @@ class _WindowChromeState extends State<WindowChrome>
   Widget build(BuildContext context) {
     final colors = palette(context);
     final look = AppearanceScope.of(context);
-    final wallpaper = fullscreen ? null : look?.activeAppBackground;
-    final blur = look?.appBackgroundBlur ?? 0.0;
+    final showWallpaper = !fullscreen && !colors.high &&
+        (look?.appBackgroundMode == AppBackgroundMode.custom &&
+             look?.appBackground != null ||
+         available && look?.appBackgroundMode == AppBackgroundMode.cover);
     final column = Column(
       children: [
         AnimatedBuilder(
@@ -382,19 +384,11 @@ class _WindowChromeState extends State<WindowChrome>
         ),
       ],
     );
-    final shell = wallpaper != null && !colors.high
+    final shell = showWallpaper
         ? Stack(
             fit: StackFit.expand,
             children: [
-              Positioned.fill(
-                child: RepaintBoundary(
-                  child: AppWallpaperBackdrop(
-                    image: wallpaper,
-                    blur: blur,
-                    colors: colors,
-                  ),
-                ),
-              ),
+              const Positioned.fill(child: AppWallpaper()),
               column,
             ],
           )

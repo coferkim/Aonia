@@ -259,9 +259,6 @@ class GlassPage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (embedded) return child;
     final colors = palette(context);
-    final look = allowBackground ? AppearanceScope.of(context) : null;
-    final wallpaper = look?.activeAppBackground;
-    final blur = look?.appBackgroundBlur ?? 0.0;
     final captionOffset = BrandInCaption.of(context) ? windowCaptionHeight : 0.0;
     final body = Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -271,29 +268,56 @@ class GlassPage extends StatelessWidget {
         child: child,
       ),
     );
-    if (wallpaper != null && !colors.high) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: AppWallpaperBackdrop(
-                image: wallpaper,
-                blur: blur,
-                colors: colors,
-                captionOffset: captionOffset,
-              ),
-            ),
-          ),
-          body,
-        ],
+    if (!allowBackground) {
+      return AnimatedContainer(
+        duration: motionTime(context, 260),
+        decoration: BoxDecoration(color: color, gradient: colors.background),
+        child: body,
       );
     }
-    return AnimatedContainer(
-      duration: motionTime(context, 260),
-      decoration: BoxDecoration(color: color, gradient: colors.background),
-      child: body,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AppWallpaper(captionOffset: captionOffset, base: color),
+        body,
+      ],
     );
+  }
+}
+
+class AppWallpaper extends StatelessWidget {
+  const AppWallpaper({super.key, this.captionOffset = 0, this.base});
+  final double captionOffset;
+  final Color? base;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = palette(context);
+    final look = AppearanceScope.of(context);
+    Widget layer(ImageProvider? image) {
+      if (image == null || colors.high) {
+        return AnimatedContainer(
+          duration: motionTime(context, 260),
+          decoration: BoxDecoration(color: base, gradient: colors.background),
+        );
+      }
+      return RepaintBoundary(
+        child: AppWallpaperBackdrop(
+          image: image,
+          blur: look!.appBackgroundBlur,
+          colors: colors,
+          captionOffset: captionOffset,
+        ),
+      );
+    }
+
+    if (look != null && look.appBackgroundMode == AppBackgroundMode.cover) {
+      return ValueListenableBuilder(
+        valueListenable: look.coverBackground,
+        builder: (_, image, _) => layer(image),
+      );
+    }
+    return layer(look?.activeAppBackground);
   }
 }
 
@@ -324,40 +348,13 @@ class AppWallpaperBackdrop extends StatelessWidget {
           final h = bounds.maxHeight;
           if (w <= 0 || h <= 0) return ColoredBox(color: veil);
           final fullH = h + captionOffset;
-          Widget picture = softSwap(
-            context,
-            millis: 360,
-            expand: true,
-            child: Image(
-              key: ValueKey(image),
-              image: image,
-              fit: BoxFit.cover,
-              width: w,
-              height: fullH,
-              gaplessPlayback: true,
-              filterQuality: FilterQuality.medium,
-              excludeFromSemantics: true,
-              errorBuilder: (_, _, _) => DecoratedBox(
-                decoration: BoxDecoration(
-                  color: veil,
-                  gradient: colors.background,
-                ),
-              ),
-            ),
+          final cover = AppearanceScope.of(context)?.appBackgroundMode ==
+              AppBackgroundMode.cover;
+          final picture = BackdropPicture(
+            image: cover ? sizedBackdrop(image, blur) : image,
+            blur: blur,
+            blurKey: const ValueKey('app-background-blur'),
           );
-          if (blur > .1) {
-            picture = ClipRect(
-              child: ImageFiltered(
-                key: const ValueKey('app-background-blur'),
-                imageFilter: ImageFilter.blur(
-                  sigmaX: blur,
-                  sigmaY: blur,
-                  tileMode: TileMode.clamp,
-                ),
-                child: picture,
-              ),
-            );
-          }
           final content = SizedBox(
             width: w,
             height: fullH,
@@ -366,18 +363,18 @@ class AppWallpaperBackdrop extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: veil),
-                picture,
-                DecoratedBox(
+                backdropTone(colors, picture),
+                if (dark) DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        Color.lerp(veil, colors.accent, dark ? .06 : .03)!
-                            .withValues(alpha: dark ? .50 : .56),
-                        veil.withValues(alpha: dark ? .60 : .64),
-                        Color.lerp(veil, colors.accent, dark ? .09 : .05)!
-                            .withValues(alpha: dark ? .56 : .60),
+                        Color.lerp(veil, colors.accent, .06)!
+                            .withValues(alpha: .50),
+                        veil.withValues(alpha: .60),
+                        Color.lerp(veil, colors.accent, .09)!
+                            .withValues(alpha: .56),
                       ],
                       stops: const [0, .52, 1],
                     ),

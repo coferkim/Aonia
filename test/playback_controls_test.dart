@@ -7,6 +7,8 @@ import 'package:aonia/ui/floating_player.dart';
 import 'package:aonia/ui/floating_wire.dart';
 import 'package:aonia/ui/full_player.dart';
 import 'package:aonia/ui/playback_shortcuts.dart';
+import 'package:aonia/ui/record_sleeve.dart';
+import 'package:aonia/ui/record_widgets.dart';
 import 'package:aonia/ui/sheets.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -19,6 +21,124 @@ import 'support/studio_fixture.dart';
 import 'widget_test.dart' show keyed, launch, tapKey;
 
 void main() {
+  test('swipe previews respect shuffle history and queued songs', () async {
+    final backend = TestStudio();
+    final studio = StudioController(backend);
+    addTearDown(studio.dispose);
+    await studio.play(fixtureTracks.first, fixtureTracks);
+    expect(studio.peekSkip(-1), fixtureTracks.last);
+    studio.setMode(QueueMode.shuffle);
+    final next = studio.peekSkip(1);
+    expect(next, isNotNull);
+    expect(studio.peekSkip(1), next);
+    expect(backend.played, hasLength(1));
+    await studio.skip(1);
+    expect(studio.current, next);
+    expect(studio.peekSkip(-1), fixtureTracks.first);
+    await studio.skip(-1);
+    expect(studio.current, fixtureTracks.first);
+    await studio.playNext(fixtureTracks.last);
+    expect(studio.peekSkip(1), fixtureTracks.last);
+    await studio.skip(1);
+    expect(studio.current, fixtureTracks.last);
+  });
+
+  testWidgets(
+    'desktop sleeve pages track the drag and survive delayed playback',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final backend = TestStudio();
+      final studio = StudioController(backend);
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      await tester.pumpWidget(CupertinoApp(home: PlayerSheet(studio: studio)));
+      await tester.pumpAndSettle();
+      final sleeve = keyed('desk-art');
+      final frame = tester.getRect(sleeve);
+      final lane = tester.getRect(keyed('desk-reading'));
+      Finder art(int i) => find.descendant(
+        of: sleeve,
+        matching: find.byWidgetPredicate(
+          (w) => w is RecordArt && w.track.id == fixtureTracks[i].id,
+        ),
+      );
+      Finder record(int index) =>
+          find.ancestor(of: art(index), matching: find.byType(RecordSleeve));
+      final ready = Completer<void>();
+      backend.beforePlay = (_) => ready.future;
+      final drag = await tester.startGesture(
+        frame.center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(-90, 0));
+      await tester.pump();
+      expect(tester.getCenter(art(0)).dx, closeTo(frame.center.dx - 90, 1));
+      expect(
+        (tester.getCenter(record(0)) - tester.getCenter(art(0))).distance,
+        lessThan(2),
+      );
+      expect(
+        (tester.getCenter(record(1)) - tester.getCenter(art(1))).distance,
+        lessThan(2),
+      );
+      expect(
+        tester.getRect(record(1)).left,
+        greaterThan(tester.getRect(record(0)).right + frame.width * .25),
+      );
+      expect(
+        find.descendant(of: sleeve, matching: find.byType(RecordRotation)),
+        findsNWidgets(2),
+      );
+      expect(tester.getRect(keyed('desk-reading')), lane);
+      expect(backend.played, hasLength(1));
+      final preview = tester.element(art(1));
+      final released = tester.getCenter(record(1)).dx;
+      await drag.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.getCenter(record(1)).dx, lessThan(released));
+      expect(studio.current, fixtureTracks.first);
+      ready.complete();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.element(art(1)), preview);
+      expect(tester.getRect(record(1)), frame);
+      expect(art(0), findsNothing);
+      expect(studio.current, fixtureTracks[1]);
+      backend.beforePlay = null;
+      backend.denyPlayback = true;
+      final back = await tester.startGesture(frame.center);
+      await back.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(
+        (tester.getCenter(record(0)) - tester.getCenter(art(0))).distance,
+        lessThan(2),
+      );
+      expect(tester.getCenter(record(1)).dx, closeTo(frame.center.dx + 100, 1));
+      expect(
+        tester.getRect(record(0)).right,
+        lessThan(tester.getRect(record(1)).left),
+      );
+      await back.up();
+      await tester.pumpAndSettle();
+      expect(art(0), findsNothing);
+      expect(tester.getRect(record(1)), frame);
+      expect(backend.played, hasLength(2));
+      // A mouse still over the jacket tilts the art within the settled sleeve.
+      await drag.moveTo(frame.topLeft + const Offset(35, 35));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(record(1)), frame);
+      await drag.moveTo(const Offset(2, 2));
+      await drag.removePointer();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(record(1)), frame);
+      expect(tester.getRect(art(1)), frame);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'phone cover swipes switch tracks without turning over to lyrics',
     (tester) async {

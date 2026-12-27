@@ -151,6 +151,10 @@ class Appearance extends ChangeNotifier {
   LyricScene lyricScene = LyricScene.classic;
   Brightness? lyricTone;
   bool orbitGlow = true, orbitBlur = true, orbitEcho = true, orbitSweep = true;
+  static const defaultOrbitBackgroundBlur = 12.0;
+  static const maxOrbitBackgroundBlur = 36.0;
+  // Scrubbing only repaints the backdrop and its control. Commit once on release.
+  final orbitBackgroundBlur = ValueNotifier<double>(defaultOrbitBackgroundBlur);
   bool classicTilt = false;
   bool classicGlow = true;
   static const double maxLyricMargin = 120;
@@ -212,6 +216,12 @@ class Appearance extends ChangeNotifier {
     save();
   }
 
+  void setOrbitBackgroundBlur(double value, {bool persist = true}) {
+    if (!value.isFinite) return;
+    orbitBackgroundBlur.value = value.clamp(0.0, maxOrbitBackgroundBlur);
+    if (persist) save();
+  }
+
   void setClassicTilt(bool value) {
     if (classicTilt == value) return;
     classicTilt = value;
@@ -245,25 +255,24 @@ class Appearance extends ChangeNotifier {
   final _editingArt = <LyricArt>{};
   FileImage? _appBackground;
   bool _editingAppBackground = false;
-  ImageProvider? _trackCoverBackground;
+  // A song change only invalidates wallpaper consumers, not CupertinoApp
+  // and every widget using the theme.
+  final coverBackground = ValueNotifier<ImageProvider?>(null);
   String? _trackCoverKey;
   FileImage? lyricArt(LyricArt slot) => _lyricArt[slot];
   FileImage? get appBackground => _appBackground;
-  ImageProvider? get trackCoverBackground => _trackCoverBackground;
+  ImageProvider? get trackCoverBackground => coverBackground.value;
   ImageProvider? get activeAppBackground => switch (appBackgroundMode) {
     AppBackgroundMode.none => null,
-    AppBackgroundMode.cover => _trackCoverBackground,
+    AppBackgroundMode.cover => trackCoverBackground,
     AppBackgroundMode.custom => _appBackground,
   };
 
   void setTrackCoverBackground(String? key, ImageProvider? image) {
     if (_closed) return;
-    if (_trackCoverKey == key && _trackCoverBackground == image) return;
+    if (_trackCoverKey == key && trackCoverBackground == image) return;
     _trackCoverKey = key;
-    _trackCoverBackground = image;
-    if (appBackgroundMode == AppBackgroundMode.cover) {
-      notifyListeners();
-    }
+    coverBackground.value = image;
   }
 
   // One private, bounded PNG per slot. Its presence is the preference, so
@@ -614,6 +623,10 @@ class Appearance extends ChangeNotifier {
       orbitBlur = data['orbitBlur'] != false;
       orbitEcho = data['orbitEcho'] != false;
       orbitSweep = data['orbitSweep'] != false;
+      final orbitAmount = data['orbitBackgroundBlur'];
+      orbitBackgroundBlur.value = orbitAmount is num && orbitAmount.isFinite
+          ? orbitAmount.toDouble().clamp(0.0, maxOrbitBackgroundBlur)
+          : defaultOrbitBackgroundBlur;
       orbitSyncAppBackground = data['orbitSyncAppBackground'] == true;
       chatSyncAppBackground = data['chatSyncAppBackground'] == true;
       appBackgroundBlur = data['appBackgroundBlur'] is num
@@ -720,6 +733,7 @@ class Appearance extends ChangeNotifier {
     'orbitBlur': orbitBlur,
     'orbitEcho': orbitEcho,
     'orbitSweep': orbitSweep,
+    'orbitBackgroundBlur': orbitBackgroundBlur.value,
     'orbitSyncAppBackground': orbitSyncAppBackground,
     'chatSyncAppBackground': chatSyncAppBackground,
     'appBackgroundMode': appBackgroundMode.name,
@@ -754,6 +768,8 @@ class Appearance extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    orbitBackgroundBlur.dispose();
+    coverBackground.dispose();
     super.dispose();
   }
 }

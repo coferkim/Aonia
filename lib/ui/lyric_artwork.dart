@@ -642,6 +642,51 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
     );
   }
 
+  Widget _orbitBlurControl(Appearance look) {
+    final c = palette(context);
+    return ValueListenableBuilder<double>(
+      valueListenable: look.orbitBackgroundBlur,
+      builder: (context, value, _) => Padding(
+        padding: const EdgeInsets.only(left: 4, top: 4, right: 4),
+        child: Row(
+          children: [
+            Text(
+              '模糊度',
+              style: type(13, color: c.ink, weight: FontWeight.w600),
+            ),
+            Expanded(
+              child: Semantics(
+                label: '星轨背景模糊度',
+                child: CupertinoSlider(
+                  key: const ValueKey('orbit-background-blur-slider'),
+                  value: value,
+                  max: Appearance.maxOrbitBackgroundBlur,
+                  divisions: Appearance.maxOrbitBackgroundBlur.toInt(),
+                  activeColor: c.lyricInk,
+                  onChanged: (v) =>
+                      look.setOrbitBackgroundBlur(v, persist: false),
+                  onChangeEnd: (v) => look.setOrbitBackgroundBlur(v),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 27,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  value.round().toString(),
+                  key: const ValueKey('orbit-background-blur-value'),
+                  style: type(13, weight: FontWeight.w600, color: c.muted),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _syncAppBackgroundToggle(LyricArt slot, Appearance look) {
     final colors = palette(context);
     final enabled = look.isLyricSyncingAppBackground(slot);
@@ -766,6 +811,10 @@ class _LyricArtworkEditorState extends State<LyricArtworkEditor> {
                               ),
                             ],
                           ),
+                        if (image == LyricArt.orbitBackground &&
+                            !(look.canSyncLyricWithAppBackground &&
+                                look.orbitSyncAppBackground))
+                          _orbitBlurControl(look),
                         if (look.canSyncLyricWithAppBackground)
                           _syncAppBackgroundToggle(image, look),
                       ],

@@ -306,7 +306,9 @@ class _ListeningRoomState extends State<_ListeningRoom>
       }
       return;
     }
-    final key = '${track.id}|${track.art ?? ''}|${track.hasLocalCover}';
+    final useCache = look.appBackgroundMode == AppBackgroundMode.cover &&
+        (look.appBackgroundBlur >= 8 || track.art == null);
+    final key = '${track.id}|${track.art ?? ''}|${track.hasLocalCover}|$useCache';
     if (_coverArtKey == key) return;
     _coverArtKey = key;
     final request = ++_coverArtRequest;
@@ -316,7 +318,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
     final fallback = thumb == null
         ? null
         : NetworkImage(thumb, headers: cloudImageHeaders);
-    if (!track.isLocal) {
+    if (!track.isLocal && !useCache) {
       look.setTrackCoverBackground(key, fallback);
       return;
     }
@@ -340,6 +342,7 @@ class _ListeningRoomState extends State<_ListeningRoom>
   void _syncSpatial() {
     final studio = _studio, look = _look;
     if (studio == null || look == null) return;
+    _syncTrackCover();
     studio.setSpatial(look.spatial);
     final signature = look.spatial
         ? look.spatialPlaylists.entries
@@ -561,6 +564,8 @@ class _ListeningRoomState extends State<_ListeningRoom>
           skipTraversal: true,
           child: GlassPage(
             color: colors.paper,
+            // The workspace must paint its wallpaper inside WaterScene.
+            allowBackground: false,
             child: SafeArea(
               child: Center(
                 child: ConstrainedBox(
@@ -627,36 +632,13 @@ class _ListeningRoomState extends State<_ListeningRoom>
                                   child: Stack(
                                     fit: StackFit.expand,
                                     children: [
-                                      if (AppearanceScope.of(
-                                                context,
-                                              )?.activeAppBackground
-                                          case final wallpaper?
-                                          when !colors.high)
-                                        Positioned.fill(
-                                          child: RepaintBoundary(
-                                            child: AppWallpaperBackdrop(
-                                              image: wallpaper,
-                                              blur:
-                                                  AppearanceScope.of(
-                                                    context,
-                                                  )?.appBackgroundBlur ??
-                                                  0.0,
-                                              colors: colors,
-                                              captionOffset: brandInCaption
-                                                  ? windowCaptionHeight
-                                                  : 0.0,
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        Positioned.fill(
-                                          child: AnimatedContainer(
-                                            duration: motionTime(context, 260),
-                                            decoration: BoxDecoration(
-                                              gradient: colors.background,
-                                            ),
-                                          ),
+                                      Positioned.fill(
+                                        child: AppWallpaper(
+                                          captionOffset: brandInCaption
+                                              ? windowCaptionHeight
+                                              : 0,
                                         ),
+                                      ),
                                       Padding(
                                         padding: EdgeInsets.only(
                                           left: contentLeft,

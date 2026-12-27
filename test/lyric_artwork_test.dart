@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aonia/studio/controller.dart';
+import 'package:aonia/ui/album_backdrop.dart';
 import 'package:aonia/ui/appearance.dart';
 import 'package:aonia/ui/appearance_page.dart';
 import 'package:aonia/ui/design.dart';
@@ -82,6 +83,123 @@ void main() {
         204,
       );
       expect(await old.file.parent.list().length, 3);
+    },
+  );
+
+  testWidgets(
+    'orbit blur is live, independent of depth, and saved on release',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('orbit-art-test-'),
+      ))!;
+      addTearDown(() async {
+        if (directory.existsSync()) await directory.delete(recursive: true);
+      });
+      final look = Appearance(directory: directory)
+        ..lyricScene = LyricScene.orbit
+        ..lyricTone = Brightness.light
+        ..orbitBlur = false;
+      addTearDown(look.dispose);
+      final studio = StudioController(TestStudio());
+      addTearDown(studio.dispose);
+      await studio.play(fixtureTracks.first, fixtureTracks);
+      tester.view.physicalSize = const Size(320, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      late BuildContext host;
+      await tester.pumpWidget(
+        AppearanceScope(
+          appearance: look,
+          child: CupertinoApp(
+            home: Builder(
+              builder: (context) {
+                host = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      unawaited(openFullPlayer(host, studio));
+      await tester.pumpAndSettle();
+      await tester.tap(key('theme-rail-button'));
+      await tester.pumpAndSettle();
+      final slider = key('orbit-background-blur-slider');
+      final filter = key('orbit-background-blur');
+      expect(look.orbitBackgroundBlur.value, 12);
+      expect(filter, findsOneWidget);
+      final backdrop = find.ancestor(
+        of: filter,
+        matching: find.byType(AlbumBackdrop),
+      );
+      expect(tester.widget<AlbumBackdrop>(backdrop).classicOrbit, isTrue);
+      expect(
+        find.descendant(
+          of: backdrop,
+          matching: key('dynamic-backdrop-motion'),
+        ),
+        findsOneWidget,
+      );
+      final initial = tester.widget<ImageFiltered>(filter).imageFilter;
+      expect(look.orbitBlur, isFalse);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(slider);
+      final thumb = Offset(
+        rect.left + 20 + (rect.width - 40) / 3,
+        rect.center.dy,
+      );
+      expect(rect.width, greaterThan(90));
+      expect(tester.view.physicalSize.contains(thumb), isTrue);
+      final gesture = await tester.startGesture(thumb);
+      await gesture.moveBy(const Offset(24, 0));
+      await tester.pump(const Duration(milliseconds: 24));
+      await gesture.moveBy(Offset(rect.width * .22, 0));
+      await tester.pump(const Duration(milliseconds: 24));
+      await gesture.moveBy(Offset(rect.width * .08, 0));
+      await tester.pump();
+      expect(look.orbitBackgroundBlur.value, greaterThan(12));
+      expect(tester.widget<ImageFiltered>(filter).imageFilter, isNot(initial));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final changed = look.orbitBackgroundBlur.value;
+      // The slider queues the write in the widget test's fake async zone.
+      // Pump its callbacks while allowing the real file operations to finish.
+      Future<void> waitForSave() async {
+        var saved = false;
+        unawaited(look.settled.then((_) => saved = true));
+        await pumpUntil(tester, () => saved);
+      }
+
+      await waitForSave();
+      expect(look.appBackgroundBlur, 14);
+      expect(look.orbitBlur, isFalse);
+      final restored = Appearance(directory: directory);
+      addTearDown(restored.dispose);
+      await tester.runAsync(restored.restore);
+      expect(restored.orbitBackgroundBlur.value, changed);
+      expect(restored.orbitBlur, isFalse);
+      await tester.runAsync(() async {
+        await look.importLyricArt(LyricArt.orbitBackground, photo(55));
+      });
+      await tester.pumpAndSettle();
+      expect(filter, findsOneWidget);
+      look.setOrbitBackgroundBlur(0, persist: false);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ImageFiltered>(filter).enabled, isFalse);
+      look.setOrbitBackgroundBlur(50, persist: false);
+      await tester.pumpAndSettle();
+      expect(look.orbitBackgroundBlur.value, 36);
+      expect(tester.widget<ImageFiltered>(filter).enabled, isTrue);
+      await tester.ensureVisible(key('lyric-sync-app-bg-orbitBackground'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('lyric-sync-app-bg-orbitBackground').hitTestable());
+      await tester.pumpAndSettle();
+      expect(slider, findsNothing);
+      expect(filter, findsNothing);
+      await waitForSave();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

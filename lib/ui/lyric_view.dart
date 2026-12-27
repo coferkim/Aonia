@@ -995,7 +995,8 @@ class _SyncedLyricRowState extends State<_SyncedLyricRow>
       builder: (_, depth, child) {
         // Gentle optical depth-of-field blur: razor sharp on the active line and
         // softly diffused farther away without smearing nearby lines or choking GPU.
-        final rawSigma = colors.antiGhosting || depth <= .01
+        // Bypass the filters while scrolling, but keep the opacity tween.
+        final rawSigma = widget.browsing || colors.antiGhosting || depth <= .01
             ? 0.0
             : (math.pow(depth, 1.04) * (widget.compact ? .52 : .68))
                   .clamp(0.0, 2.6)

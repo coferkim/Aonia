@@ -20,13 +20,7 @@ class FrostedSurface extends StatelessWidget {
     final noBlur = colors.high || colors.antiGhosting;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surface.withValues(
-          alpha: colors.high
-              ? 1
-              : colors.antiGhosting
-              ? .94
-              : strength,
-        ),
+        color: colors.surface.withValues(alpha: colors.glassAlpha(strength)),
         borderRadius: radius,
         border: Border.all(
           color: colors.high

@@ -20,7 +20,6 @@ import 'mv_player.dart';
 import 'search_history_view.dart';
 import 'design.dart';
 import 'cloud_pages.dart';
-import 'cover_swipe.dart';
 import 'feature_layout.dart';
 import 'glass_popover.dart';
 import 'liquid_surface.dart';
@@ -1080,13 +1079,12 @@ class _PlayerSheetState extends State<PlayerSheet> {
           final source = context
               .dependOnInheritedWidgetOfExactType<_TransferScope>()
               ?.parts;
-          Widget cover(double size, {double radius = 26}) => RecordArt(
-            track,
-            backend: studio.backend,
+          Widget cover(double size, {bool plain = false}) => SwipeableArt(
+            plain: plain,
+            studio: studio,
+            track: track,
             placeholder: source?.preview(track.id),
-            online: true,
             size: size,
-            radius: radius,
           );
           final queue = Column(
             children: [
@@ -1128,24 +1126,16 @@ class _PlayerSheetState extends State<PlayerSheet> {
                     button: touch,
                     label: touch ? '显示歌词' : null,
                     child: LayoutBuilder(
-                      builder: (context, space) => Center(
-                        child: CoverSwipe.forStudio(
-                          studio,
+                      builder: (context, space) {
+                        final edge = math.min(space.maxHeight, math.min(320.0, space.maxWidth));
+                        return Center(
                           child: _slot(
                             context,
                             'cover',
-                            PlaybackScale(
-                              playing: studio.playing,
-                              child: cover(
-                                math.min(
-                                  space.maxHeight,
-                                  math.min(320, space.maxWidth),
-                                ),
-                              ),
-                            ),
+                            cover(edge, plain: true),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -1367,15 +1357,7 @@ class _PlayerSheetState extends State<PlayerSheet> {
                         cover: _slot(
                           context,
                           'cover',
-                          CoverSwipe.forStudio(
-                            studio,
-                            child: RecordSleeve(
-                              key: ValueKey(track.id),
-                              playing: studio.playing,
-                              timeline: studio.timeline,
-                              cover: cover(420, radius: 0),
-                            ),
-                          ),
+                          cover(420),
                         ),
                         title: softSwap(
                           context,

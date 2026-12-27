@@ -20,17 +20,19 @@ class AlbumBackdrop extends StatelessWidget {
     this.playing = false,
     this.illustrated = false,
     this.blurArtwork = false,
+    this.classicOrbit = false,
     this.artwork,
     this.sampledPalette,
   });
 
   final String? art, path;
-  final bool panel, focus, playing, illustrated, blurArtwork;
+  final bool panel, focus, playing, illustrated, blurArtwork, classicOrbit;
   final Widget? artwork;
   final (Color, Color)? sampledPalette;
 
   @override
-  Widget build(BuildContext context) => sampledPalette != null
+  Widget build(BuildContext context) =>
+      (illustrated && artwork != null) || sampledPalette != null
       ? _paintBackdrop(context, sampledPalette)
       : AlbumPalette(art: art, path: path, builder: _paintBackdrop);
 
@@ -115,17 +117,24 @@ class AlbumBackdrop extends StatelessWidget {
               child: AnimatedBuilder(
                 animation: phase,
                 child: RepaintBoundary(
-                  child: blurArtwork
-                      ? ImageFiltered(
-                          key: const ValueKey('lyric-cover-backdrop-blur'),
-                          imageFilter: ui.ImageFilter.blur(
-                            sigmaX: 34,
-                            sigmaY: 34,
-                            tileMode: TileMode.decal,
-                          ),
-                          child: Transform.scale(scale: 1.14, child: artwork!),
-                        )
-                      : artwork!,
+                  child: classicOrbit
+                      ? artwork!
+                      : backdropTone(
+                          colors,
+                          blurArtwork
+                              ? ImageFiltered(
+                                  key: const ValueKey(
+                                    'lyric-cover-backdrop-blur',
+                                  ),
+                                  imageFilter: ui.ImageFilter.blur(
+                                    sigmaX: 34,
+                                    sigmaY: 34,
+                                    tileMode: TileMode.clamp,
+                                  ),
+                                  child: artwork!,
+                                )
+                              : artwork!,
+                        ),
                 ),
                 builder: (context, child) {
                   if (quiet(context) || colors.antiGhosting) return child!;
@@ -145,27 +154,28 @@ class AlbumBackdrop extends StatelessWidget {
               ),
             ),
           ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color.lerp(
-                    colors.paper,
-                    colors.accent,
-                    dark ? .06 : .04,
-                  )!.withValues(alpha: dark ? .51 : .60),
-                  colors.paper.withValues(alpha: dark ? .72 : .78),
-                  Color.lerp(
-                    colors.paper,
-                    colors.accent,
-                    .10,
-                  )!.withValues(alpha: dark ? .80 : .65),
-                ],
+          if (classicOrbit || dark)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color.lerp(
+                      colors.paper,
+                      colors.accent,
+                      dark ? .06 : .04,
+                    )!.withValues(alpha: dark ? .51 : .60),
+                    colors.paper.withValues(alpha: dark ? .72 : .78),
+                    Color.lerp(
+                      colors.paper,
+                      colors.accent,
+                      .10,
+                    )!.withValues(alpha: dark ? .80 : .65),
+                  ],
+                ),
               ),
             ),
-          ),
         ] else if (focus) ...[
           if (dark)
             const DecoratedBox(

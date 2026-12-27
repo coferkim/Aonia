@@ -68,6 +68,23 @@ Future<void> _showReleaseDialog(
 
 // Bundle the installed version's changes so opening this dialog needs no network.
 const releaseNotes = <String, List<(IconData, String, String)>>{
+  '1.7.9': [
+    (
+      CupertinoIcons.slider_horizontal_3,
+      '星轨背景模糊度可调',
+      '恢复星轨浅色模式的柔和遮罩。在「歌词主题」中选择「星轨」，拖动背景下方的滑杆即可预览，松手后自动保存。默认值为 12，设为 0 可关闭模糊。',
+    ),
+    (
+      CupertinoIcons.music_note_list,
+      '整张唱片随手势切换',
+      '左右拖动唱片时，封面、黑胶和阴影一起滑动。可以提前看到相邻歌曲的封面，切换失败时会滑回当前歌曲。',
+    ),
+    (
+      CupertinoIcons.rectangle_on_rectangle,
+      '封面过渡与横屏布局',
+      '切歌时保留当前背景，等新封面加载好再淡入。手机横屏全屏播放时，控制栏收起后唱片会移到垂直居中的位置。',
+    ),
+  ],
   '1.7.8': [
     (
       CupertinoIcons.rectangle_on_rectangle,

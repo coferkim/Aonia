@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'appearance.dart';
 
 part 'glass_controls.dart';
+part 'backdrop_picture.dart';
 part 'skeleton.dart';
 
 const cleanEase = Cubic(.23, 1, .32, 1);
@@ -67,7 +68,27 @@ class StudioPalette {
     this.tint = StudioTint.graphite,
     this.rgb,
     this.antiGhosting = false,
+    this.finish = GlassFinish.balanced,
   ]);
+  final GlassFinish finish;
+
+  // A refracted image already fills the lens. Tint it before painting the
+  // specular rim so changing the finish never hides the optical edge.
+  double get lensTint => switch (finish) {
+    GlassFinish.airy => 0,
+    GlassFinish.balanced => .18,
+    GlassFinish.rich => .46,
+  };
+
+  double glassAlpha(double balanced) {
+    if (high) return 1;
+    if (antiGhosting) return .94;
+    return (balanced + switch (finish) {
+      GlassFinish.airy => -.18,
+      GlassFinish.balanced => 0.0,
+      GlassFinish.rich => .18,
+    }).clamp(.08, .98);
+  }
   final int? rgb;
   final StudioTint tint;
   final bool dark, high, antiGhosting;
@@ -345,6 +366,7 @@ StudioPalette palette(BuildContext context) => StudioPalette(
   AppearanceScope.of(context)?.tint ?? StudioTint.graphite,
   AppearanceScope.of(context)?.rgb,
   AppearanceScope.of(context)?.antiGhosting ?? false,
+  AppearanceScope.of(context)?.finish ?? GlassFinish.balanced,
 );
 
 bool quiet(BuildContext context) =>

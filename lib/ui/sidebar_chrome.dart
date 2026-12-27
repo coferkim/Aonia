@@ -17,7 +17,7 @@ class SidebarPlate extends StatelessWidget {
       scene: scene,
       radius: 23,
       diffusion: 10,
-      density: colors.dark ? .60 : .56,
+      density: colors.dark ? .60 : .46,
       elevation: .3,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -37,7 +37,7 @@ class SidebarPlate extends StatelessWidget {
                     ? 0
                     : colors.dark
                     ? .08
-                    : .2,
+                    : .035,
               ),
               colors.ink.withValues(
                 alpha: colors.high
@@ -67,11 +67,11 @@ class RailSelection extends StatelessWidget {
       scene: scene,
       movement: movement,
       radius: 16,
-      density: colors.dark ? .41 : .57,
+      density: colors.dark ? .41 : .31,
       diffusion: 3,
       elevation: .25,
       child: ColoredBox(
-        color: colors.accent.withValues(alpha: colors.dark ? .17 : .085),
+        color: colors.accent.withValues(alpha: colors.dark ? .17 : .14),
         child: const SizedBox.expand(),
       ),
     );

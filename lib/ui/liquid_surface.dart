@@ -255,8 +255,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
             : BorderRadius.circular(widget.radius);
     final opening = widget.expansion;
     if (opening != null && !colors.high) {
-      final glassFinish =
-          AppearanceScope.of(context)?.finish ?? GlassFinish.balanced;
+      final glassFinish = colors.finish;
       final isLiquid = glassFinish.liquid;
       final depth = glassFinish.densityOffset;
       final density = (widget.density + depth + (colors.dark ? .06 : 0)).clamp(
@@ -418,7 +417,7 @@ class _LiquidSurfaceState extends State<LiquidSurface> {
         child: ClipRRect(borderRadius: corners, child: widget.child),
       );
     }
-    final offset = AppearanceScope.of(context)?.finish.densityOffset ?? 0;
+    final offset = colors.finish.densityOffset;
     final fill = colors.surface.withValues(
       alpha: high
           ? 1
@@ -743,6 +742,12 @@ class _PlayerLiquidLens extends CustomPainter {
           ..color = colors.surface.withValues(alpha: colors.dark ? .34 : .20),
       );
     }
+    if (bottomFlat && colors.lensTint > 0) {
+      canvas.drawRRect(
+        capsule,
+        Paint()..color = colors.navWash.withValues(alpha: colors.lensTint),
+      );
+    }
     // Delicate specular glaze + bottom caustic accent without milky wash.
     canvas.drawRRect(
       capsule,
@@ -792,6 +797,7 @@ class _PlayerLiquidLens extends CustomPainter {
 
   @override
   bool shouldRepaint(_PlayerLiquidLens old) =>
+      old.colors.finish != colors.finish ||
       old.image != image ||
       old.shader != shader ||
       old.radius != radius ||

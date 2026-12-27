@@ -107,6 +107,102 @@ class _RecordArtState extends State<RecordArt> {
   }
 }
 
+/// Only the large covers warm adjacent pages. The dock, rows and hidden
+/// previews should never start a chain of artwork requests.
+class SwipeableArt extends StatefulWidget {
+  const SwipeableArt({
+    super.key,
+    required this.studio,
+    required this.track,
+    required this.size,
+    this.placeholder,
+    this.plain = false,
+    this.vinyl = true,
+  });
+
+  final StudioController studio;
+  final StudioTrack track;
+  final double size;
+  final Widget? placeholder;
+  final bool plain, vinyl;
+
+  @override
+  State<SwipeableArt> createState() => _SwipeableArtState();
+}
+
+class _SwipeableArtState extends State<SwipeableArt> {
+  Object? _warmed;
+
+  Future<void> _warm(StudioTrack track, int pixels, Object key) async {
+    try {
+      final uri = await widget.studio.backend.artwork(track, online: true);
+      if (!mounted || _warmed != key || uri?.scheme != 'file') return;
+      await precacheImage(
+        ResizeImage.resizeIfNeeded(pixels, null, FileImage(File.fromUri(uri!))),
+        context,
+        onError: (_, _) {},
+      );
+    } on Exception {
+      // Normal cover loading still handles missing files and remote fallbacks.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final studio = widget.studio;
+    final pixels = (widget.size * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
+        .clamp(48, 1200);
+    final key = (studio, widget.track.id, studio.queue, studio.mode, pixels);
+    if (_warmed != key &&
+        !quiet(context) &&
+        TickerMode.valuesOf(context).enabled) {
+      _warmed = key;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _warmed != key ||
+            studio.current?.id != widget.track.id) {
+          return;
+        }
+        final next = studio.peekSkip(1);
+        final previous = studio.peekSkip(-1);
+        if (next != null) _warm(next, pixels, key);
+        if (previous != null && previous.id != next?.id) {
+          _warm(previous, pixels, key);
+        }
+      });
+    }
+    // Round, tilt and shadow each page independently. The slide moves the
+    // complete sleeve, including the exposed part of the vinyl.
+    final playing = studio.playing && studio.current?.id == widget.track.id;
+    Widget page(StudioTrack item) {
+      final image = RecordArt(
+        item,
+        backend: studio.backend,
+        online: true,
+        size: widget.size,
+        radius: widget.plain ? 26 : 0,
+        placeholder: item.id == widget.track.id ? widget.placeholder : null,
+      );
+      if (widget.plain) return PlaybackScale(playing: playing, child: image);
+      return RecordSleeve(
+        key: ValueKey(item.id),
+        vinyl: widget.vinyl,
+        playing: playing,
+        timeline: studio.timeline,
+        cover: image,
+      );
+    }
+
+    return CoverSwipe.forStudio(
+      studio,
+      pageExtent: !widget.plain && widget.vinyl ? 1.32 : 1.08,
+      preview: page,
+      child: page(widget.track),
+    );
+  }
+}
+
 class TrackRow extends StatelessWidget {
   const TrackRow({
     super.key,

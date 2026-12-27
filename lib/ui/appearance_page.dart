@@ -504,6 +504,7 @@ class _SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = palette(context);
     final heading = Semantics(
       header: true,
       child: Text(title, style: type(20, weight: FontWeight.w700)),
@@ -511,8 +512,9 @@ class _SettingsSection extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: palette(context).surface
-            .withValues(alpha: palette(context).dark ? .72 : .78),
+        color: colors.surface.withValues(
+          alpha: colors.glassAlpha(colors.dark ? .72 : .78),
+        ),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: palette(context).rule),
       ),
@@ -1502,7 +1504,15 @@ class _AppBackgroundEditorState extends State<AppBackgroundEditor> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      widget.model.appBackgroundMode == AppBackgroundMode.cover
+          ? ListenableBuilder(
+              listenable: widget.model.coverBackground,
+              builder: (context, _) => _editor(context),
+            )
+          : _editor(context);
+
+  Widget _editor(BuildContext context) {
     final colors = palette(context);
     final model = widget.model;
     final mode = model.appBackgroundMode;
@@ -1529,9 +1539,12 @@ class _AppBackgroundEditorState extends State<AppBackgroundEditor> {
           )
         : Image(
             key: ValueKey(activeBg),
-            image: activeBg,
+            image: mode == AppBackgroundMode.cover
+                ? ResizeImage.resizeIfNeeded(144, null, activeBg)
+                : activeBg,
             fit: BoxFit.cover,
             gaplessPlayback: true,
+            errorBuilder: (_, _, _) => const Icon(CupertinoIcons.music_albums),
             filterQuality: FilterQuality.medium,
             excludeFromSemantics: true,
           );

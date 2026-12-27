@@ -341,6 +341,8 @@ class _FullPlayerState extends State<_FullPlayer> {
                     final landscape = orientation == Orientation.landscape;
                     final phoneLandscape =
                         mobile && landscape && screen.shortestSide < 600;
+                    final stageHeight =
+                        screen.height - MediaQuery.paddingOf(context).vertical;
                     final fullStyle =
                         AppearanceScope.of(context)?.fullVinyl ??
                         FullVinylStyle.classic;
@@ -668,8 +670,7 @@ class _FullPlayerState extends State<_FullPlayer> {
                                                                 ? _LandscapeDeck(
                                                                     studio,
                                                                     track,
-                                                                    compact:
-                                                                        phoneLandscape,
+                                                                    stageHeight: phoneLandscape ? stageHeight : null,
                                                                     showChrome:
                                                                         chrome,
                                                                   )
@@ -1033,12 +1034,13 @@ class _LandscapeDeck extends StatelessWidget {
   const _LandscapeDeck(
     this.studio,
     this.track, {
-    this.compact = false,
+    this.stageHeight,
     this.showChrome = true,
   });
   final StudioController studio;
   final StudioTrack track;
-  final bool compact, showChrome;
+  final double? stageHeight;
+  final bool showChrome;
 
   Widget _fade(BuildContext context, Widget child) =>
       _stageChrome(context, showChrome, child);
@@ -1049,15 +1051,15 @@ class _LandscapeDeck extends StatelessWidget {
       Expanded(
         child: LayoutBuilder(
           builder: (context, space) {
+            final height = stageHeight;
             final edge = math.max(
               1.0,
               math.min(
-                compact ? 260.0 : 360.0,
+                height != null ? 260.0 : 360.0,
                 math.min((space.maxWidth - 12) / 1.18, space.maxHeight - 14),
               ),
             );
-            return Align(
-              alignment: compact ? const Alignment(0, .35) : Alignment.center,
+            final cover = Center(
               child: TiltCover(
                 key: const ValueKey('landscape-cover'),
                 track: track,
@@ -1065,6 +1067,24 @@ class _LandscapeDeck extends StatelessWidget {
                 size: edge,
                 vinyl: true,
               ),
+            );
+            if (height == null) return cover;
+            // Keep the score and sleeve at fixed dimensions. The byline and
+            // transport still occupy space after their 540 ms fade.
+            final resting = (space.maxHeight - edge) * .175;
+            final centered = (height - space.maxHeight) / 2;
+            return TweenAnimationBuilder<double>(
+              tween: Tween(end: showChrome ? 0 : 1),
+              duration: motionTime(context, showChrome ? 540 : 860),
+              child: cover,
+              builder: (_, value, child) {
+                final t = const Interval(540 / 860, 1, curve: stateEase)
+                    .transform(value);
+                return Transform.translate(
+                  offset: Offset(0, ui.lerpDouble(resting, centered, t)!),
+                  child: child,
+                );
+              },
             );
           },
         ),
@@ -1291,6 +1311,7 @@ class TiltCover extends StatelessWidget {
   final StudioController studio;
   final double size;
   final bool vinyl;
+
   @override
   Widget build(BuildContext context) => ClassicTiltPlane(
     enabled: vinyl && _useClassicTilt(context),
@@ -1300,21 +1321,11 @@ class TiltCover extends StatelessWidget {
       padding: EdgeInsets.only(right: vinyl ? size * .20 : 0),
       child: SizedBox.square(
         dimension: size,
-        child: CoverSwipe.forStudio(
-          studio,
-          child: RecordSleeve(
-            key: ValueKey(track.id),
-            vinyl: vinyl,
-            playing: studio.playing && studio.current?.id == track.id,
-            timeline: studio.timeline,
-            cover: RecordArt(
-              track,
-              backend: studio.backend,
-              online: true,
-              size: size,
-              radius: 0,
-            ),
-          ),
+        child: SwipeableArt(
+          studio: studio,
+          track: track,
+          size: size,
+          vinyl: vinyl,
         ),
       ),
     ),

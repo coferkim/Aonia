@@ -1835,6 +1835,50 @@ class StudioController extends ChangeNotifier {
     return task;
   }
 
+  void _prepareShuffleBag(String previous) {
+    if (_bag.isNotEmpty) return;
+    _bag.addAll(
+      (queue.map((item) => item.id)
+          .where((id) => id != previous)
+          .toSet().toList()..shuffle(_draw)),
+    );
+  }
+
+  /// The destination of a manual swipe. A peek may prepare a shuffle round,
+  /// but never consumes its entries, playback history, or an FM recommendation.
+  StudioTrack? peekSkip(int direction) {
+    if (!canSkip(direction)) return null;
+    final id = current!.id;
+    final index = queue.indexWhere((item) => item.id == id);
+    if (index < 0) return null;
+    if (privateFm) {
+      final target = index + direction.sign;
+      return target < queue.length ? queue[target] : _reserve.firstOrNull;
+    }
+    bool allowed(StudioTrack item) =>
+        together.room == null || item.canSyncTogether;
+    if (mode == QueueMode.shuffle) {
+      final history = direction < 0 && _history.isNotEmpty;
+      final priorities = history ? [_history.last] : _upNext.reversed;
+      for (final target in priorities) {
+        if (target == id) continue;
+        final entry = queue.where((item) => item.id == target).firstOrNull;
+        if (entry != null) return allowed(entry) ? entry : null;
+      }
+      _prepareShuffleBag(id);
+      for (final target in _bag.reversed) {
+        final entry = queue.where((item) => item.id == target).firstOrNull;
+        if (entry != null && allowed(entry)) return entry;
+      }
+      return null;
+    }
+    for (var step = 1; step < queue.length; step++) {
+      final item = queue[(index + direction.sign * step) % queue.length];
+      if (allowed(item)) return item;
+    }
+    return null;
+  }
+
   Future<void> _advance(int direction, {bool natural = false}) async {
     if (_closed || queue.isEmpty || current == null) return;
     final generation = _source, previous = current!.id;
@@ -1866,16 +1910,7 @@ class StudioController extends ChangeNotifier {
           if (picked >= 0) {
             target = picked;
           } else {
-            if (_bag.isEmpty) {
-              _bag.addAll(
-                (queue
-                    .map((item) => item.id)
-                    .where((id) => id != previous)
-                    .toSet()
-                    .toList()
-                  ..shuffle(_draw)),
-              );
-            }
+            _prepareShuffleBag(previous);
             if (_bag.isEmpty) return;
             final id = _bag.removeLast();
             target = queue.indexWhere((item) => item.id == id);

@@ -19,18 +19,8 @@ class _StageBackdrop extends StatefulWidget {
 }
 
 class _StageBackdropState extends State<_StageBackdrop> {
-  Future<Uri?>? resolve() => widget.track.isLocal
-      ? widget.studio.backend.artwork(widget.track, online: false)
-      : null;
-  late Future<Uri?>? image = resolve();
-
-  @override
-  void didUpdateWidget(_StageBackdrop oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.track != oldWidget.track || widget.studio != oldWidget.studio) {
-      image = resolve();
-    }
-  }
+  Future<Uri?>? _lookup;
+  Object? _requestKey;
 
   @override
   Widget build(BuildContext context) {
@@ -47,43 +37,93 @@ class _StageBackdropState extends State<_StageBackdrop> {
             (look.appBackgroundMode == AppBackgroundMode.custom &&
                 look.appBackground != null));
     final showCover = widget.blurCover && !showIllustrated;
-    return FutureBuilder(
-      future: image,
-      builder: (context, snapshot) => AlbumBackdrop(
-        art: widget.track.art,
-        path:
-            image != null &&
-                snapshot.connectionState == ConnectionState.done &&
-                snapshot.data?.scheme == 'file'
-            ? snapshot.data!.toFilePath()
-            : null,
-        focus: widget.focusMode,
-        illustrated: showIllustrated || showCover,
-        blurArtwork: showCover,
-        artwork: showIllustrated
-            ? LyricArtwork(
-                slot: slot,
-                fallback: RecordArt(
-                  widget.track,
-                  backend: widget.studio.backend,
-                  online: true,
-                  size: 1180,
-                  placeholder: const SizedBox.expand(),
-                  radius: 0,
-                ),
-              )
-            : showCover
-            ? RecordArt(
-                widget.track,
-                backend: widget.studio.backend,
-                online: true,
-                size: 1180,
-                placeholder: const SizedBox.expand(),
-                radius: 0,
-              )
-            : null,
-        playing: widget.studio.playing,
-      ),
+    final track = widget.track;
+    final needsFile =
+        track.isLocal ||
+        showCover ||
+        (showIllustrated && !syncingApp && look?.lyricArt(slot) == null);
+    final key = (
+      widget.studio,
+      track.id,
+      track.art,
+      track.hasLocalCover,
+      needsFile,
+    );
+    if (key != _requestKey) {
+      _requestKey = key;
+      _lookup = needsFile
+          ? widget.studio.backend.artwork(track, online: true)
+          : null;
+    }
+    return FutureBuilder<Uri?>(
+      future: _lookup,
+      builder: (context, snapshot) {
+        final file = _lookup != null && snapshot.data?.scheme == 'file'
+            ? File.fromUri(snapshot.data!)
+            : null;
+        final blur = showCover ? 34.0 : 0.0;
+        // Do not race the shared album cache with a second network download.
+        final sources = [
+          if (file != null) sizedBackdrop(FileImage(file), blur),
+          if (snapshot.connectionState == ConnectionState.done || !needsFile)
+            for (final url in cloudImageCandidates(
+              cloudThumbnail(track.art, showCover ? 256 : 1180),
+            ))
+              sizedBackdrop(
+                NetworkImage(url, headers: cloudImageHeaders),
+                blur,
+              ),
+        ];
+        final orbit = slot == LyricArt.orbitBackground;
+        final adjustable = orbit && !syncingApp && look != null;
+        final custom =
+            adjustable && look.lyricArt(LyricArt.orbitBackground) != null;
+        // Keep the decoded source stable across slider changes. For song art,
+        // filter each cached layer before the cover crossfade.
+        Widget picture(double amount) {
+          final cover = BackdropPicture(
+            loading: snapshot.connectionState == ConnectionState.waiting,
+            image: sources.firstOrNull,
+            fallbacks: sources.skip(1).toList(),
+            blur: custom ? 0 : amount,
+            blurKey: ValueKey(
+              orbit ? 'orbit-background-blur' : 'lyric-cover-backdrop-blur',
+            ),
+          );
+          if (!showIllustrated) return cover;
+          final image = LyricArtwork(slot: slot, fallback: cover);
+          if (!custom) return image;
+          return ClipRect(
+            child: ImageFiltered(
+              key: const ValueKey('orbit-background-blur'),
+              enabled: amount > .1,
+              imageFilter: ui.ImageFilter.blur(
+                sigmaX: amount,
+                sigmaY: amount,
+                tileMode: TileMode.clamp,
+              ),
+              child: image,
+            ),
+          );
+        }
+
+        return AlbumBackdrop(
+          art: widget.track.art,
+          path: file?.path,
+          focus: widget.focusMode,
+          classicOrbit: orbit,
+          illustrated: showIllustrated || showCover,
+          artwork: adjustable
+              ? ValueListenableBuilder<double>(
+                  valueListenable: look.orbitBackgroundBlur,
+                  builder: (_, amount, _) => picture(amount),
+                )
+              : showIllustrated || showCover
+              ? picture(blur)
+              : null,
+          playing: widget.studio.playing,
+        );
+      },
     );
   }
 }
@@ -284,12 +324,20 @@ class _StageFloatingDock extends StatelessWidget {
                           end: Alignment.bottomCenter,
                           colors: colors.dark
                               ? [
-                                  colors.surface.withValues(alpha: .28),
-                                  colors.paper.withValues(alpha: .18),
+                                  colors.surface.withValues(
+                                    alpha: colors.glassAlpha(.28),
+                                  ),
+                                  colors.paper.withValues(
+                                    alpha: colors.glassAlpha(.18),
+                                  ),
                                 ]
                               : [
-                                  white.withValues(alpha: .46),
-                                  colors.surface.withValues(alpha: .32),
+                                  white.withValues(
+                                    alpha: colors.glassAlpha(.46),
+                                  ),
+                                  colors.surface.withValues(
+                                    alpha: colors.glassAlpha(.32),
+                                  ),
                                 ],
                         ),
                         border: Border.all(
